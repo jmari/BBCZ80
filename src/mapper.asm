@@ -8,7 +8,6 @@
 
     ;TENEMOS QUE DEFINIR ESTAS DOS DW EN EL CLIENTE DE LA LIBRERIA
     EXTERN MAPPER_JUMP_TABLE
-    EXTERN P1_SEGMENT
     EXTERN MAIN_SEGMENT
 ;------------------------------------------------------------------------------------UTILITY
 ; --- DIRECCIONES MSX-DOS 2 MAPPER ---
@@ -41,40 +40,54 @@ MAPPER_FUNC_GET  EQU 2         ; Función: Obtener dirección de la tabla
 ; -----------------------------------------------------------------------------
 CSRSW EQU 0FCA9h
 INIT_MAPPER_POINTERS:
-    LD   A, 1
-    LD   (CSRSW), A
+                PUSH    AF
+                PUSH    BC
+                PUSH    DE
+                PUSH    HL
 
-    ; 1. Verificar si ya está inicializado mirando el puntero (no MAIN_SEGMENT)
-    LD   HL, (MAPPER_JUMP_TABLE)
-    LD   A, H
-    OR   L
-    RET  NZ                  ; Ya inicializado (OR L deja Carry = 0)
+                ; 1. Verificar si ya está inicializado
+                LD      HL, (MAPPER_JUMP_TABLE)
+                LD      A, H
+                OR      L
+                JR      NZ, MAPPER_INIT_OK
 
-    ; 2. Comprobar Extended BIOS
-    LD   A, (HOKVLD)
-    BIT  0, A
-    JR   Z, NO_MAPPER
+                ; 2. Comprobar Extended BIOS (HOKVLD bit 0)
+                LD      A, (HOKVLD)
+                BIT     0, A
+                JR      Z, MAPPER_INIT_FAIL
 
-    ; 3. Llamar a EXTBIO con A = 0 obligatorio
-    XOR  A                   ; A = 0 requerido por la especificación MSX-DOS 2
-    LD   HL, 0000h
-    LD   D, MAPPER_DEV_ID    ; D = 4
-    LD   E, MAPPER_FUNC_GET  ; E = 2
-    CALL EXTBIO
+                ; 3. Llamar a EXTBIO con A = 0 obligatorio (D = 4, E = 2)
+                XOR     A
+                LD      HL, 0000h
+                LD      D, MAPPER_DEV_ID        ; D = 4
+                LD      E, MAPPER_FUNC_GET      ; E = 2
+                CALL    EXTBIO
 
-    ; 4. Validar respuesta (A = total segmentos != 0, HL = tabla != 0)
-    OR   A
-    JR   Z, NO_MAPPER
-    LD   A, H
-    OR   L
-    JR   Z, NO_MAPPER
+                ; 4. Validar respuesta (A = total segmentos != 0, HL = tabla != 0)
+                OR      A
+                JR      Z, MAPPER_INIT_FAIL
+                LD      A, H
+                OR      L
+                JR      Z, MAPPER_INIT_FAIL
 
-    ; 5. Guardar tabla y segmento inicial
-    LD   (MAPPER_JUMP_TABLE), HL
-    CALL GET_CURRENT_SEGMENT_P2
-    LD   (MAIN_SEGMENT), A
-    OR   A                   ; Carry = 0
-    RET
+                ; 5. Guardar tabla del mapper
+                LD      (MAPPER_JUMP_TABLE), HL
+
+MAPPER_INIT_OK:
+                POP     HL
+                POP     DE
+                POP     BC
+                POP     AF
+                OR      A                       ; Carry = 0 (OK)
+                RET
+
+MAPPER_INIT_FAIL:
+                POP     HL
+                POP     DE
+                POP     BC
+                POP     AF
+                SCF                             ; Carry = 1 (Error)
+                RET
 
 NO_MAPPER:
     XOR  A

@@ -56,11 +56,12 @@ VDU_DEVICE_ID EQU 150
     GRPACY   	EQU     0FCB9h 	 	;2  Y Graphics Accumulator  
     SCRMOD      EQU     0FCAFh      ; Current Screen mode
 	LINL40		EQU		0F3AEh
+	RAMAD0      EQU 	0F343h          ; Slot de RAM de MSX-DOS 2 para Página 2
 
 ; MSX HOOKS
 	EXTBIO           EQU 0FFCAh    ; Vector de salto a la Extended BIOS
 ;***************************************************************************************
-
+	TICK_CHANNELS_P1 EQU 40C4h     ; DIRECCION FIJA PORQUE EL DRIVER SE CARGA EN 4000H
 	SCROLL_Y_POS: DEFB 00H
 
 
@@ -107,8 +108,15 @@ VDU_DEVICE_ID EQU 150
 	PUBLIC  BDOS0
 	PUBLIC  WRITE_VDU
 	PUBLIC  PCSR
+	PUBLIC  INIT_BBC_AUDIO_IRQ
+	PUBLIC  RESTORE_BBC_AUDIO_IRQ
 ;
-
+;-------------USO DEL MAPER EN LA RUTINA ISP 
+	EXTERN  MAPPER_JUMP_TABLE
+	EXTERN  MAIN_SEGMENT
+	EXTERN  INIT_MAPPER_POINTERS
+	EXTERN  GET_CURRENT_SEGMENT_P1
+	EXTERN  SELECT_SEGMENT_P1
 
 
 ESC	EQU	1BH
@@ -118,6 +126,154 @@ TFILL	EQU	03H
 ;
 SCRAP:	DEFS	31
 	DEFB	0
+
+
+;------------------------------rutina isp para manejo de envolventes------------------
+;------------------------------OBLIGATORIO QUE ESTÉ EN PÁGINA 0-----------------------
+HTIMI               EQU 0FD9Fh
+AUDIO_DEV_ID        EQU 151             ; DEVICE_ID del driver SCC+AY
+AUDIO_FUNC_PRESENCE EQU 0               ; E = 0 -> devuelve A=151, BC=ver, L=seg P1
+FUNC_BBC_ENVEL		EQU 4
+FUNC_BBC_SOUND		EQU 3
+
+; Variables propias de la ISR en Página 0 (dentro del núcleo de BBC BASIC)
+DRV_SEG_P1:         DEFB 0              ; Segmento del driver en P1 (obtenido en L)
+OLD_HTIMI:          DEFS 5, 0           ; Copia de los 5 bytes originales de H.TIMI
+IRQ_HOOK_ACTIVE:    DEFB 0              ; 1 si se instaló el hook
+
+; ------------------------------------------------------------------------------
+; INIT_BBC_AUDIO_IRQ
+; Llamar al inicio de BBC BASIC (en Página 0).
+; ------------------------------------------------------------------------------
+; ------------------------------------------------------------------------------
+; INIT_BBC_AUDIO_IRQ (en Página 0 - RAM)
+; ------------------------------------------------------------------------------
+INIT_BBC_AUDIO_IRQ:
+                PUSH    AF
+                PUSH    BC
+                PUSH    DE
+                PUSH    HL
+                LD      D, AUDIO_DEV_ID
+                LD      E, AUDIO_FUNC_PRESENCE
+                XOR     A
+                LD      HL, 0000h
+                CALL    EXTBIO
+                CP      AUDIO_DEV_ID
+                JR      NZ, NO_AUDIO_DRV
+
+                LD      A, L
+                LD      (DRV_SEG_P1), A
+
+                CALL    INIT_MAPPER_POINTERS
+                JR      C, NO_AUDIO_DRV
+
+                DI
+                ; 1. Guardar los 5 bytes originales de H.TIMI (#FD9F)
+                LD      HL, HTIMI
+                LD      DE, OLD_HTIMI
+                LD      BC, 5
+                LDIR
+
+                ; 2. Escribir llamada inter-slot (5 bytes exactos) en #FD9F:
+                ;    +0: F7h (RST 30h / CALLF)
+                ;    +1: Slot de RAM en Página 0 (RAMAD0)
+                ;    +2..+3: Dirección de AUDIO_ISR_P0
+                ;    +4: C9h (RET a la BIOS)
+                LD      A, 0F7h                 ; RST 30h
+                LD      (HTIMI), A
+                LD      A, (RAMAD0)             ; Slot de nuestra RAM en Página 0
+                LD      (HTIMI + 1), A
+                LD      HL, AUDIO_ISR_P0
+                LD      (HTIMI + 2), HL
+                LD      A, 0C9h                 ; RET
+                LD      (HTIMI + 4), A
+
+                LD      A, 1
+                LD      (IRQ_HOOK_ACTIVE), A
+                EI
+
+NO_AUDIO_DRV:
+                POP     HL
+                POP     DE
+                POP     BC
+                POP     AF
+                RET
+
+; ------------------------------------------------------------------------------
+; AUDIO_ISR_P0
+; Reside en Página 0: guarda el segmento activo de P1, activa el segmento del
+; driver, ejecuta el tick en P1, restaura el segmento previo y encadena OLD_HTIMI.
+; ------------------------------------------------------------------------------
+; ------------------------------------------------------------------------------
+; AUDIO_ISR_P0 (en Página 0 - RAM)
+; Entramos aquí vía RST 30h: Página 0 YA es nuestra RAM.
+; Al hacer RET al final, RST 30h restaura automáticamente la BIOS en Página 0.
+; ------------------------------------------------------------------------------
+AUDIO_ISR_P0:
+                PUSH    AF
+                PUSH    BC
+                PUSH    DE
+                PUSH    HL
+                PUSH    IX
+                PUSH    IY
+
+                ; 1. Guardar segmento actual de Página 1 y mapear el driver
+                CALL    GET_CURRENT_SEGMENT_P1
+                PUSH    AF
+
+                LD      A, (DRV_SEG_P1)
+                CALL    SELECT_SEGMENT_P1
+
+                ; 2. Procesar canales y envolventes en Página 1
+                CALL    TICK_CHANNELS_P1
+
+                ; 3. Restaurar segmento original de Página 1
+                POP     AF
+                CALL    SELECT_SEGMENT_P1
+
+                ; 4. Dejar todos los registros limpios e intactos
+                POP     IY
+                POP     IX
+                POP     HL
+                POP     DE
+                POP     BC
+                POP     AF
+
+                ; 5. Saltar a los 5 bytes originales (su RET final cerrará nuestro RST 30h)
+                JP      OLD_HTIMI                            
+
+; Vuelve a RST 30h -> restaura BIOS en P0
+; ------------------------------------------------------------------------------
+; RESTORE_BBC_AUDIO_IRQ
+; Restaura los 5 bytes originales de H.TIMI (#FD9F) desde OLD_HTIMI
+; y limpia IRQ_HOOK_ACTIVE. Seguro llamar aunque el hook no esté activo.
+; ------------------------------------------------------------------------------
+RESTORE_BBC_AUDIO_IRQ:
+                PUSH    AF
+                PUSH    BC
+                PUSH    DE
+                PUSH    HL
+
+                LD      A, (IRQ_HOOK_ACTIVE)
+                OR      A
+                JR      Z, RESTORE_DONE
+
+                DI
+                XOR     A
+                LD      (IRQ_HOOK_ACTIVE), A
+
+                LD      HL, OLD_HTIMI
+                LD      DE, HTIMI               ; 0FD9Fh
+                LD      BC, 5
+                LDIR
+                EI
+
+RESTORE_DONE:
+                POP     HL
+                POP     DE
+                POP     BC
+                POP     AF
+                RET
 
 ;...
 BDOS0:	PUSH	BC
@@ -181,13 +337,12 @@ WRITE_VDU:
 ;------and we need that to send logical coords to the VDU
 ;------vdudrv.OSWRCH uses 02H subrutine so only writes to console
 ;------name changed to WRITE_VDU	 
-	;PUSH AF
+
 	PUSH DE
 	LD  E, A
 	LD 	A ,02H
 	CALL BDOS0	
 	POP DE
-	;POP AF
 	RET
 
 
@@ -526,9 +681,11 @@ ENVEL1:	CALL	EXPRI
 	PUSH	IX
 	CALL	COMMA
 	JR	ENVEL1
-ENVEL2:	LD	HL,SCRAP
-	LD	A,8
-	CALL	OSWORD
+ENVEL2:	
+	LD   D, AUDIO_DEV_ID
+	LD	 HL,SCRAP
+	LD   E,FUNC_BBC_ENVEL		; CMD 4 ENVELOPE
+	CALL EXTBIO  
 	JP	XEQ
 ;
 ;SOUND - SOUND var,var,var,var
@@ -554,9 +711,11 @@ SOUND1:	CALL	EXPRI
 	PUSH	IX
 	CALL	COMMA
 	JR	SOUND1
-SOUND2:	LD	HL,SCRAP
-	LD	A,7
-	CALL	OSWORD
+SOUND2:	
+	LD   D, AUDIO_DEV_ID
+	LD	 HL,SCRAP
+	LD   E,FUNC_BBC_SOUND		; CMD 1 WRITE TO VDU
+	CALL EXTBIO  
 	JP	XEQ
 ;
 ;MODE - MODE n

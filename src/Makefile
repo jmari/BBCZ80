@@ -3,7 +3,8 @@ DOCKER_IMG = z88dk/z88dk
 DOCKER_RUN = docker run -i -u $(shell id -u):$(shell id -g) -v .:/src -w /src $(DOCKER_IMG)
 AS = $(DOCKER_RUN) z88dk-z80asm 
 #version estatica vdudrv.asm se exluye 
-SRCS = dist.asm cmos.asm mapper.asm vducmd.asm execloop.asm main.asm exec.asm eval.asm asmb.asm  math.asm data.asm
+SRCS = dist.asm cmos.asm mapper.asm msx.asm execloop.asm main.asm exec.asm eval.asm asmb.asm  math.asm data.asm
+SRCSA = ./extensions/audiobios.asm mapper.asm 
 SRCSB = ./extensions/grxextbios.asm math.asm ./extensions/luttables.asm ./extensions/vdpsub.asm ./extensions/vduemu.asm 
 SRCSC = ./extensions/ld.asm mapper.asm 
 
@@ -12,6 +13,8 @@ bbcbasic.com: $(SRCS)
 
 grx.lib: $(SRCSB)
 	$(AS) -s -m -l -mz80 -b $(SRCSB) -o$@
+audio.lib: $(SRCSA)
+	$(AS) -s -m -l -mz80 -b $(SRCSA) -o$@
 #load extension cmd 
 ld.com: $(SRCSC)
 	$(AS) -s -m -l -mz80 -b $(SRCSC) -o$@

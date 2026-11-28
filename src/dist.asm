@@ -26,6 +26,7 @@
 	PUBLIC  KEY_TAB_END
 ;	
 	EXTERN COLD
+	EXTERN RESTORE_BBC_AUDIO_IRQ
 
 ;
 ;BDOS	- Save the IX & IY registers & before performing a
@@ -76,7 +77,9 @@ NOTV2:	DEFB	"Not CP/M 2$"
 ;
 ;REBOOT	- Switch off interrupts & return to CP/M
 ;
-REBOOT:	RST	0
+REBOOT:	
+	CALL RESTORE_BBC_AUDIO_IRQ
+	RST	0
 ;
 ;GTIME	- Read elapsed-time clock.
 ;  	  Outputs: DEHL = elapsed time (centiseconds)

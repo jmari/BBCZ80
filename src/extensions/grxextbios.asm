@@ -1,5 +1,5 @@
 EXTERN  VDU_CMD_W
-KFUNC     EQU 0F87Fh   ;use key function working area on basic  to return the driver name
+KFUNC     EQU 0F87Fh   ;use key function working area on basic  to return the driver name wuth presence command
 ORG  4000h
 
 START_OF_DEVICE_HANDLER:

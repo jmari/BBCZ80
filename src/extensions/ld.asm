@@ -87,7 +87,7 @@ FILE_HANDLE:        DEFB 0
 
 ; --- MESSAGES ---
 ERR_USAGE_MSG:      DEFM "Usage: LD <filename.lib>", 13, 10, "$"
-OK_MSG:             DEFM "Driver successfully loaded at Page 2", 13, 10, "$"
+OK_MSG:             DEFM "Driver successfully loaded at Page 1", 13, 10, "$"
 ERR_OPEN_MSG:       DEFM "Error: File not found", 13, 10, "$"
 ERR_READ_MSG:       DEFM "Error: Disk read failure", 13, 10, "$"
 ERR_BIOS_MSG:       DEFM "Error: No EXTBIOS support found", 13, 10, "$"
