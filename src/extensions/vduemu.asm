@@ -1,7 +1,7 @@
 ; ==============================================================================
 ; TITULO:   EMULADOR DE MAQUINA DE ESTADOS VDU (BBC BASIC PARA MSX-DOS 2)
 ; AUTOR:    COPYRIGHT (C) J.MARI-AGUIRRE 2025-2042
-; VERSION:  1.4 (Bloque A - VDU 16 CLG, VDU 24 Ventana Grafica, VDU 26 Reset)
+; VERSION:  1.6 (Bloque C - Paralelogramo, VDU 20 Paleta y Bloque LMMM)
 ; ==============================================================================
 
 ; --- Punto de entrada público invocado desde EXTBIO (grxextbios.asm) ---
@@ -20,6 +20,10 @@
     EXTERN  P1_Y
     EXTERN  P2_X
     EXTERN  P2_Y
+    EXTERN  ELP_CX
+    EXTERN  ELP_CY
+    EXTERN  ELP_RX
+    EXTERN  ELP_RY
 
     EXTERN  VDU_GVOX
     EXTERN  VDU_GVOY
@@ -41,12 +45,18 @@
     EXTERN  VDP_OUTLINE_TRIANGLE
     EXTERN  VDP_FILL_HLINE
     EXTERN  VDP_CLEAR_VIEWPORT
+    EXTERN  VDP_OUTLINE_ELLIPSE
+    EXTERN  VDP_FILL_ELLIPSE
+    EXTERN  VDP_COPY_BLOCK
+    EXTERN  RESET_DEFAULT_PALETTE
     EXTERN  SCALE_GRAPHIC_POS
     EXTERN  PCSR
     EXTERN  VSCROLL
     EXTERN  CLS
     EXTERN  CPL_HL
     EXTERN  CMP_SIGNED_HL_DE
+    EXTERN  MUL_U16_U16
+    EXTERN  ISQRT_U32
     EXTERN  FIND_PHYSICAL_COLOR
     EXTERN  FIND_LOGICAL_COLOR
     EXTERN  SET_PALETTE_ENTRY
@@ -195,18 +205,18 @@ PLOT_GROUP_TABLE:
     DEFW PLOT_GRP_NOP           ; 11 (088..095): Relleno horizontal der. hasta fondo
     DEFW PLOT_GRP_RECT_FILL     ; 12 (096..103): Rectángulo relleno
     DEFW PLOT_GRP_NOP           ; 13 (104..111): Relleno horizontal hasta primer plano
-    DEFW PLOT_GRP_NOP           ; 14 (112..119): Paralelogramo relleno
+    DEFW PLOT_GRP_PARA_FILL     ; 14 (112..119): Paralelogramo relleno
     DEFW PLOT_GRP_NOP           ; 15 (120..127): Relleno horizontal der. hasta no-FG
     DEFW PLOT_GRP_NOP           ; 16 (128..135): Flood fill hasta no-fondo (129=POINT)
     DEFW PLOT_GRP_NOP           ; 17 (136..143): Flood fill hasta primer plano
-    DEFW PLOT_GRP_NOP           ; 18 (144..151): Círculo hueco
-    DEFW PLOT_GRP_NOP           ; 19 (152..159): Círculo relleno
+    DEFW PLOT_GRP_CIRC_OUTLINE  ; 18 (144..151): Círculo hueco
+    DEFW PLOT_GRP_CIRC_FILL     ; 19 (152..159): Círculo relleno
     DEFW PLOT_GRP_NOP           ; 20 (160..167): Arco circular
     DEFW PLOT_GRP_NOP           ; 21 (168..175): Segmento circular relleno
     DEFW PLOT_GRP_NOP           ; 22 (176..183): Sector circular relleno
-    DEFW PLOT_GRP_NOP           ; 23 (184..191): Copia/movimiento de bloque
-    DEFW PLOT_GRP_NOP           ; 24 (192..199): Elipse hueca
-    DEFW PLOT_GRP_NOP           ; 25 (200..207): Elipse rellena
+    DEFW PLOT_GRP_BLOCK         ; 23 (184..191): Copia/movimiento de bloque
+    DEFW PLOT_GRP_ELP_OUTLINE   ; 24 (192..199): Elipse hueca
+    DEFW PLOT_GRP_ELP_FILL      ; 25 (200..207): Elipse rellena
     DEFW PLOT_GRP_TRI_OUTLINE   ; 26 (208..215): Extensión MSX - Triángulo hueco (clip)
     DEFW PLOT_GRP_RECT_OUTLINE  ; 27 (216..223): Extensión MSX - Rectángulo hueco (clip)
     DEFW PLOT_GRP_NOP           ; 28 (224..231): Reservado
@@ -582,7 +592,41 @@ VDU19:
     LD      A, B                ; A = registro físico R#16
     JP      SET_PALETTE_ENTRY
 
+
+; ------------------------------------------------------------------------------
+; VDU 20: Restaurar colores lógicos, acciones GCOL y paleta física por defecto
+; ------------------------------------------------------------------------------
 VDU20:
+    CALL    RESET_DEFAULT_PALETTE
+
+    ; Restaurar colores gráficos por defecto (FG = blanco, BG = negro, IMP)
+    LD      A, (SCRMOD)
+    LD      B, 0FH
+    CP      8
+    JR      NZ, @DEF_G20
+    LD      B, 0FFH
+@DEF_G20:
+    LD      A, B
+    LD      (GCOL_FG_COLOR), A
+    LD      (COLOR), A
+    LD      (FORCLR), A
+    XOR     A
+    LD      (GCOL_FG_ACTION), A
+    LD      (GCOL_BG_COLOR), A
+    LD      (GCOL_BG_ACTION), A
+    LD      (LOG_OP), A
+    LD      (BAKCLR), A
+
+    ; Actualizar R#7 de texto/borde
+    LD      A, (SCRMOD)
+    CP      8
+    JR      Z, @R7_M8_20
+    LD      A, 0F0H             ; Blanco sobre negro
+    JP      SET_TEXT_COLORS
+@R7_M8_20:
+    XOR     A
+    JP      SET_TEXT_COLORS
+
 VDU21:
     RET
 
@@ -1027,6 +1071,185 @@ PLOT_GRP_RECT_FILL:
     LD      HL, (PLOT_CUR_Y)
     LD      (END_Y), HL
     JP      VDP_FILL_RECT
+
+
+
+; --- Grupo 14 (112..119): Paralelogramo relleno (P0, P1, P2 y P3=P0+P2-P1) ---
+PLOT_GRP_PARA_FILL:
+    ; Calcular P3_X = P0_X + P2_X - P1_X y guardar en pila
+    LD      HL, (GXPOSH)
+    LD      DE, (PLOT_CUR_X)
+    ADD     HL, DE
+    LD      DE, (GRPACX)
+    OR      A
+    SBC     HL, DE
+    PUSH    HL                  ; Apilar P3_X
+
+    ; Calcular P3_Y = P0_Y + P2_Y - P1_Y y guardar en pila
+    LD      HL, (GYPOSH)
+    LD      DE, (PLOT_CUR_Y)
+    ADD     HL, DE
+    LD      DE, (GRPACY)
+    OR      A
+    SBC     HL, DE
+    PUSH    HL                  ; Apilar P3_Y
+
+    ; Triángulo 1: (P0, P1, P2)
+    CALL    LOAD_TRIANGLE_VERTICES
+    CALL    VDP_FILL_TRIANGLE
+
+    ; Triángulo 2: (P0, P2, P3)
+    LD      HL, (GXPOSH)
+    LD      (P0_X), HL
+    LD      HL, (GYPOSH)
+    LD      (P0_Y), HL
+    LD      HL, (PLOT_CUR_X)
+    LD      (P1_X), HL
+    LD      HL, (PLOT_CUR_Y)
+    LD      (P1_Y), HL
+    POP     HL                  ; P3_Y
+    LD      (P2_Y), HL
+    POP     HL                  ; P3_X
+    LD      (P2_X), HL
+    JP      VDP_FILL_TRIANGLE
+
+; --- Grupo 23 (184..191): Copia/Movimiento de bloque VRAM (LMMM) ---
+;   Bits 0..1: 1 (185/189) = Mover bloque, 3 (187/191) = Copiar bloque
+PLOT_GRP_BLOCK:
+    CALL    LOAD_TRIANGLE_VERTICES
+    CALL    VDP_COPY_BLOCK
+
+    ; Si es COPY (bit 1 = 1: 187/191), terminar aquí
+    LD      A, (VDU_ARGV + 4)
+    BIT     1, A
+    RET     NZ
+
+    ; Si es MOVE (185/189), borrar rectángulo origen con color de fondo BG
+    LD      A, (GCOL_BG_COLOR)
+    LD      (COLOR), A
+    LD      A, (GCOL_BG_ACTION)
+    LD      (LOG_OP), A
+    LD      HL, (GXPOSH)
+    LD      (START_X), HL
+    LD      HL, (GYPOSH)
+    LD      (START_Y), HL
+    LD      HL, (GRPACX)
+    LD      (END_X), HL
+    LD      HL, (GRPACY)
+    LD      (END_Y), HL
+    JP      VDP_FILL_RECT
+
+; --- Grupo 18 (144..151): Círculo hueco (centro = GRPACX/Y, borde = PLOT_CUR) ---
+PLOT_GRP_CIRC_OUTLINE:
+    CALL    SETUP_CIRCLE_PARAMS
+    JP      VDP_OUTLINE_ELLIPSE
+
+; --- Grupo 19 (152..159): Círculo relleno (centro = GRPACX/Y, borde = PLOT_CUR) ---
+PLOT_GRP_CIRC_FILL:
+    CALL    SETUP_CIRCLE_PARAMS
+    JP      VDP_FILL_ELLIPSE
+
+; Calcula centro y semiejes del círculo con corrección de aspecto 2:1 en 512 px
+SETUP_CIRCLE_PARAMS:
+    LD      HL, (GRPACX)
+    LD      (ELP_CX), HL
+    LD      HL, (GRPACY)
+    LD      (ELP_CY), HL
+
+    ; dx = |PLOT_CUR_X - GRPACX|
+    LD      HL, (PLOT_CUR_X)
+    LD      DE, (GRPACX)
+    OR      A
+    SBC     HL, DE
+    BIT     7, H
+    CALL    NZ, CPL_HL
+
+    ; En modos de 512 px (bit 1 de VDU_GVXW+1 == 1), normalizar dx /= 2
+    LD      A, (VDU_GVXW + 1)
+    BIT     1, A
+    JR      Z, @DX_NORM_OK
+    SRL     H
+    RR      L
+@DX_NORM_OK:
+    ; dx_norm^2 -> HL:DE
+    EX      DE, HL
+    LD      B, D
+    LD      C, E
+    CALL    MUL_U16_U16
+    PUSH    HL                  ; Guardar dx^2 alto
+    PUSH    DE                  ; Guardar dx^2 bajo
+
+    ; dy = |PLOT_CUR_Y - GRPACY|
+    LD      HL, (PLOT_CUR_Y)
+    LD      DE, (GRPACY)
+    OR      A
+    SBC     HL, DE
+    BIT     7, H
+    CALL    NZ, CPL_HL
+
+    ; dy^2 -> HL:DE
+    EX      DE, HL
+    LD      B, D
+    LD      C, E
+    CALL    MUL_U16_U16
+
+    ; Sumar dx^2 + dy^2 en HL:DE
+    POP     BC                  ; dx^2 bajo
+    EX      DE, HL
+    ADD     HL, BC              ; HL = suma baja, Carry -> alto
+    EX      DE, HL              ; DE = suma baja
+    POP     BC                  ; dx^2 alto
+    ADC     HL, BC              ; HL = suma alta
+
+    ; R = isqrt(dx_norm^2 + dy^2) en BC
+    CALL    ISQRT_U32
+    LD      (ELP_RY), BC
+    LD      H, B
+    LD      L, C
+
+    ; En modos de 512 px, RX = 2 * R para mantener círculo redondo en pantalla
+    LD      A, (VDU_GVXW + 1)
+    BIT     1, A
+    JR      Z, @STORE_RX
+    ADD     HL, HL
+@STORE_RX:
+    LD      (ELP_RX), HL
+    RET
+
+; --- Grupo 24 (192..199): Elipse hueca (P0=centro, P1=eje X, P2=eje Y) ---
+PLOT_GRP_ELP_OUTLINE:
+    CALL    SETUP_ELLIPSE_PARAMS
+    JP      VDP_OUTLINE_ELLIPSE
+
+; --- Grupo 25 (200..207): Elipse rellena (P0=centro, P1=eje X, P2=eje Y) ---
+PLOT_GRP_ELP_FILL:
+    CALL    SETUP_ELLIPSE_PARAMS
+    JP      VDP_FILL_ELLIPSE
+
+SETUP_ELLIPSE_PARAMS:
+    LD      HL, (GXPOSH)
+    LD      (ELP_CX), HL
+    LD      HL, (GYPOSH)
+    LD      (ELP_CY), HL
+
+    ; RX = |GRPACX - GXPOSH|
+    LD      HL, (GRPACX)
+    LD      DE, (GXPOSH)
+    OR      A
+    SBC     HL, DE
+    BIT     7, H
+    CALL    NZ, CPL_HL
+    LD      (ELP_RX), HL
+
+    ; RY = |PLOT_CUR_Y - GYPOSH|
+    LD      HL, (PLOT_CUR_Y)
+    LD      DE, (GYPOSH)
+    OR      A
+    SBC     HL, DE
+    BIT     7, H
+    CALL    NZ, CPL_HL
+    LD      (ELP_RY), HL
+    RET
 
 ; --- Grupo 27 (216..223): Extensión MSX - Rectángulo hueco con clipping ---
 PLOT_GRP_RECT_OUTLINE:

@@ -1,7 +1,7 @@
 ; ==============================================================================
 ; TITULO:   RUTINAS DE DIBUJO Y PRIMITIVAS VDP PARA MSX2
 ; AUTOR:    COPYRIGHT (C) J.MARI
-; VERSION:  1.4 (Bloque A - Clipping en PSET/FILL_RECT + VDP_CLEAR_VIEWPORT)
+; VERSION:  1.6 (Bloque C - Paralelogramo, VDU 20 Paleta y Bloque LMMM)
 ; NOTAS:    Parche para BBC BASIC Z80 sobre MSX-DOS 2
 ;           Basado en Acorn Computers Z80 Tube Version (C) R.T.Russell
 ; ==============================================================================
@@ -23,6 +23,10 @@
     PUBLIC  P1_Y
     PUBLIC  P2_X
     PUBLIC  P2_Y
+    PUBLIC  ELP_CX
+    PUBLIC  ELP_CY
+    PUBLIC  ELP_RX
+    PUBLIC  ELP_RY
 
 ; --- Símbolos públicos: Variables de Viewport, Origen y Paleta ---
     PUBLIC  VDU_GVOX
@@ -46,6 +50,10 @@
     PUBLIC  VDP_OUTLINE_TRIANGLE
     PUBLIC  VDP_FILL_HLINE
     PUBLIC  VDP_CLEAR_VIEWPORT
+    PUBLIC  VDP_OUTLINE_ELLIPSE
+    PUBLIC  VDP_FILL_ELLIPSE
+    PUBLIC  VDP_COPY_BLOCK
+    PUBLIC  RESET_DEFAULT_PALETTE
     PUBLIC  SET_PALETTE_ENTRY
     PUBLIC  SET_TEXT_COLORS
     PUBLIC  FIND_PHYSICAL_COLOR
@@ -61,6 +69,8 @@
     PUBLIC  CLS
     PUBLIC  CPL_HL
     PUBLIC  CMP_SIGNED_HL_DE
+    PUBLIC  MUL_U16_U16
+    PUBLIC  ISQRT_U32
 
 ; --- Símbolos externos ---
     EXTERN  FPP                 ; Rutinas matemáticas en punto flotante (math.asm)
@@ -82,6 +92,7 @@ VDP_CMD_PSET        EQU 01010000B   ; 50H - Dibujar un píxel con operación ló
 VDP_CMD_SRCH        EQU 01100000B   ; 60H - Buscar píxel de borde horizontalmente
 VDP_CMD_LINE        EQU 01110000B   ; 70H - Dibujar línea con operación lógica
 VDP_CMD_LMMV        EQU 10000000B   ; 80H - Relleno rectangular con operación lógica
+VDP_CMD_LMMM        EQU 10010000B   ; 90H - Copia VRAM a VRAM con operación lógica
 
 ; ==============================================================================
 ; VARIABLES Y RUTINAS DE LA BIOS MSX
@@ -129,22 +140,52 @@ VDU_TVXH:           DEFB 00H
 
 ; --- Copia de la paleta en RAM (Byte 0: LLLLGGGG, Byte 1: 0RRR0BBB) ---
 PALETTE:
-    DEFB 00000000B, 00000000B
-    DEFB 00010010B, 00000000B
-    DEFB 00100000B, 00000011B
-    DEFB 00110010B, 00000011B
-    DEFB 01000000B, 00011000B
-    DEFB 01010010B, 00011000B
-    DEFB 01100000B, 00011011B
-    DEFB 01110010B, 00011011B
-    DEFB 10000010B, 00100111B
-    DEFB 10010111B, 00000000B
-    DEFB 10100000B, 00000111B
-    DEFB 10110111B, 00000111B
-    DEFB 11000000B, 00111000B
-    DEFB 11010111B, 00111000B
-    DEFB 11100000B, 00111111B
-    DEFB 11110111B, 00111111B
+; Paleta estándar MSX2 (Byte 0: LLLLGGGG, Byte 1: 0RRR0BBB)
+    DEFB 00000000B, 00000000B   ;  0: Transparente / Negro (0,0,0)
+    DEFB 00010000B, 00000000B   ;  1: Negro                (0,0,0)
+    DEFB 00100110B, 00010001B   ;  2: Verde medio          (1,6,1)
+    DEFB 00110111B, 00110011B   ;  3: Verde claro          (3,7,3)
+    DEFB 01000001B, 00010111B   ;  4: Azul oscuro          (1,1,7)
+    DEFB 01010011B, 00100111B   ;  5: Azul claro           (2,3,7)
+    DEFB 01100001B, 01010001B   ;  6: Rojo oscuro          (5,1,1)
+    DEFB 01110110B, 00100111B   ;  7: Cian                 (2,6,7)
+    DEFB 10000001B, 01110001B   ;  8: Rojo medio           (7,1,1)
+    DEFB 10010011B, 01110011B   ;  9: Rojo claro           (7,3,3)
+    DEFB 10100110B, 01100001B   ; 10: Amarillo oscuro      (6,6,1)
+    DEFB 10110110B, 01100100B   ; 11: Amarillo claro       (6,6,4)
+    DEFB 11000100B, 00010001B   ; 12: Verde oscuro         (1,4,1)
+    DEFB 11010010B, 01100101B   ; 13: Magenta              (6,2,5)
+    DEFB 11100101B, 01010101B   ; 14: Gris                 (5,5,5)
+    DEFB 11110111B, 01110111B   ; 15: Blanco               (7,7,7)
+
+
+; --- Copia inmutable de la paleta por defecto (usada por VDU 20) ---
+DEFAULT_PALETTE:
+  ; Paleta estándar MSX2 (Byte 0: LLLLGGGG, Byte 1: 0RRR0BBB)
+    DEFB 00000000B, 00000000B   ;  0: Transparente / Negro (0,0,0)
+    DEFB 00010000B, 00000000B   ;  1: Negro                (0,0,0)
+    DEFB 00100110B, 00010001B   ;  2: Verde medio          (1,6,1)
+    DEFB 00110111B, 00110011B   ;  3: Verde claro          (3,7,3)
+    DEFB 01000001B, 00010111B   ;  4: Azul oscuro          (1,1,7)
+    DEFB 01010011B, 00100111B   ;  5: Azul claro           (2,3,7)
+    DEFB 01100001B, 01010001B   ;  6: Rojo oscuro          (5,1,1)
+    DEFB 01110110B, 00100111B   ;  7: Cian                 (2,6,7)
+    DEFB 10000001B, 01110001B   ;  8: Rojo medio           (7,1,1)
+    DEFB 10010011B, 01110011B   ;  9: Rojo claro           (7,3,3)
+    DEFB 10100110B, 01100001B   ; 10: Amarillo oscuro      (6,6,1)
+    DEFB 10110110B, 01100100B   ; 11: Amarillo claro       (6,6,4)
+    DEFB 11000100B, 00010001B   ; 12: Verde oscuro         (1,4,1)
+    DEFB 11010010B, 01100101B   ; 13: Magenta              (6,2,5)
+    DEFB 11100101B, 01010101B   ; 14: Gris                 (5,5,5)
+    DEFB 11110111B, 01110111B   ; 15: Blanco               (7,7,7)
+; --- Variables internas de copia de bloque (VDP_COPY_BLOCK / LMMM) ---
+BLK_SX:             DEFW 0
+BLK_SY:             DEFW 0
+BLK_DX:             DEFW 0
+BLK_DY:             DEFW 0
+BLK_NX:             DEFW 0
+BLK_NY:             DEFW 0
+BLK_ARG:            DEFB 0
 
 ; --- Bloque de trabajo para comandos VDP ---
 START_X:            DEFW 50
@@ -180,6 +221,28 @@ CLIP_CODE0:         DEFB 0
 CLIP_CODE1:         DEFB 0
 CLIP_COUT:          DEFB 0
 MUL_SIGN:           DEFB 0
+
+
+; --- Parámetros y variables internas del motor de elipses (Zingl 32 bits) ---
+ELP_CX:             DEFW 0
+ELP_CY:             DEFW 0
+ELP_RX:             DEFW 0
+ELP_RY:             DEFW 0
+ELP_X:              DEFW 0
+ELP_Y:              DEFW 0
+ELP_FILL_MODE:      DEFB 0
+ELP_STEP_FLAGS:     DEFB 0
+ELP_A2:             DEFS 4
+ELP_B2:             DEFS 4
+ELP_2A2:            DEFS 4
+ELP_2B2:            DEFS 4
+ELP_DX:             DEFS 4
+ELP_DY:             DEFS 4
+ELP_ERR:            DEFS 4
+ELP_E2:             DEFS 4
+ELP_TMP32:          DEFS 4
+SQRT_REM:           DEFS 4
+SQRT_RES:           DEFW 0
 
 ; --- Variables internas de rasterizado de triángulos ---
 SCAN_X0:            DEFW 0
@@ -1261,6 +1324,879 @@ VDP_FILL_HLINE:
     LD      (END_X), DE
     JP      VDP_FILL_RECT
 
+
+
+
+; ------------------------------------------------------------------------------
+; RESET_DEFAULT_PALETTE: Restaura la tabla PALETTE en RAM y los 16 registros
+; físicos de paleta del VDP a sus valores por defecto (usado por VDU 20).
+; Destruye: AF, BC, DE, HL, IX
+; ------------------------------------------------------------------------------
+RESET_DEFAULT_PALETTE:
+    LD      HL, DEFAULT_PALETTE
+    LD      DE, PALETTE
+    LD      BC, 32
+    LDIR
+
+    XOR     A                   ; Empezar por el color físico 0
+@PAL_LOOP:
+    PUSH    AF
+    LD      E, A                ; Indice en PALETTE = color físico
+    CALL    SET_PALETTE_ENTRY
+    POP     AF
+    INC     A
+    CP      16
+    JR      NZ, @PAL_LOOP
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_COPY_BLOCK: Copia un rectángulo de VRAM a VRAM mediante LMMM recortado
+; Entrada:  P0_X/Y, P1_X/Y = Esquinas opuestas del rectángulo origen
+;           P2_X/Y         = Esquina inferior-izquierda del destino (BBC Micro)
+; Salida:   Ejecuta LMMM respetando solapamientos (DIX/DIY) y viewport activo
+; ------------------------------------------------------------------------------
+VDP_COPY_BLOCK:
+    ; 1. Ordenar origen X: P0_X <= P1_X
+    LD      HL, (P0_X)
+    LD      DE, (P1_X)
+    CALL    CMP_SIGNED_HL_DE
+    JR      C, @SX_OK
+    JR      Z, @SX_OK
+    LD      (P0_X), DE
+    LD      (P1_X), HL
+@SX_OK:
+    ; 2. Ordenar origen Y: P0_Y <= P1_Y
+    LD      HL, (P0_Y)
+    LD      DE, (P1_Y)
+    CALL    CMP_SIGNED_HL_DE
+    JR      C, @SY_OK
+    JR      Z, @SY_OK
+    LD      (P0_Y), DE
+    LD      (P1_Y), HL
+@SY_OK:
+    ; 3. Calcular tamaño inicial NX = P1_X - P0_X + 1, NY = P1_Y - P0_Y + 1
+    LD      HL, (P0_X)
+    LD      (BLK_SX), HL
+    LD      DE, (P1_X)
+    EX      DE, HL
+    OR      A
+    SBC     HL, DE
+    INC     HL
+    LD      (BLK_NX), HL
+
+    LD      HL, (P0_Y)
+    LD      (BLK_SY), HL
+    LD      DE, (P1_Y)
+    EX      DE, HL
+    OR      A
+    SBC     HL, DE
+    INC     HL
+    LD      (BLK_NY), HL
+
+    ; 4. Calcular esquina superior-izquierda destino: DX = P2_X, DY = P2_Y - NY + 1
+    LD      HL, (P2_X)
+    LD      (BLK_DX), HL
+    LD      HL, (P2_Y)
+    LD      DE, (BLK_NY)
+    OR      A
+    SBC     HL, DE
+    INC     HL
+    LD      (BLK_DY), HL
+
+    ; 5. Recorte izquierdo destino (si BLK_DX < VDU_GVOX)
+    LD      HL, (BLK_DX)
+    LD      DE, (VDU_GVOX)
+    CALL    CMP_SIGNED_HL_DE
+    JR      NC, @CLIP_DX_RIGHT
+    ; delta = VDU_GVOX - BLK_DX
+    EX      DE, HL
+    OR      A
+    SBC     HL, DE              ; HL = delta (> 0)
+    PUSH    HL
+    LD      DE, (BLK_SX)
+    ADD     HL, DE
+    LD      (BLK_SX), HL
+    LD      HL, (VDU_GVOX)
+    LD      (BLK_DX), HL
+    POP     DE                  ; DE = delta
+    LD      HL, (BLK_NX)
+    OR      A
+    SBC     HL, DE
+    RET     C                   ; NX <= 0
+    RET     Z
+    LD      (BLK_NX), HL
+
+@CLIP_DX_RIGHT:
+    ; Si BLK_DX > VDU_GVEX -> fuera
+    LD      HL, (VDU_GVEX)
+    LD      DE, (BLK_DX)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C
+    ; max_nx = VDU_GVEX - BLK_DX + 1
+    OR      A
+    SBC     HL, DE
+    INC     HL                  ; HL = max_nx
+    LD      DE, (BLK_NX)
+    CALL    CMP_SIGNED_HL_DE    ; ¿max_nx < BLK_NX?
+    JR      NC, @CLIP_DY_TOP
+    LD      (BLK_NX), HL
+
+@CLIP_DY_TOP:
+    ; Recorte superior destino (si BLK_DY < VDU_GVOY)
+    LD      HL, (BLK_DY)
+    LD      DE, (VDU_GVOY)
+    CALL    CMP_SIGNED_HL_DE
+    JR      NC, @CLIP_DY_BOT
+    EX      DE, HL
+    OR      A
+    SBC     HL, DE              ; HL = delta (> 0)
+    PUSH    HL
+    LD      DE, (BLK_SY)
+    ADD     HL, DE
+    LD      (BLK_SY), HL
+    LD      HL, (VDU_GVOY)
+    LD      (BLK_DY), HL
+    POP     DE                  ; DE = delta
+    LD      HL, (BLK_NY)
+    OR      A
+    SBC     HL, DE
+    RET     C                   ; NY <= 0
+    RET     Z
+    LD      (BLK_NY), HL
+
+@CLIP_DY_BOT:
+    ; Si BLK_DY > VDU_GVEY -> fuera
+    LD      HL, (VDU_GVEY)
+    LD      DE, (BLK_DY)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C
+    ; max_ny = VDU_GVEY - BLK_DY + 1
+    OR      A
+    SBC     HL, DE
+    INC     HL                  ; HL = max_ny
+    LD      DE, (BLK_NY)
+    CALL    CMP_SIGNED_HL_DE    ; ¿max_ny < BLK_NY?
+    JR      NC, @SETUP_DIR
+    LD      (BLK_NY), HL
+
+@SETUP_DIR:
+    ; Validar que SX >= 0 y SY >= 0 (no leer VRAM negativa)
+    LD      HL, (BLK_SX)
+    BIT     7, H
+    RET     NZ
+    LD      HL, (BLK_SY)
+    BIT     7, H
+    RET     NZ
+
+    ; Elegir DIX/DIY para soportar bloques solapados sin corrupción
+    XOR     A
+    LD      (BLK_ARG), A
+
+    ; Si BLK_DX > BLK_SX -> copiar de derecha a izquierda (DIX = 1, bit 2)
+    LD      HL, (BLK_SX)
+    LD      DE, (BLK_DX)
+    CALL    CMP_SIGNED_HL_DE    ; Carry = 1 si SX < DX
+    JR      NC, @CHK_DIY
+    LD      A, (BLK_ARG)
+    SET     2, A
+    LD      (BLK_ARG), A
+    LD      DE, (BLK_NX)
+    DEC     DE
+    LD      HL, (BLK_SX)
+    ADD     HL, DE
+    LD      (BLK_SX), HL
+    LD      HL, (BLK_DX)
+    ADD     HL, DE
+    LD      (BLK_DX), HL
+
+@CHK_DIY:
+    ; Si BLK_DY > BLK_SY -> copiar de abajo a arriba (DIY = 1, bit 3)
+    LD      HL, (BLK_SY)
+    LD      DE, (BLK_DY)
+    CALL    CMP_SIGNED_HL_DE    ; Carry = 1 si SY < DY
+    JR      NC, @EXEC_LMMM
+    LD      A, (BLK_ARG)
+    SET     3, A
+    LD      (BLK_ARG), A
+    LD      DE, (BLK_NY)
+    DEC     DE
+    LD      HL, (BLK_SY)
+    ADD     HL, DE
+    LD      (BLK_SY), HL
+    LD      HL, (BLK_DY)
+    ADD     HL, DE
+    LD      (BLK_DY), HL
+
+@EXEC_LMMM:
+    CALL    WAIT_VDP_READY
+    LD      A, 32
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 17
+    OUT     (VDP_CTRL_PORT), A  ; R#17 := 32 (autoincremento SX..CMD)
+
+    LD      C, VDP_INDR_PORT
+    LD      HL, (BLK_SX)
+    OUT     (C), L              ; R#32: SX bajo
+    OUT     (C), H              ; R#33: SX alto
+    LD      HL, (BLK_SY)
+    OUT     (C), L              ; R#34: SY bajo
+    OUT     (C), H              ; R#35: SY alto
+    LD      HL, (BLK_DX)
+    OUT     (C), L              ; R#36: DX bajo
+    OUT     (C), H              ; R#37: DX alto
+    LD      HL, (BLK_DY)
+    OUT     (C), L              ; R#38: DY bajo
+    OUT     (C), H              ; R#39: DY alto
+    LD      HL, (BLK_NX)
+    OUT     (C), L              ; R#40: NX bajo
+    OUT     (C), H              ; R#41: NX alto
+    LD      HL, (BLK_NY)
+    OUT     (C), L              ; R#42: NY bajo
+    OUT     (C), H              ; R#43: NY alto
+    XOR     A
+    OUT     (C), A              ; R#44: CLR (no usado por LMMM)
+    LD      A, (BLK_ARG)
+    OUT     (C), A              ; R#45: ARG (DIX/DIY)
+    LD      A, VDP_CMD_LMMM     ; R#46: LMMM + IMP (0)
+    OUT     (C), A
+    RET
+
+; ==============================================================================
+; UTILIDADES DE 32 BITS Y MOTOR DE ELIPSES / CIRCULOS (ZINGL BRESENHAM)
+; ==============================================================================
+
+; ------------------------------------------------------------------------------
+; ADD32: Suma de 32 bits en memoria: (HL) = (HL) + (DE)
+; Destruye: AF, B, DE, HL
+; ------------------------------------------------------------------------------
+ADD32:
+    OR      A                   ; Limpiar Carry
+    LD      B, 4
+@LOOP:
+    LD      A, (DE)
+    ADC     A, (HL)
+    LD      (HL), A
+    INC     HL
+    INC     DE
+    DJNZ    @LOOP
+    RET
+
+; ------------------------------------------------------------------------------
+; NEG32: Complemento a 2 de 32 bits en memoria: (HL) = -(HL)
+; Destruye: AF, B, HL
+; ------------------------------------------------------------------------------
+NEG32:
+    LD      B, 4
+    SCF                         ; Sumar 1 al byte menos significativo (~x + 1)
+@LOOP:
+    LD      A, (HL)
+    CPL
+    ADC     A, 0
+    LD      (HL), A
+    INC     HL
+    DJNZ    @LOOP
+    RET
+
+; ------------------------------------------------------------------------------
+; SHL32_COPY: Copia 32 bits de (DE) a (HL) desplazados 1 bit a la izquierda (*2)
+; Destruye: AF, B, DE, HL
+; ------------------------------------------------------------------------------
+SHL32_COPY:
+    OR      A                   ; Limpiar Carry
+    LD      B, 4
+@LOOP:
+    LD      A, (DE)
+    RLA
+    LD      (HL), A
+    INC     HL
+    INC     DE
+    DJNZ    @LOOP
+    RET
+
+; ------------------------------------------------------------------------------
+; CMP32_SIGNED: Compara 32 bits con signo (HL) vs (DE)
+; Salida:   Carry = 1 si (HL) < (DE), Carry = 0 si (HL) >= (DE), Zero = 1 si ==
+; Destruye: AF, B, C, DE, HL
+; ------------------------------------------------------------------------------
+CMP32_SIGNED:
+    ; Comparar primero el byte de signo (offset +3) desplazando el bit de signo
+    INC     HL
+    INC     HL
+    INC     HL
+    INC     DE
+    INC     DE
+    INC     DE
+    LD      A, (HL)
+    XOR     80H
+    LD      C, A
+    LD      A, (DE)
+    XOR     80H
+    LD      B, A
+    LD      A, C
+    CP      B
+    RET     NZ
+    ; Bytes altos iguales: comparar los 3 bytes restantes sin signo
+    LD      B, 3
+@LOOP:
+    DEC     HL
+    DEC     DE
+    LD      A, (DE)
+    LD      C, A
+    LD      A, (HL)
+    CP      C
+    RET     NZ
+    DJNZ    @LOOP
+    RET                         ; Iguales: Zero = 1, Carry = 0
+
+; ------------------------------------------------------------------------------
+; MUL_U32_U16: Multiplica 32 bits sin signo en (ELP_TMP32) por BC -> (HL)
+; Nota: Usa algoritmo de suma y desplazamiento de 16 pasos (resultado 32 bits).
+; Entrada:  DE = puntero a operando de 32 bits, BC = multiplicador 16 bits,
+;           HL = puntero a destino de 32 bits
+; ------------------------------------------------------------------------------
+MUL_U32_U16:
+    PUSH    HL
+    ; Copiar operando de 32 bits a ELP_TMP32
+    PUSH    BC
+    EX      DE, HL
+    LD      DE, ELP_TMP32
+    LD      BC, 4
+    LDIR
+    POP     BC
+    ; Poner destino a 0
+    POP     HL
+    PUSH    HL
+    XOR     A
+    LD      (HL), A
+    INC     HL
+    LD      (HL), A
+    INC     HL
+    LD      (HL), A
+    INC     HL
+    LD      (HL), A
+    POP     HL
+
+    LD      A, 16
+@LOOP:
+    PUSH    AF
+    SRL     B
+    RR      C                   ; Bit 0 de BC -> Carry
+    JR      NC, @NO_ADD
+    PUSH    HL
+    PUSH    BC
+    LD      DE, ELP_TMP32
+    CALL    ADD32               ; (HL) += ELP_TMP32
+    POP     BC
+    POP     HL
+@NO_ADD:
+    PUSH    HL
+    PUSH    BC
+    LD      DE, ELP_TMP32
+    LD      HL, ELP_TMP32
+    CALL    SHL32_COPY          ; ELP_TMP32 <<= 1
+    POP     BC
+    POP     HL
+    POP     AF
+    DEC     A
+    JR      NZ, @LOOP
+    RET
+
+; ------------------------------------------------------------------------------
+; ISQRT_U32: Raíz cuadrada entera de un número de 32 bits sin signo
+; Entrada:  HL:DE = valor de 32 bits (HL = parte alta, DE = parte baja)
+; Salida:   BC = floor(sqrt(HL:DE))
+; Destruye: AF, BC, DE, HL
+; ------------------------------------------------------------------------------
+ISQRT_U32:
+    LD      (ELP_TMP32), DE
+    LD      (ELP_TMP32 + 2), HL
+    XOR     A
+    LD      (SQRT_REM), A
+    LD      (SQRT_REM + 1), A
+    LD      (SQRT_REM + 2), A
+    LD      (SQRT_REM + 3), A
+    LD      HL, 0
+    LD      (SQRT_RES), HL
+
+    LD      B, 16               ; 16 pares de bits = 32 bits
+@LOOP:
+    PUSH    BC
+    ; Desplazar 2 bits superiores de ELP_TMP32 hacia SQRT_REM
+    LD      B, 2
+@SH_LOOP:
+    LD      HL, ELP_TMP32
+    SLA     (HL)
+    INC     HL
+    RL      (HL)
+    INC     HL
+    RL      (HL)
+    INC     HL
+    RL      (HL)
+    LD      HL, SQRT_REM
+    RL      (HL)
+    INC     HL
+    RL      (HL)
+    INC     HL
+    RL      (HL)
+    INC     HL
+    RL      (HL)
+    DJNZ    @SH_LOOP
+
+    ; Calcular trial = (SQRT_RES << 2) + 1 en DE:HL (DE = alto, HL = bajo)
+    LD      HL, (SQRT_RES)
+    LD      DE, 0
+    ADD     HL, HL
+    RL      E
+    ADD     HL, HL
+    RL      E
+    INC     HL                  ; trial = (res << 2) + 1 (máx 18 bits -> E:HL)
+
+    ; Comparar SQRT_REM (bytes 0..2) con trial (E:HL)
+    LD      A, (SQRT_REM + 3)
+    OR      A
+    JR      NZ, @DO_SUB         ; Si byte 3 != 0, REM >= trial siempre
+    LD      A, (SQRT_REM + 2)
+    CP      E
+    JR      C, @NO_SUB
+    JR      NZ, @DO_SUB
+    LD      A, (SQRT_REM + 1)
+    CP      H
+    JR      C, @NO_SUB
+    JR      NZ, @DO_SUB
+    LD      A, (SQRT_REM + 0)
+    CP      L
+    JR      C, @NO_SUB
+
+@DO_SUB:
+    ; SQRT_REM -= trial
+    LD      A, (SQRT_REM + 0)
+    SUB     L
+    LD      (SQRT_REM + 0), A
+    LD      A, (SQRT_REM + 1)
+    SBC     A, H
+    LD      (SQRT_REM + 1), A
+    LD      A, (SQRT_REM + 2)
+    SBC     A, E
+    LD      (SQRT_REM + 2), A
+    LD      A, (SQRT_REM + 3)
+    SBC     A, 0
+    LD      (SQRT_REM + 3), A
+
+    ; SQRT_RES = (SQRT_RES << 1) | 1
+    LD      HL, (SQRT_RES)
+    ADD     HL, HL
+    INC     HL
+    LD      (SQRT_RES), HL
+    JR      @NEXT
+
+@NO_SUB:
+    ; SQRT_RES = SQRT_RES << 1
+    LD      HL, (SQRT_RES)
+    ADD     HL, HL
+    LD      (SQRT_RES), HL
+
+@NEXT:
+    POP     BC
+    DJNZ    @LOOP
+
+    LD      BC, (SQRT_RES)
+    RET
+
+; ------------------------------------------------------------------------------
+; DRAW_HSPAN: Dibuja un tramo horizontal inclusivo [DE..HL] en fila BC recortado
+; Entrada:  DE = X0 (izquierda), HL = X1 (derecha), BC = Y (todos 16 bits signo)
+; ------------------------------------------------------------------------------
+DRAW_HSPAN:
+    ; Comprobar clipping vertical: VDU_GVOY <= BC <= VDU_GVEY
+    PUSH    HL
+    PUSH    DE
+    LD      H, B
+    LD      L, C                ; HL = Y
+    LD      DE, (VDU_GVOY)
+    CALL    CMP_SIGNED_HL_DE
+    JR      C, @SKIP_POP        ; Y < VDU_GVOY
+    EX      DE, HL              ; DE = Y
+    LD      HL, (VDU_GVEY)
+    CALL    CMP_SIGNED_HL_DE
+    JR      C, @SKIP_POP        ; VDU_GVEY < Y
+    POP     DE                  ; DE = X0
+    POP     HL                  ; HL = X1
+
+    ; Comprobar visibilidad horizontal: X1 >= VDU_GVOX y X0 <= VDU_GVEX
+    PUSH    DE
+    LD      DE, (VDU_GVOX)
+    CALL    CMP_SIGNED_HL_DE    ; ¿X1 < VDU_GVOX?
+    POP     DE
+    RET     C
+    PUSH    HL
+    LD      HL, (VDU_GVEX)
+    CALL    CMP_SIGNED_HL_DE    ; ¿VDU_GVEX < X0?
+    POP     HL
+    RET     C
+
+    ; Recortar X1 (HL) y X0 (DE) al viewport horizontal
+    PUSH    DE                  ; Preservar X0 (CLIP_VAL_HL destruye DE)
+    CALL    CLIP_VAL_HL         ; HL = X1 recortado
+    POP     DE                  ; Recuperar X0
+    PUSH    HL                  ; Preservar X1 recortado
+    EX      DE, HL              ; HL = X0
+    CALL    CLIP_VAL_HL         ; HL = X0 recortado
+    POP     DE                  ; DE = X1 recortado
+
+    ; Enviar LMMV directo (DX = HL, DY = BC, NX = DE - HL + 1, NY = 1, ARG = 0)
+    PUSH    HL
+    PUSH    DE
+    CALL    WAIT_VDP_READY
+    LD      A, 36
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 17
+    OUT     (VDP_CTRL_PORT), A
+    POP     DE                  ; DE = X1
+    POP     HL                  ; HL = X0
+
+    PUSH    BC                  ; Preservar Y
+    LD      A, C                ; A = Y bajo
+    LD      C, VDP_INDR_PORT
+    OUT     (C), L              ; R#36: DX bajo
+    OUT     (C), H              ; R#37: DX alto
+    OUT     (C), A              ; R#38: DY bajo
+    OUT     (C), B              ; R#39: DY alto
+
+    ; NX = X1 - X0 + 1
+    EX      DE, HL              ; HL = X1, DE = X0
+    OR      A
+    SBC     HL, DE
+    INC     HL
+    OUT     (C), L              ; R#40: NX bajo
+    OUT     (C), H              ; R#41: NX alto
+    LD      A, 1
+    OUT     (C), A              ; R#42: NY bajo = 1
+    XOR     A
+    OUT     (C), A              ; R#43: NY alto = 0
+    LD      A, (COLOR)
+    OUT     (C), A              ; R#44: Color
+    XOR     A
+    OUT     (C), A              ; R#45: ARG = 0
+    LD      A, (LOG_OP)
+    OR      VDP_CMD_LMMV
+    OUT     (C), A              ; R#46: LMMV + LOG_OP
+    POP     BC
+    RET
+
+@SKIP_POP:
+    POP     DE
+    POP     HL
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_OUTLINE_ELLIPSE / VDP_FILL_ELLIPSE:
+; Entrada:  ELP_CX, ELP_CY = Centro en pantalla (16 bits con signo)
+;           ELP_RX, ELP_RY = Semiejes horizontales y verticales (>= 0)
+; ------------------------------------------------------------------------------
+VDP_OUTLINE_ELLIPSE:
+    XOR     A
+    LD      (ELP_FILL_MODE), A
+    JR      VDP_ELLIPSE_CORE
+
+VDP_FILL_ELLIPSE:
+    LD      A, 1
+    LD      (ELP_FILL_MODE), A
+
+VDP_ELLIPSE_CORE:
+    ; Casos degenerados (RX == 0 o RY == 0)
+    LD      HL, (ELP_RX)
+    LD      A, H
+    OR      L
+    JR      NZ, @CHK_RY_ZERO
+
+    ; RX == 0 -> Punto o línea vertical (CX, CY - RY) .. (CX, CY + RY)
+    LD      HL, (ELP_RY)
+    LD      A, H
+    OR      L
+    JR      NZ, @VERT_LINE
+    LD      HL, (ELP_CX)
+    LD      (END_X), HL
+    LD      HL, (ELP_CY)
+    LD      (END_Y), HL
+    JP      VDP_PLOT_POINT
+
+@VERT_LINE:
+    LD      HL, (ELP_CX)
+    LD      (START_X), HL
+    LD      (END_X), HL
+    LD      HL, (ELP_CY)
+    LD      DE, (ELP_RY)
+    OR      A
+    SBC     HL, DE
+    LD      (START_Y), HL
+    LD      HL, (ELP_CY)
+    ADD     HL, DE
+    LD      (END_Y), HL
+    JP      VDP_DRAW_LINE
+
+@CHK_RY_ZERO:
+    LD      HL, (ELP_RY)
+    LD      A, H
+    OR      L
+    JR      NZ, @INIT_ZINGL
+
+    ; RY == 0 -> Línea horizontal (CX - RX, CY) .. (CX + RX, CY)
+    LD      HL, (ELP_CX)
+    LD      DE, (ELP_RX)
+    OR      A
+    SBC     HL, DE
+    EX      DE, HL              ; DE = CX - RX
+    LD      HL, (ELP_CX)
+    LD      BC, (ELP_RX)
+    ADD     HL, BC              ; HL = CX + RX
+    LD      BC, (ELP_CY)
+    JP      DRAW_HSPAN
+
+@INIT_ZINGL:
+    ; a2 = RX * RX
+    LD      DE, (ELP_RX)
+    LD      B, D
+    LD      C, E
+    CALL    MUL_U16_U16
+    LD      (ELP_A2), DE
+    LD      (ELP_A2 + 2), HL
+    LD      (ELP_DY), DE        ; dy = a2
+    LD      (ELP_DY + 2), HL
+
+    ; 2a2 = a2 << 1
+    LD      DE, ELP_A2
+    LD      HL, ELP_2A2
+    CALL    SHL32_COPY
+
+    ; b2 = RY * RY
+    LD      DE, (ELP_RY)
+    LD      B, D
+    LD      C, E
+    CALL    MUL_U16_U16
+    LD      (ELP_B2), DE
+    LD      (ELP_B2 + 2), HL
+
+    ; 2b2 = b2 << 1
+    LD      DE, ELP_B2
+    LD      HL, ELP_2B2
+    CALL    SHL32_COPY
+
+    ; dx = -((2 * RX - 1) * b2)
+    LD      HL, (ELP_RX)
+    ADD     HL, HL
+    DEC     HL
+    LD      B, H
+    LD      C, L                ; BC = 2 * RX - 1
+    LD      DE, ELP_B2
+    LD      HL, ELP_DX
+    CALL    MUL_U32_U16
+    LD      HL, ELP_DX
+    CALL    NEG32
+
+    ; err = dx + dy
+    LD      HL, ELP_DX
+    LD      DE, ELP_ERR
+    LD      BC, 4
+    LDIR
+    LD      HL, ELP_ERR
+    LD      DE, ELP_DY
+    CALL    ADD32
+
+    ; Inicializar x = RX, y = 0
+    LD      HL, (ELP_RX)
+    LD      (ELP_X), HL
+    LD      HL, 0
+    LD      (ELP_Y), HL
+
+@MAIN_LOOP:
+    ; Mientras x >= 0
+    LD      HL, (ELP_X)
+    BIT     7, H
+    JP      NZ, @FINISH_Y
+
+    ; En modo contorno, dibujar los 4 puntos simétricos
+    LD      A, (ELP_FILL_MODE)
+    OR      A
+    CALL    Z, ELP_PLOT_4_POINTS
+
+    ; e2 = err << 1
+    LD      DE, ELP_ERR
+    LD      HL, ELP_E2
+    CALL    SHL32_COPY
+
+    ; Evaluar step_x (e2 >= dx) y step_y (e2 <= dy) antes de modificar dx/dy
+    XOR     A
+    LD      (ELP_STEP_FLAGS), A
+
+    LD      HL, ELP_E2
+    LD      DE, ELP_DX
+    CALL    CMP32_SIGNED        ; Carry = 0 si e2 >= dx
+    JR      C, @CHK_STEP_Y
+    LD      A, (ELP_STEP_FLAGS)
+    SET     0, A                ; Bit 0 = step_x
+    LD      (ELP_STEP_FLAGS), A
+
+@CHK_STEP_Y:
+    LD      HL, ELP_DY
+    LD      DE, ELP_E2
+    CALL    CMP32_SIGNED        ; Carry = 0 si dy >= e2 (e2 <= dy)
+    JR      C, @APPLY_STEPS
+    LD      A, (ELP_STEP_FLAGS)
+    SET     1, A                ; Bit 1 = step_y
+    LD      (ELP_STEP_FLAGS), A
+
+@APPLY_STEPS:
+    ; En modo relleno, dibujar las franjas horizontales justo antes de avanzar Y
+    LD      A, (ELP_FILL_MODE)
+    OR      A
+    JR      Z, @DO_STEP_X
+    LD      A, (ELP_STEP_FLAGS)
+    BIT     1, A
+    CALL    NZ, ELP_DRAW_2_SPANS
+
+@DO_STEP_X:
+    LD      A, (ELP_STEP_FLAGS)
+    BIT     0, A
+    JR      Z, @DO_STEP_Y
+    LD      HL, (ELP_X)
+    DEC     HL
+    LD      (ELP_X), HL
+    LD      HL, ELP_DX
+    LD      DE, ELP_2B2
+    CALL    ADD32
+    LD      HL, ELP_ERR
+    LD      DE, ELP_DX
+    CALL    ADD32
+
+@DO_STEP_Y:
+    LD      A, (ELP_STEP_FLAGS)
+    BIT     1, A
+    JP      Z, @MAIN_LOOP
+    LD      HL, (ELP_Y)
+    INC     HL
+    LD      (ELP_Y), HL
+    LD      HL, ELP_DY
+    LD      DE, ELP_2A2
+    CALL    ADD32
+    LD      HL, ELP_ERR
+    LD      DE, ELP_DY
+    CALL    ADD32
+    JP      @MAIN_LOOP
+
+@FINISH_Y:
+    ; Si x < 0 antes de llegar a y == RY (elipses muy estrechas), completar polo
+    LD      HL, 0
+    LD      (ELP_X), HL
+@FIN_LOOP:
+    LD      HL, (ELP_RY)
+    LD      DE, (ELP_Y)
+    CALL    CMP_SIGNED_HL_DE    ; ¿RY < Y?
+    RET     C
+    LD      A, (ELP_FILL_MODE)
+    OR      A
+    JR      NZ, @FIN_FILL
+    CALL    ELP_PLOT_4_POINTS
+    JR      @FIN_NEXT
+@FIN_FILL:
+    CALL    ELP_DRAW_2_SPANS
+@FIN_NEXT:
+    LD      HL, (ELP_Y)
+    INC     HL
+    LD      (ELP_Y), HL
+    JR      @FIN_LOOP
+
+; ------------------------------------------------------------------------------
+; ELP_PLOT_4_POINTS: Dibuja hasta 4 puntos simétricos sin duplicar en ejes
+; ------------------------------------------------------------------------------
+ELP_PLOT_4_POINTS:
+    ; 1. (CX + X, CY + Y)
+    LD      HL, (ELP_CX)
+    LD      DE, (ELP_X)
+    ADD     HL, DE
+    LD      (END_X), HL
+    LD      HL, (ELP_CY)
+    LD      DE, (ELP_Y)
+    ADD     HL, DE
+    LD      (END_Y), HL
+    CALL    VDP_PLOT_POINT
+
+    ; 2. Si X != 0: (CX - X, CY + Y)
+    LD      HL, (ELP_X)
+    LD      A, H
+    OR      L
+    JR      Z, @CHK_NEG_Y
+    EX      DE, HL
+    LD      HL, (ELP_CX)
+    OR      A
+    SBC     HL, DE
+    LD      (END_X), HL
+    CALL    VDP_PLOT_POINT
+
+@CHK_NEG_Y:
+    ; 3. Si Y != 0: (CX + X, CY - Y) y (si X != 0) (CX - X, CY - Y)
+    LD      HL, (ELP_Y)
+    LD      A, H
+    OR      L
+    RET     Z
+    EX      DE, HL
+    LD      HL, (ELP_CY)
+    OR      A
+    SBC     HL, DE
+    LD      (END_Y), HL
+
+    LD      HL, (ELP_CX)
+    LD      DE, (ELP_X)
+    ADD     HL, DE
+    LD      (END_X), HL
+    CALL    VDP_PLOT_POINT
+
+    LD      HL, (ELP_X)
+    LD      A, H
+    OR      L
+    RET     Z
+    EX      DE, HL
+    LD      HL, (ELP_CX)
+    OR      A
+    SBC     HL, DE
+    LD      (END_X), HL
+    JP      VDP_PLOT_POINT
+
+; ------------------------------------------------------------------------------
+; ELP_DRAW_2_SPANS: Dibuja 1 o 2 franjas horizontales simétricas en CY +/- Y
+; ------------------------------------------------------------------------------
+ELP_DRAW_2_SPANS:
+    ; Franja inferior: Y = CY + ELP_Y
+    LD      HL, (ELP_CY)
+    LD      DE, (ELP_Y)
+    ADD     HL, DE
+    LD      B, H
+    LD      C, L
+    CALL    @CALL_SPAN
+
+    ; Si ELP_Y == 0, no duplicar la línea central (importante en modo XOR)
+    LD      HL, (ELP_Y)
+    LD      A, H
+    OR      L
+    RET     Z
+
+    ; Franja superior: Y = CY - ELP_Y
+    EX      DE, HL
+    LD      HL, (ELP_CY)
+    OR      A
+    SBC     HL, DE
+    LD      B, H
+    LD      C, L
+
+@CALL_SPAN:
+    LD      HL, (ELP_CX)
+    LD      DE, (ELP_X)
+    OR      A
+    SBC     HL, DE
+    PUSH    HL                  ; Guardar X0 = CX - X
+    LD      HL, (ELP_CX)
+    ADD     HL, DE              ; HL = X1 = CX + X
+    POP     DE                  ; DE = X0
+    JP      DRAW_HSPAN
 
 ; ==============================================================================
 ; MOTOR DE TRIANGULO RELLENO CON CLIPPING DE VIEWPORT
