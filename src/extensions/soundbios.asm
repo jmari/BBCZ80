@@ -1,6 +1,6 @@
 ; ==============================================================================
-; audiobios.asm - Driver de audio (Konami SCC + PSG AY-3-8910) para MSX-DOS 2
-; Ensamblado objetivo: z88dk-z80asm (ORG 4000h, Pagina 1)
+; soundbios.asm (SOUND.LIB) - Driver de audio (Konami SCC + PSG AY-3-8910)
+; Ensamblado objetivo: z88dk-z80asm (ORG 4000h, Pagina 1) para MSX-DOS 2
 ; ==============================================================================
 
 KFUNC           EQU 0F88Fh      ; Area de trabajo en Pagina 3 para nombre opcional
@@ -26,14 +26,18 @@ SCC_REG_ENABLE  EQU 988Fh       ; Habilitacion de canales A..E (bits 0..4)
 ;   E = 1 : FUNC_WRITE_SCC -> Escribe A en direccion SCC (HL), Carry=0 OK / 1 error
 ;   E = 2 : FUNC_READ_SCC  -> Lee byte desde direccion SCC (HL) en A, Carry=0 OK / 1 error
 ;   E = 3 : FUNC_BBC_SOUND -> Lee 4 palabras (8 bytes) desde buffer en HL (ch, amp, pitch, dur)
-;   E = 4 : FUNC_BBC_ENVEL -> Guarda 14 bytes de envolvente desde buffer en HL
+;                             Canal 15 = comando especial de tempo (SOUND 15, div, 0, 0)
+;   E = 4 : FUNC_BBC_ENVEL -> Guarda 14 bytes de envolvente BBC BASIC desde buffer en HL
 ;   E = 5 : FUNC_WRITE_AY  -> Escribe A en registro AY (C = 0..13)
 ;   E = 6 : FUNC_READ_AY   -> Lee registro AY (C = 0..13) en A
+;   E = 7 : FUNC_SET_TEMPO -> A = divisor tempo (1..255; 0 = consultar actual), devuelve A
 
-MAX_ENVELOPES   EQU 8           ; (8 -> TICK_CHANNELS_P1 = 40C4h | 16 -> 4134h)
+MAX_ENVELOPES   EQU 64          ; 64 envolventes 
 ENV_ENTRY_SIZE  EQU 14
 NUM_CHANS       EQU 8
 ENV_ENTRY_BYTES EQU 14          ; 14 bytes por definicion de ENVELOPE
+FIFO_MAX        EQU 128         ; 128 notas en cola por canal (potencia de 2)
+FIFO_MASK       EQU 127         ; Mascara para indice circular (0..127)
 
 ;---------------------FUNCIONES DEL MAPPER-------------------------------
     EXTERN INIT_MAPPER_POINTERS
@@ -47,7 +51,7 @@ START_OF_DEVICE_HANDLER:
                 JR      EXEC_SCC_FUNCTION_ABS   ; +0 (4000h..4001h)
 DEVICE_ID:      DEFB    151                     ; +2 (4002h)
 DEVICE_NAME:    DEFM    "SCC+AY Audio Driver", 0 ; +3..+16h (20 bytes)
-DEVICE_VERSION: DEFW    0001h                   ; +17h..+18h (4017h..4018h)
+DEVICE_VERSION: DEFW    0002h                   ; +17h..+18h (4017h..4018h)
 EXEC_SCC_FUNCTION_ABS:
                 JP      EXEC_SCC_FUNCTION       ; +19h..+1Bh (4019h..401Bh)
 
@@ -60,23 +64,41 @@ SND_CH:         DB 0                            ; 4020h
 SND_VOL:        DB 0                            ; 4021h
 SND_SCC_CH:     DB 0                            ; 4022h
 SND_AMP_HI:     DB 0                            ; 4023h
-ENV_TABLE:      DEFS MAX_ENVELOPES * ENV_ENTRY_SIZE, 0 ; 4024h..4093h (si MAX_ENVELOPES=8)
 
 ; Estado por canal (8 canales: 0..2 AY, 3..7 SCC) -> 4094h..40C3h (48 bytes)
 CH_DUR_LO:      DEFS NUM_CHANS, 0               ; Duracion restante (byte bajo, 0 = inactivo)
 CH_DUR_HI:      DEFS NUM_CHANS, 0               ; Duracion restante (byte alto)
-CH_VOL:         DEFS NUM_CHANS, 0               ; Volumen actual (0..15)
+CH_VOL:         DEFS NUM_CHANS, 0               ; Volumen hardware actual (0..15)
 CH_ENV:         DEFS NUM_CHANS, 0               ; N envolvente activa (0 = ninguna, 1..MAX_ENVELOPES)
-CH_ENV_STEP:    DEFS NUM_CHANS, 0               ; Contador de ticks del paso actual
-CH_ENV_IDX:     DEFS NUM_CHANS, 0               ; Fase/paso actual dentro de la envolvente
+CH_ENV_STEP:    DEFS NUM_CHANS, 0               ; Contador de ticks hasta el siguiente paso de envolvente
+CH_ENV_IDX:     DEFS NUM_CHANS, 0               ; Fase ADSR actual (0=Atk, 1=Dec, 2=Sus, 3=Rel)
 
 ; ------------------------------------------------------------------------------
 ; TICK_CHANNELS_P1  (Direccion exacta: 40C4h con MAX_ENVELOPES=8 | 4134h con 16)
 ; Ejecutada por AUDIO_ISR_P0 con el segmento del driver ya activo en Pagina 1.
+; Gestiona divisor de tempo, cuenta atras de duracion, cola FIFO (128 notas/ch)
+; y envolventes BBC BASIC completas (ADSR + modulacion de tono en 3 secciones).
 ; Preserva IX, IY y el estado de Pagina 1; restaura Pagina 2 (RAMAD2) si toca SCC.
 ; ------------------------------------------------------------------------------
 TICK_CHANNELS_P1:
                 PUSH    IX
+
+                ; Pre-escalador de tempo global para duraciones y cola FIFO
+                ; (las envolventes siguen corriendo a 50 Hz en cada interrupcion)
+                LD      HL, TEMPO_CNT
+                DEC     (HL)
+                LD      A, 0
+                JR      NZ, TCK_TEMPO_HOLD
+                LD      A, (TEMPO_DIV)
+                OR      A
+                JR      NZ, TCK_TEMPO_RELOAD
+                INC     A                       ; Proteccion contra divisor 0 -> 1
+TCK_TEMPO_RELOAD:
+                LD      (HL), A
+                LD      A, 1                    ; 1 = este tick decrementa duracion
+TCK_TEMPO_HOLD:
+                LD      (TCK_DO_DUR), A
+
                 LD      B, 0                    ; B = indice de canal (0..7)
 
 TCK_LOOP:
@@ -91,7 +113,21 @@ TCK_LOOP:
                 ADD     HL, DE
                 LD      A, (HL)                 ; A = dur_hi
                 OR      C
-                JR      Z, TCK_NEXT_CHAN        ; Duracion 0 -> canal inactivo
+                JR      NZ, TCK_CHAN_ACTIVE
+
+                ; Duracion == 0: comprobar si esta en fase RELEASE (CH_ENV_IDX == 3)
+                LD      HL, CH_ENV_IDX
+                ADD     HL, DE
+                LD      A, (HL)
+                CP      3
+                JP      Z, TCK_ACTIVE_ENV       ; Sigue en Release hasta llegar a vol 0
+                JP      TCK_NEXT_CHAN           ; Canal completamente inactivo
+
+TCK_CHAN_ACTIVE:
+                ; Si en este tick no toca descontar duracion por TEMPO_DIV, solo envolvente
+                LD      A, (TCK_DO_DUR)
+                OR      A
+                JP      Z, TCK_ACTIVE_ENV
 
                 ; Decrementar duracion de 16 bits sin alterar B (indice de canal)
                 LD      A, C
@@ -105,11 +141,58 @@ TCK_LOOP:
                 ADD     HL, DE
                 LD      (HL), C                 ; Guarda dur_lo
 
-                ; Si llego a 0 tras decrementar (A = nuevo dur_hi, C = nuevo dur_lo), apagar canal
+                ; Si sigue > 0 tras decrementar, procesar envolvente
                 OR      C
-                JR      NZ, TCK_ACTIVE_ENV
+                JP      NZ, TCK_ACTIVE_ENV
 
-                ; --- Fin de nota: volumen a 0 y limpiar estado de envolvente ---
+                ; --- Fin de nota: comprobar si hay siguiente nota en la cola FIFO ---
+                LD      HL, FIFO_COUNT
+                ADD     HL, DE
+                LD      A, (HL)
+                OR      A
+                JR      NZ, TCK_POP_FIFO        ; Hay nota en cola -> lanzarla ya
+
+                ; Cola vacia: si usa envolvente y amplitud > 0, entrar en RELEASE (fase 3)
+                LD      HL, CH_ENV
+                ADD     HL, DE
+                LD      A, (HL)
+                OR      A
+                JR      Z, TCK_MUTE_CHAN        ; Sin envolvente -> silenciar directo
+
+                LD      HL, CH_ENV_AMP
+                ADD     HL, DE
+                LD      A, (HL)
+                OR      A
+                JR      Z, TCK_MUTE_CHAN        ; Ya estaba en 0 -> silenciar directo
+
+                LD      HL, CH_ENV_IDX
+                ADD     HL, DE
+                LD      (HL), 3                 ; Fase 3 = RELEASE
+                JP      TCK_ACTIVE_ENV
+
+TCK_POP_FIFO:
+                ; --- Sacar siguiente nota de FIFO y reproducirla ---
+                DEC     (HL)                    ; FIFO_COUNT[ch]--
+                LD      HL, FIFO_TAIL
+                ADD     HL, DE
+                LD      C, (HL)                 ; C = indice TAIL actual (0..127)
+                LD      A, C
+                INC     A
+                AND     FIFO_MASK
+                LD      (HL), A                 ; FIFO_TAIL[ch] = (TAIL + 1) & 127
+
+                PUSH    BC                      ; Guarda B (indice de canal del bucle)
+                LD      A, B                    ; A = canal (0..7)
+                LD      B, C                    ; B = indice TAIL (0..127)
+                CALL    FIFO_GET_PTR            ; HL = puntero a los 8 bytes en FIFO_BUF
+                CALL    PLAY_NOTE_NOW           ; Lanza la siguiente nota (DI ya activo)
+                POP     BC                      ; Restaura B (indice de canal)
+                JP      TCK_NEXT_CHAN
+
+TCK_MUTE_CHAN:
+                ; --- Silenciar canal y limpiar estado de envolvente ---
+                LD      E, B
+                LD      D, 0
                 XOR     A
                 LD      HL, CH_VOL
                 ADD     HL, DE
@@ -127,20 +210,35 @@ TCK_LOOP:
                 ADD     HL, DE
                 LD      (HL), A
 
+                LD      HL, CH_ENV_AMP
+                ADD     HL, DE
+                LD      (HL), A
+
                 LD      A, B                    ; A = canal (0..7)
                 LD      C, 0                    ; C = volumen 0
                 CALL    SET_HW_VOL
-                JR      TCK_NEXT_CHAN
+                JP      TCK_NEXT_CHAN
 
+; ------------------------------------------------------------------------------
+; Motor completo de ENVELOPE BBC BASIC (ADSR + modulacion de tono en 3 secciones)
+; Entrada: B = canal (0..7)
+; Estructura de (IX+0..13):
+;   +0: N     +1: T (bits 0..6 = paso 1/100s, bit 7 = 1 sin repeticion de tono)
+;   +2: PI1   +3: PI2   +4: PI3   (incremento de tono con signo por paso)
+;   +5: PN1   +6: PN2   +7: PN3   (numero de pasos por seccion de tono)
+;   +8: AA    +9: AD    +10: AS   +11: AR  (variacion de amplitud por paso)
+;   +12: ALA  +13: ALD            (niveles objetivo Attack y Decay, 0..126)
+; ------------------------------------------------------------------------------
 TCK_ACTIVE_ENV:
-                ; --- Canal activo: comprobar si usa envolvente ---
+                LD      E, B
+                LD      D, 0
                 LD      HL, CH_ENV
                 ADD     HL, DE
                 LD      A, (HL)                 ; A = envolvente (0 = fija, 1..MAX_ENVELOPES)
                 OR      A
-                JR      Z, TCK_NEXT_CHAN
+                JP      Z, TCK_NEXT_CHAN
                 CP      MAX_ENVELOPES + 1
-                JR      NC, TCK_NEXT_CHAN       ; Ignora indices fuera de rango
+                JP      NC, TCK_NEXT_CHAN       ; Ignora indices fuera de rango
 
                 ; Calcular direccion en ENV_TABLE: ENV_TABLE + (env - 1) * 14
                 LD      HL, ENV_TABLE
@@ -158,30 +256,231 @@ TCK_ENV_READY:
                 PUSH    HL
                 POP     IX                      ; IX = puntero a los 14 bytes de la envolvente
 
-                ; Avanzar contador de paso de envolvente (CH_ENV_STEP + B)
+                ; Temporizador de paso T (1/100s -> ticks a 50Hz: ((T & 7Fh) + 1) >> 1, min 1)
                 LD      E, B
                 LD      D, 0
                 LD      HL, CH_ENV_STEP
                 ADD     HL, DE
-                INC     (HL)
-                LD      A, (HL)
-                CP      4                       ; Cada 4 ticks avanza 1 nivel
-                JR      C, TCK_NEXT_CHAN
-                LD      (HL), 0
+                DEC     (HL)
+                JP      NZ, TCK_NEXT_CHAN       ; Aun no toca ejecutar paso de envolvente
 
-                ; Decrementar volumen actual si > 0 (CH_VOL + B)
-                LD      HL, CH_VOL
-                ADD     HL, DE
-                LD      A, (HL)
-                OR      A
-                JR      Z, TCK_APPLY_VOL
-                DEC     A
+                ; Recargar CH_ENV_STEP desde (IX+1)
+                LD      A, (IX+1)
+                AND     7Fh
+                INC     A
+                SRL     A                       ; Convierte 1/100s -> ticks de 20ms (50Hz)
+                JR      NZ, TCK_STEP_OK
+                INC     A                       ; Minimo 1 tick
+TCK_STEP_OK:
                 LD      (HL), A
 
-TCK_APPLY_VOL:
-                LD      C, A                    ; C = nuevo volumen (0..15)
+                ; ==============================================================
+                ; A) ENVOLVENTE DE AMPLITUD ADSR (escala BBC 0..126 -> HW 0..15)
+                ; ==============================================================
+                LD      HL, CH_ENV_IDX
+                ADD     HL, DE
+                LD      A, (HL)                 ; A = fase actual (0=Atk, 1=Dec, 2=Sus, 3=Rel)
+                OR      A
+                JR      Z, ENV_PHASE_ATK
+                DEC     A
+                JR      Z, ENV_PHASE_DEC
+                DEC     A
+                JP      Z, ENV_PHASE_SUS
+                JP      ENV_PHASE_REL
+
+; --- Fase 0: ATTACK (AA hacia ALA) ---
+ENV_PHASE_ATK:
+                LD      C, (IX+8)               ; C = AA (con signo)
+                LD      A, C
+                OR      A
+                JR      NZ, ENV_ATK_RUN
+                ; AA == 0 -> pasar directo a Decay
+                LD      (HL), 1
+                JR      ENV_PHASE_DEC
+ENV_ATK_RUN:
+                LD      A, (IX+12)              ; Target = ALA (0..126)
+                CP      127
+                JR      C, ENV_ATK_T_OK
+                LD      A, 126
+ENV_ATK_T_OK:
+                LD      L, A                    ; L = target ALA
+                CALL    ENV_STEP_AMP_TARGET     ; A = nueva amp; Carry=1 si alcanzo target
+                JP      NC, ENV_APPLY_VOL
+                LD      HL, CH_ENV_IDX
+                ADD     HL, DE
+                LD      (HL), 1                 ; Pasa a fase 1 (Decay)
+                JP      ENV_APPLY_VOL
+
+; --- Fase 1: DECAY (AD hacia ALD) ---
+ENV_PHASE_DEC:
+                LD      C, (IX+9)               ; C = AD (con signo)
+                LD      A, C
+                OR      A
+                JR      NZ, ENV_DEC_RUN
+                ; AD == 0 -> pasar directo a Sustain
+                LD      HL, CH_ENV_IDX
+                ADD     HL, DE
+                LD      (HL), 2
+                JR      ENV_PHASE_SUS
+ENV_DEC_RUN:
+                LD      A, (IX+13)              ; Target = ALD (0..126)
+                CP      127
+                JR      C, ENV_DEC_T_OK
+                LD      A, 126
+ENV_DEC_T_OK:
+                LD      L, A                    ; L = target ALD
+                CALL    ENV_STEP_AMP_TARGET     ; A = nueva amp; Carry=1 si alcanzo target
+                JP      NC, ENV_APPLY_VOL
+                LD      HL, CH_ENV_IDX
+                ADD     HL, DE
+                LD      (HL), 2                 ; Pasa a fase 2 (Sustain)
+                JP      ENV_APPLY_VOL
+
+; --- Fase 2: SUSTAIN (AS mientras dura la nota) ---
+ENV_PHASE_SUS:
+                LD      C, (IX+10)              ; C = AS (con signo, normalmente <= 0)
+                LD      A, C
+                OR      A
+                JP      Z, ENV_DO_PITCH         ; AS == 0 -> volumen constante
+                LD      L, 0                    ; Target limite inferior = 0
+                BIT     7, C
+                JR      NZ, ENV_SUS_STEP
+                LD      L, 126                  ; Si AS > 0, limite superior = 126
+ENV_SUS_STEP:
+                CALL    ENV_STEP_AMP_TARGET     ; A = nueva amp (0..126)
+                JP      ENV_APPLY_VOL
+
+; --- Fase 3: RELEASE (AR tras acabar duracion hasta llegar a 0) ---
+ENV_PHASE_REL:
+                LD      C, (IX+11)              ; C = AR (con signo, debe ser < 0)
+                BIT     7, C
+                JP      Z, TCK_MUTE_CHAN        ; AR >= 0 -> silenciar inmediato (evita cuelgue)
+                LD      L, 0                    ; Target = 0
+                CALL    ENV_STEP_AMP_TARGET     ; A = nueva amp (0..126)
+                OR      A
+                JP      Z, TCK_MUTE_CHAN        ; Llego a 0 -> fin de Release, apagar canal
+
+ENV_APPLY_VOL:
+                ; Guardar amplitud interna (0..126) y aplicar volumen HW (amp >> 3 = 0..15)
+                LD      HL, CH_ENV_AMP
+                ADD     HL, DE
+                LD      (HL), A
+                SRL     A
+                SRL     A
+                SRL     A                       ; A = volumen hardware (0..15)
+                LD      C, A
+                LD      HL, CH_VOL
+                ADD     HL, DE
+                CP      (HL)                    ; Solo escribir al chip si cambio el volumen
+                JP      Z, ENV_DO_PITCH
+                LD      (HL), A
                 LD      A, B                    ; A = canal (0..7)
                 CALL    SET_HW_VOL
+
+                ; ==============================================================
+                ; B) MODULACION DE TONO (PI1..PI3, PN1..PN3 y bit 7 de T)
+                ; ==============================================================
+ENV_DO_PITCH:
+                LD      E, B
+                LD      D, 0
+                LD      HL, CH_P_SEC
+                ADD     HL, DE
+                LD      A, (HL)                 ; A = seccion actual (0..2, 3=fin, FFh=inicio)
+                CP      3
+                JP      Z, TCK_NEXT_CHAN        ; Modulacion de tono detenida (sin repeticion)
+
+                CP      0FFh
+                JR      NZ, ENV_P_LOADED
+                ; Primera ejecucion: inicializar seccion 0 con PN1
+                XOR     A
+                LD      (HL), A                 ; CH_P_SEC[ch] = 0
+                LD      HL, CH_P_CNT
+                ADD     HL, DE
+                LD      A, (IX+5)               ; PN1
+                LD      (HL), A
+                XOR     A                       ; A = seccion 0
+
+ENV_P_LOADED:
+                ; Buscar seccion activa con PN > 0 (max 3 saltos si PN1=PN2=PN3=0)
+                LD      C, A                    ; C = seccion actual (0..2)
+                PUSH    BC                      ; Guarda B (canal) y C (seccion)
+                LD      B, 3                    ; Max 3 saltos de seccion vacia
+
+ENV_P_FIND_SEC:
+                LD      HL, CH_P_CNT
+                ADD     HL, DE
+                LD      A, (HL)                 ; A = pasos restantes en seccion C
+                OR      A
+                JR      NZ, ENV_P_HAVE_STEP     ; Quedan pasos en esta seccion
+
+                ; Seccion agotada -> pasar a la siguiente
+                INC     C
+                LD      A, C
+                CP      1
+                JR      Z, ENV_P_LOAD_PN2
+                CP      2
+                JR      Z, ENV_P_LOAD_PN3
+
+                ; Fin de seccion 3: comprobar bit 7 de T (1 = no repetir, 0 = repetir)
+                BIT     7, (IX+1)
+                JR      NZ, ENV_P_STOP
+                LD      C, 0
+                LD      A, (IX+5)               ; Recargar PN1
+                JR      ENV_P_STORE_PN
+
+ENV_P_LOAD_PN2:
+                LD      A, (IX+6)               ; PN2
+                JR      ENV_P_STORE_PN
+ENV_P_LOAD_PN3:
+                LD      A, (IX+7)               ; PN3
+ENV_P_STORE_PN:
+                LD      (HL), A                 ; Guarda nuevo CH_P_CNT[ch]
+                DJNZ    ENV_P_FIND_SEC
+
+                ; Todas las secciones tienen PN == 0 -> detener modulacion de tono
+ENV_P_STOP:
+                POP     BC                      ; Restaura B = canal
+                LD      HL, CH_P_SEC
+                ADD     HL, DE
+                LD      (HL), 3                 ; 3 = detenida
+                JP      TCK_NEXT_CHAN
+
+ENV_P_HAVE_STEP:
+                ; Decrementar pasos restantes y guardar seccion activa
+                DEC     (HL)                    ; CH_P_CNT[ch]--
+                LD      A, C                    ; A = seccion activa (0, 1 o 2)
+                POP     BC                      ; Restaura B = canal
+                LD      HL, CH_P_SEC
+                ADD     HL, DE
+                LD      (HL), A                 ; Guarda CH_P_SEC[ch]
+
+                ; Leer incremento PI correspondiente: IX+2 (sec 0), IX+3 (sec 1), IX+4 (sec 2)
+                OR      A
+                JR      Z, ENV_GET_PI1
+                DEC     A
+                JR      Z, ENV_GET_PI2
+                LD      C, (IX+4)               ; PI3
+                JR      ENV_APPLY_PI
+ENV_GET_PI1:
+                LD      C, (IX+2)               ; PI1
+                JR      ENV_APPLY_PI
+ENV_GET_PI2:
+                LD      C, (IX+3)               ; PI2
+
+ENV_APPLY_PI:
+                LD      A, C
+                OR      A
+                JP      Z, TCK_NEXT_CHAN        ; PI == 0 -> no cambia el tono
+
+                ; Sumar PI (con signo, mod 256 como en BBC Micro) al pitch actual del canal
+                LD      HL, CH_PITCH
+                ADD     HL, DE
+                LD      A, (HL)
+                ADD     A, C
+                LD      (HL), A                 ; Guarda nuevo pitch (0..255)
+                LD      C, A                    ; C = nuevo pitch
+                LD      A, B                    ; A = canal (0..7)
+                CALL    SET_HW_PITCH
 
 TCK_NEXT_CHAN:
                 INC     B
@@ -193,9 +492,55 @@ TCK_NEXT_CHAN:
                 RET
 
 ; ------------------------------------------------------------------------------
+; ENV_STEP_AMP_TARGET: Aplica un paso con signo C a CH_ENV_AMP[DE] hacia target L
+; Entrada: DE = canal (0..7), C = delta con signo (-127..127), L = target (0..126)
+; Salida:  A = nueva amplitud (0..126), Carry = 1 si alcanzo/supero target, 0 si no
+; Preserva: B, DE, IX
+; ------------------------------------------------------------------------------
+ENV_STEP_AMP_TARGET:
+                LD      H, L                    ; H = target (0..126)
+                PUSH    HL                      ; Guarda target en pila
+                LD      HL, CH_ENV_AMP
+                ADD     HL, DE
+                LD      A, (HL)                 ; A = amplitud actual (0..126)
+                POP     HL                      ; H = target (0..126)
+
+                BIT     7, C
+                JR      NZ, ENV_STEP_NEG
+
+                ; --- Delta positivo (> 0) ---
+                ADD     A, C                    ; A <= 126 + 127 = 253 (sin overflow)
+                CP      H                       ; A >= target?
+                JR      NC, ENV_HIT_TARGET
+                CP      127
+                JR      C, ENV_NO_HIT
+                LD      A, 126
+                SCF
+                RET
+
+ENV_STEP_NEG:
+                ; --- Delta negativo (< 0) ---
+                ADD     A, C                    ; Carry=0 indica underflow (< 0)
+                JR      C, ENV_NEG_NO_UF
+                XOR     A                       ; Clamp a 0
+ENV_NEG_NO_UF:
+                CP      H                       ; A <= target?
+                JR      Z, ENV_HIT_TARGET
+                JR      C, ENV_HIT_TARGET
+
+ENV_NO_HIT:
+                OR      A                       ; Carry = 0 (aun no alcanzo target)
+                RET
+
+ENV_HIT_TARGET:
+                LD      A, H                    ; Fija exactamente en target
+                SCF                             ; Carry = 1 (alcanzo target)
+                RET
+
+; ------------------------------------------------------------------------------
 ; SET_HW_VOL
 ; Entrada: A = canal (0..2 AY, 3..7 SCC), C = volumen (0..15)
-; Preserva BC, DE y HL.
+; Preserva BC, DE, HL e IX.
 ; ------------------------------------------------------------------------------
 SET_HW_VOL:
                 PUSH    BC
@@ -256,11 +601,144 @@ SET_VOL_DONE:
                 RET
 
 ; ------------------------------------------------------------------------------
+; SET_HW_PITCH
+; Actualiza frecuencia hardware (AY tono, AY ruido R#6 o SCC) desde la ISR.
+; Entrada: A = canal (0..2 AY, 3..7 SCC), C = pitch (0..255)
+; Preserva BC, DE, HL e IX. (Llamar siempre con DI activo)
+; ------------------------------------------------------------------------------
+SET_HW_PITCH:
+                PUSH    BC
+                PUSH    DE
+                PUSH    HL
+
+                LD      B, A                    ; B = canal (0..7)
+                CP      3
+                JP      NC, SHP_SCC
+
+                ; --- AY-3-8910: comprobar si este canal esta en modo ruido ---
+                LD      E, A
+                LD      D, 0
+                LD      HL, CH_IS_NOISE
+                ADD     HL, DE
+                LD      A, (HL)
+                OR      A
+                JR      Z, SHP_AY_TONE
+
+                ; Ruido -> Registro 6 (5 bits: 0..31)
+                LD      A, 6
+                OUT     (AY_REG_PORT), A
+                LD      A, C
+                AND     1Fh
+                OUT     (AY_WRITE_PORT), A
+                JP      SHP_DONE
+
+SHP_AY_TONE:
+                ; Periodo AY = 600 - (min(pitch, 250) * 2), minimo 0020h
+                LD      A, C
+                CP      250
+                JR      C, SHP_AY_OK
+                LD      A, 250
+SHP_AY_OK:
+                LD      L, A
+                LD      H, 0
+                ADD     HL, HL                  ; HL = pitch * 2
+                EX      DE, HL                  ; DE = pitch * 2
+                LD      HL, 600
+                OR      A
+                SBC     HL, DE                  ; HL = 600 - (pitch * 2)
+                JR      NC, SHP_AY_WRITE
+                LD      HL, 0020h
+
+SHP_AY_WRITE:
+                ; Canal B (0..2) -> registros (B*2) y (B*2 + 1)
+                LD      A, B
+                ADD     A, A
+                OUT     (AY_REG_PORT), A
+                LD      A, L
+                OUT     (AY_WRITE_PORT), A
+                LD      A, B
+                ADD     A, A
+                INC     A
+                OUT     (AY_REG_PORT), A
+                LD      A, H
+                AND     0Fh
+                OUT     (AY_WRITE_PORT), A
+                JP      SHP_DONE
+
+SHP_SCC:
+                SUB     3                       ; A = canal SCC (0..4)
+                CP      5
+                JP      NC, SHP_DONE
+                LD      B, A                    ; B = canal SCC (0..4)
+
+                LD      A, (SCC_SLOT_ID)
+                CP      0FFh
+                JP      Z, SHP_DONE
+
+                ; Divisor SCC = 1000 - (min(pitch, 250) * 3), minimo 0040h
+                LD      A, C
+                CP      250
+                JR      C, SHP_SCC_OK
+                LD      A, 250
+SHP_SCC_OK:
+                LD      L, A
+                LD      H, 0
+                LD      D, H
+                LD      E, L
+                ADD     HL, HL                  ; * 2
+                ADD     HL, DE                  ; * 3
+                EX      DE, HL                  ; DE = pitch * 3
+                LD      HL, 1000
+                OR      A
+                SBC     HL, DE                  ; HL = 1000 - (pitch * 3)
+                JP      NC, SHP_SCC_MAP
+                LD      HL, 0040h
+
+SHP_SCC_MAP:
+                EX      DE, HL                  ; DE = divisor SCC de 12 bits
+                LD      A, B
+                ADD     A, A                    ; canal SCC * 2
+                LD      L, A
+                LD      H, 0
+                LD      BC, SCC_REG_FREQ        ; 9880h
+                ADD     HL, BC                  ; HL = SCC_REG_FREQ + (ch * 2)
+
+                PUSH    DE                      ; Guarda divisor SCC
+                PUSH    HL                      ; Guarda direccion registro SCC
+                LD      A, (SCC_SLOT_ID)
+                LD      H, 80h
+                CALL    ENASLT
+                DI
+                POP     HL                      ; HL = SCC_REG_FREQ + (ch * 2)
+                POP     DE                      ; DE = divisor SCC
+
+                LD      A, 3Fh
+                LD      (SCC_BANK0), A
+                LD      (HL), E
+                INC     HL
+                LD      A, D
+                AND     0Fh
+                LD      (HL), A
+
+                LD      A, (RAMAD2)
+                LD      H, 80h
+                CALL    ENASLT
+                DI
+
+SHP_DONE:
+                POP     HL
+                POP     DE
+                POP     BC
+                RET
+
+; ------------------------------------------------------------------------------
 ; Despachador principal EXTBIO
 ; ------------------------------------------------------------------------------
 EXEC_SCC_FUNCTION:
                 PUSH    AF
                 LD      A, E
+                CP      7
+                JP      Z, FUNC_SET_TEMPO
                 CP      6
                 JP      Z, FUNC_READ_AY
                 CP      5
@@ -292,6 +770,19 @@ MAIN_SEGMENT:       DEFW 0              ; 2 bytes requerido por mapper.asm
 SND_DUR_LO:         DB 0
 SND_DUR_HI:         DB 0
 SCC_EN_MIRROR:      DB 0                ; Copia en RAM de SCC_REG_ENABLE (988Fh es W/O)
+
+; Variables de tempo, envolvente completa y control FIFO
+TEMPO_DIV:          DB 1                ; Divisor de tempo (1 = 50Hz normal, >1 mas lento)
+TEMPO_CNT:          DB 1                ; Contador actual del divisor de tempo
+TCK_DO_DUR:         DB 0                ; Flag temporal de tick de duracion en ISR
+CH_ENV_AMP:         DEFS NUM_CHANS, 0   ; Amplitud interna ADSR (0..126) por canal
+CH_PITCH:           DEFS NUM_CHANS, 0   ; Pitch actual (0..255) para modulacion de tono
+CH_IS_NOISE:        DEFS NUM_CHANS, 0   ; 1 si canal reproduce ruido (ch 0), 0 si tono
+CH_P_SEC:           DEFS NUM_CHANS, 0   ; Seccion de tono activa (0..2, 3=fin, FFh=inicio)
+CH_P_CNT:           DEFS NUM_CHANS, 0   ; Pasos restantes en seccion de tono activa
+FIFO_HEAD:          DEFS NUM_CHANS, 0   ; Indice de escritura por canal (0..127)
+FIFO_TAIL:          DEFS NUM_CHANS, 0   ; Indice de lectura por canal (0..127)
+FIFO_COUNT:         DEFS NUM_CHANS, 0   ; Notas pendientes por canal (0..128)
 
 ; ------------------------------------------------------------------------------
 ; E = 0 : FUNC_PRESENCE
@@ -428,25 +919,173 @@ SKIP_SCC_READ:
                 RET
 
 ; ------------------------------------------------------------------------------
-; E = 3 : FUNC_BBC_SOUND (Estandar BBC BASIC)
+; FIFO_GET_PTR: Calcula puntero al slot de 8 bytes en FIFO_BUF (FIFO_MAX = 128)
+; Entrada: A = canal interno (0..7), B = indice en cola (0..127)
+; Salida:  HL = FIFO_BUF + (canal * 1024) + (indice * 8)
+; Destruye: AF, DE
+; ------------------------------------------------------------------------------
+FIFO_GET_PTR:
+                LD      L, B
+                LD      H, 0
+                ADD     HL, HL                  ; * 2
+                ADD     HL, HL                  ; * 4
+                ADD     HL, HL                  ; * 8 (0000h..03F8h)
+
+                ADD     A, A                    ; canal * 2
+                ADD     A, A                    ; canal * 4 (00h..1Ch)
+                OR      H                       ; Combina canal*1024 con indice*8
+                LD      H, A                    ; HL = 0000h..1FF8h
+
+                LD      DE, FIFO_BUF
+                ADD     HL, DE
+                RET
+
+; ------------------------------------------------------------------------------
+; E = 3 : FUNC_BBC_SOUND (Estandar BBC BASIC con cola FIFO 128/ch, flush y tempo)
 ; Entrada: HL = Puntero a SCRAP (4 palabras = 8 bytes en little-endian):
-;          +0..+1: channel (BBC: 1..3 AY, 4..8 SCC; soporta mascara &10 flush)
-;          +2..+3: amplitude (-15..0 volumen fijo; 1..MAX_ENVELOPES envolvente)
+;          +0..+1: channel (BBC: 0 ruido, 1..3 AY, 4..8 SCC; bit 4 = &10 flush; 15 = tempo)
+;          +2..+3: amplitude (-15..0 volumen fijo; 1..MAX_ENVELOPES envolvente; o tempo en ch 15)
 ;          +4..+5: pitch (0..255)
 ;          +6..+7: duration (0 = silencia, 1..254 = 1/20s, -1/FFFFh = infinita)
 ; Salida:  A = 0, Carry = 0 si OK; A = 0FFh, Carry = 1 si error SCC
 ; ------------------------------------------------------------------------------
 SND_IS_NOISE:   DB      0                       ; 0 = Tono normal, 1 = Ruido (Canal 0)
+
 FUNC_BBC_SOUND:
                 POP     AF                      ; Limpia el PUSH AF del despachador
                 PUSH    HL                      ; Guarda puntero original a SCRAP
+
+                ; 1. Determinar canal interno (0..7) o comando especial de tempo (15)
+                LD      A, (HL)
+                AND     0Fh                     ; Ignora nibbles altos de control (&10 flush)
+                CP      15                      ; Canal 15 = comando especial TEMPO?
+                JP      Z, BBC_SET_TEMPO_CMD
+
+                OR      A                       ; Canal == 0 (Ruido)?
+                JR      NZ, BBC_CHK_NOT_NOISE
+                LD      A, 3                    ; Canal 0 comparte slot interno 2 (Canal C)
+BBC_CHK_NOT_NOISE:
+                DEC     A                       ; Convierte 1..8 -> 0..7
+                CP      NUM_CHANS
+                JP      NC, SOUND_IGNORE_CH0    ; Fuera de rango (> 8)
+
+                LD      C, A                    ; C = canal interno (0..7)
+                LD      B, 0
+
+                ; Proteger comprobacion FIFO / reproduccion frente a H.TIMI
+                LD      A, I
+                PUSH    AF                      ; [SP] = IFF2, [SP+2] = SCRAP (HL)
+                DI
+
+                ; Comprobar bit 4 (&10 = FLUSH) del primer byte de SCRAP
+                BIT     4, (HL)
+                JR      Z, FIFO_CHECK_BUSY
+
+                ; --- FLUSH: vaciar cola del canal y reproducir al instante ---
+                XOR     A
+                LD      HL, FIFO_HEAD
+                ADD     HL, BC
+                LD      (HL), A
+                LD      HL, FIFO_TAIL
+                ADD     HL, BC
+                LD      (HL), A
+                LD      HL, FIFO_COUNT
+                ADD     HL, BC
+                LD      (HL), A
+                JR      BBC_SND_PLAY_NOW
+
+FIFO_CHECK_BUSY:
+                ; Esta el canal sonando ahora mismo? (CH_DUR_LO | CH_DUR_HI != 0)
+                LD      HL, CH_DUR_LO
+                ADD     HL, BC
+                LD      A, (HL)
+                LD      HL, CH_DUR_HI
+                ADD     HL, BC
+                OR      (HL)
+                JR      Z, BBC_SND_PLAY_NOW     ; Duracion == 0 -> canal libre, sonar ya
+
+                ; --- Canal ocupado: intentar encolar los 8 bytes de SCRAP en FIFO ---
+                LD      HL, FIFO_COUNT
+                ADD     HL, BC
+                LD      A, (HL)
+                CP      FIFO_MAX
+                JR      NC, BBC_SND_DONE        ; Cola llena (128 notas): descartar sin colgar
+
+                INC     (HL)                    ; FIFO_COUNT[ch]++
+                LD      HL, FIFO_HEAD
+                ADD     HL, BC
+                LD      B, (HL)                 ; B = indice HEAD actual (0..127)
+                LD      A, B
+                INC     A
+                AND     FIFO_MASK
+                LD      (HL), A                 ; FIFO_HEAD[ch] = (HEAD + 1) & 127
+
+                LD      A, C                    ; A = canal (0..7), B = HEAD anterior
+                CALL    FIFO_GET_PTR            ; HL = destino en FIFO_BUF
+                EX      DE, HL                  ; DE = destino en FIFO_BUF
+                POP     AF                      ; Extrae IFF2 temporalmente
+                POP     HL                      ; HL = SCRAP original
+                PUSH    HL                      ; Conserva SCRAP en pila
+                PUSH    AF                      ; Reapila IFF2
+                LD      BC, 8
+                LDIR                            ; Copia 8 bytes de SCRAP a la cola FIFO
+                JR      BBC_SND_DONE
+
+BBC_SND_PLAY_NOW:
+                POP     AF                      ; Extrae IFF2 temporalmente
+                POP     HL                      ; HL = SCRAP original
+                PUSH    HL                      ; Conserva SCRAP en pila
+                PUSH    AF                      ; Reapila IFF2
+                CALL    PLAY_NOTE_NOW           ; Reproduce inmediatamente (DI ya activo)
+                JR      C, BBC_SND_ERR
+
+BBC_SND_DONE:
+                POP     AF                      ; Restaura IFF2 original
+                JP      PO, BBC_SND_NO_EI
+                EI
+BBC_SND_NO_EI:
+                POP     HL                      ; Restaura HL = SCRAP
+                XOR     A                       ; A = 0, Carry = 0
+                RET
+
+BBC_SND_ERR:
+                POP     AF                      ; Restaura IFF2 original
+                JP      PO, BBC_SND_ERR_NO_EI
+                EI
+BBC_SND_ERR_NO_EI:
+                POP     HL                      ; Restaura HL = SCRAP
+                LD      A, 0FFh
+                SCF                             ; Carry = 1
+                RET
+
+BBC_SET_TEMPO_CMD:
+                INC     HL
+                INC     HL                      ; Apunta al 2o parametro (+2 = tempo)
+                LD      A, (HL)
+                OR      A
+                JR      NZ, BBC_TEMPO_OK
+                INC     A                       ; Si pasan 0, forzar minimo 1
+BBC_TEMPO_OK:
+                LD      (TEMPO_DIV), A
+                LD      (TEMPO_CNT), A
+                POP     HL                      ; Restaura HL = SCRAP
+                XOR     A                       ; A = 0, Carry = 0
+                RET
+
+; ------------------------------------------------------------------------------
+; PLAY_NOTE_NOW: Decodifica y dispara 8 bytes de nota (desde SCRAP o FIFO_BUF)
+; Entrada: HL = puntero a los 8 bytes de la nota (LLAMAR SIEMPRE CON DI ACTIVO)
+; Salida:  A = 0, Carry = 0 si OK; A = 0FFh, Carry = 1 si error SCC. Preserva HL.
+; ------------------------------------------------------------------------------
+PLAY_NOTE_NOW:
+                PUSH    HL                      ; Guarda puntero original a la nota
 
                 ; 1. Leer canal estilo BBC (+0): 0 -> Ruido (en Canal C), 1..3 -> AY, 4..8 -> SCC
                 XOR     A
                 LD      (SND_IS_NOISE), A       ; Por defecto: modo tono
                 LD      A, (HL)
                 AND     0Fh                     ; Ignora nibbles altos de control (&10 flush)
-                OR      A                       ; ¿Canal == 0?
+                OR      A                       ; Canal == 0?
                 JR      NZ, BBC_NOT_NOISE
                 LD      A, 1
                 LD      (SND_IS_NOISE), A       ; Activa flag de ruido
@@ -456,8 +1095,8 @@ BBC_NOT_NOISE:
                 CP      NUM_CHANS
                 JP      NC, SOUND_IGNORE_CH0    ; Fuera de rango (> 8)
                 LD      (SND_CH), A
+
                 ; Desactivar canal en la ISR (duracion = 0) ANTES de tocar tablas/hardware.
-                ; Asi TICK_CHANNELS_P1 ignora este canal aunque salte H.TIMI a mitad.
                 LD      C, A
                 LD      B, 0
                 PUSH    HL
@@ -467,6 +1106,10 @@ BBC_NOT_NOISE:
                 LD      (HL), A
                 LD      HL, CH_DUR_HI
                 ADD     HL, BC
+                LD      (HL), A
+                LD      HL, CH_IS_NOISE
+                ADD     HL, BC
+                LD      A, (SND_IS_NOISE)
                 LD      (HL), A
                 POP     HL
 
@@ -513,12 +1156,12 @@ AMP_IS_ENVELOPE:
                 JR      STORE_ENV_STATE
 ENV_IDX_VALID:
                 PUSH    AF
-                LD      A, 15                   ; Volumen inicial de arranque para la envolvente
+                XOR     A                       ; Con envolvente ADSR: arranca en 0 (Attack en 1er tick)
                 LD      (SND_VOL), A
                 POP     AF                      ; A = n envolvente (1..MAX_ENVELOPES)
 
 STORE_ENV_STATE:
-                ; Guardar CH_ENV, CH_VOL y resetear pasos para este canal
+                ; Guardar CH_ENV, CH_VOL e inicializar estado ADSR + modulacion de tono
                 PUSH    HL
                 LD      E, A                    ; E = n envolvente (0 o 1..MAX_ENVELOPES)
                 LD      A, (SND_CH)
@@ -534,20 +1177,42 @@ STORE_ENV_STATE:
                 LD      A, (SND_VOL)
                 LD      (HL), A
 
-                XOR     A
                 LD      HL, CH_ENV_STEP
                 ADD     HL, BC
-                LD      (HL), A
+                LD      (HL), 1                 ; 1 = dispara el 1er paso de envolvente en el proximo tick
+
+                XOR     A
                 LD      HL, CH_ENV_IDX
                 ADD     HL, BC
-                LD      (HL), A
+                LD      (HL), A                 ; Fase 0 = Attack
+
+                LD      HL, CH_ENV_AMP
+                ADD     HL, BC
+                LD      (HL), A                 ; Amplitud interna ADSR inicial = 0
+
+                LD      HL, CH_P_CNT
+                ADD     HL, BC
+                LD      (HL), A                 ; Contador de pasos de tono = 0
+
+                LD      HL, CH_P_SEC
+                ADD     HL, BC
+                LD      (HL), 0FFh              ; FFh = cargar PN1 en el primer paso de envolvente
                 POP     HL
 
-                ; 3. Leer pitch (+4..+5) en DE
+                ; 3. Leer pitch (+4..+5) en DE y guardar pitch inicial en CH_PITCH[ch]
                 INC     HL
                 LD      E, (HL)                 ; E = pitch low
                 INC     HL
                 LD      D, (HL)                 ; D = pitch high
+
+                PUSH    HL
+                LD      A, (SND_CH)
+                LD      C, A
+                LD      B, 0
+                LD      HL, CH_PITCH
+                ADD     HL, BC
+                LD      (HL), E                 ; Guarda pitch inicial (0..255) para envolvente de tono
+                POP     HL
 
                 ; 4. Leer duracion (+6..+7) y convertir de 1/20s a ticks (50 Hz = x2.5)
                 INC     HL
@@ -591,7 +1256,7 @@ SAVE_TICKS_TEMP:
                 LD      (SND_DUR_LO), HL        ; Guarda SND_DUR_LO y SND_DUR_HI juntos
 
 ROUTE_CHANNEL:
-                POP     HL                      ; Restaura HL = SCRAP
+                POP     HL                      ; Restaura HL = puntero a la nota
 
                 ; Enrutar segun canal interno: 0..2 -> PSG AY-3-8910, 3..7 -> SCC
                 LD      A, (SND_CH)
@@ -606,9 +1271,9 @@ SOUND_IGNORE_CH0:
 
 ; --- Enrutamiento a PSG AY-3-8910 (canales internos 0..2 -> AY A..C) ---
 SOUND_TO_AY:
-                PUSH    HL                      ; Conserva HL (SCRAP)
+                PUSH    HL                      ; Conserva HL (nota)
 
-                ; ¿Es canal 0 (Ruido)?
+                ; Es canal 0 (Ruido)?
                 LD      A, (SND_IS_NOISE)
                 OR      A
                 JR      NZ, SOUND_TO_AY_NOISE
@@ -726,7 +1391,7 @@ AY_EXIT_NO_EI:
 
 ; --- Enrutamiento a Konami SCC (canales internos 3..7 -> SCC 0..4) ---
 SOUND_TO_SCC:
-                PUSH    HL                      ; Conserva HL (SCRAP)
+                PUSH    HL                      ; Conserva HL (nota)
 
                 SUB     3
                 CP      5
@@ -961,6 +1626,23 @@ R_AY_EXIT:
                 RET
 
 ; ------------------------------------------------------------------------------
+; E = 7 : FUNC_SET_TEMPO
+; Entrada: A = nuevo divisor de tempo (1..255; 1 = 50Hz normal, >1 mas lento)
+;          Si A = 0, no modifica el tempo y solo devuelve el valor actual.
+; Salida:  A = valor actual de TEMPO_DIV, Carry = 0
+; ------------------------------------------------------------------------------
+FUNC_SET_TEMPO:
+                POP     AF                      ; Recupera A original del llamador
+                OR      A
+                JR      Z, TEMPO_READ_ONLY
+                LD      (TEMPO_DIV), A
+                LD      (TEMPO_CNT), A
+TEMPO_READ_ONLY:
+                LD      A, (TEMPO_DIV)
+                OR      A                       ; Carry = 0
+                RET
+
+; ------------------------------------------------------------------------------
 ; Rutinas auxiliares PSG (AY-3-8910)
 ; ------------------------------------------------------------------------------
 WRITE_AY_REG:
@@ -1190,5 +1872,12 @@ WAVE_NEG:
                 INC     HL
                 DJNZ    WAVE_NEG
                 RET
+
+; ------------------------------------------------------------------------------
+; Buffer circular FIFO al final del driver (8 canales * 128 slots * 8 B = 8 KB)
+; Ubicado aqui para no desplazar TICK_CHANNELS_P1 (40C4h) ni FUNC_PRESENCE.
+; ------------------------------------------------------------------------------
+ENV_TABLE:      DEFS MAX_ENVELOPES * ENV_ENTRY_SIZE, 0
+FIFO_BUF:       DEFS NUM_CHANS * FIFO_MAX * 8, 0
 
 END_OF_DEVICE_HANDLER:

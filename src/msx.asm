@@ -61,7 +61,7 @@ VDU_DEVICE_ID EQU 150
 ; MSX HOOKS
 	EXTBIO           EQU 0FFCAh    ; Vector de salto a la Extended BIOS
 ;***************************************************************************************
-	TICK_CHANNELS_P1 EQU 40C4h     ; DIRECCION FIJA PORQUE EL DRIVER SE CARGA EN 4000H
+	TICK_CHANNELS_P1 EQU 4054H     ; DIRECCION FIJA PORQUE EL DRIVER SE CARGA EN 4000H
 	SCROLL_Y_POS: DEFB 00H
 
 
