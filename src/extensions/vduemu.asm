@@ -1,1355 +1,1137 @@
-;	TITLE	COPYRIGHT (C) J.MARI-AGUIRRE 2025-2042
-;
-; VDU DRIVER FOR MSX-DOS
-; VERSION 1.0, 12-07-2025
-;
-;
-	PUBLIC  VDU_CMD_W
+; ==============================================================================
+; TITULO:   EMULADOR DE MAQUINA DE ESTADOS VDU (BBC BASIC PARA MSX-DOS 2)
+; AUTOR:    COPYRIGHT (C) J.MARI-AGUIRRE 2025-2042
+; VERSION:  1.4 (Bloque A - VDU 16 CLG, VDU 24 Ventana Grafica, VDU 26 Reset)
+; ==============================================================================
 
-; --- EXTERN ---
-    EXTERN  FPP       ;for Math subrutines operation
-; VDP GENERIC COMMAND VARS  
-	;GENERIC CMD AREA
-	EXTERN 	StartX 	    
-	EXTERN 	StartY
-	EXTERN 	EndX
-	EXTERN 	EndY
-	EXTERN 	Maj
-	EXTERN 	Min
-	EXTERN 	Color
-	EXTERN 	lineFlags
-	EXTERN 	LogOp
-	EXTERN 	vdp_cmd
+; --- Punto de entrada público invocado desde EXTBIO (grxextbios.asm) ---
+    PUBLIC  VDU_CMD_W
 
+; --- Variables de estado y trabajo exportadas por vdpsub.asm ---
+    EXTERN  START_X
+    EXTERN  START_Y
+    EXTERN  END_X
+    EXTERN  END_Y
+    EXTERN  COLOR
+    EXTERN  LOG_OP
+    EXTERN  P0_X
+    EXTERN  P0_Y
+    EXTERN  P1_X
+    EXTERN  P1_Y
+    EXTERN  P2_X
+    EXTERN  P2_Y
 
-	EXTERN  VDU_GVXW	
-	EXTERN  VDU_GVXH	
-	EXTERN 	VDU_GVOX
-	EXTERN 	VDU_GVEX
-	EXTERN	VDU_GVOY
-	EXTERN	VDU_GVEY
-	EXTERN 	CSRXTP
-	EXTERN	CSRYTP
-	EXTERN 	PALETTE
+    EXTERN  VDU_GVOX
+    EXTERN  VDU_GVOY
+    EXTERN  VDU_GVXW
+    EXTERN  VDU_GVXH
+    EXTERN  VDU_GVEX
+    EXTERN  VDU_GVEY
+    EXTERN  VDU_ORG_X
+    EXTERN  VDU_ORG_Y
+    EXTERN  PALETTE
 
-; VDP SUBROUTINES
-	EXTERN 	VDP_DRAW_GENERIC_CMD
-	EXTERN	SCALE_TEXT_POS
-	EXTERN	SCALE_GRAPHIC_POS
-	EXTERN  PCSR
-	EXTERN 	VSCROLL
-	EXTERN	CLS
-	EXTERN	CPL_HL
-	EXTERN	findPhysicalColor
-	EXTERN	findLogicalColor
-	EXTERN	ipalette
-	EXTERN	read_vdp_status_register
-	EXTERN 	wait_vdp_ready
-	EXTERN	plotSinglePoint
-	EXTERN	pointSinglePoint
-	EXTERN	chColors
+; --- Primitivas de bajo nivel exportadas por vdpsub.asm ---
+    EXTERN  VDP_PLOT_POINT
+    EXTERN  VDP_READ_POINT
+    EXTERN  VDP_DRAW_LINE
+    EXTERN  VDP_FILL_RECT
+    EXTERN  VDP_OUTLINE_RECT
+    EXTERN  VDP_FILL_TRIANGLE
+    EXTERN  VDP_OUTLINE_TRIANGLE
+    EXTERN  VDP_FILL_HLINE
+    EXTERN  VDP_CLEAR_VIEWPORT
+    EXTERN  SCALE_GRAPHIC_POS
+    EXTERN  PCSR
+    EXTERN  VSCROLL
+    EXTERN  CLS
+    EXTERN  CPL_HL
+    EXTERN  CMP_SIGNED_HL_DE
+    EXTERN  FIND_PHYSICAL_COLOR
+    EXTERN  FIND_LOGICAL_COLOR
+    EXTERN  SET_PALETTE_ENTRY
+    EXTERN  SET_TEXT_COLORS
 
+; ==============================================================================
+; CONSTANTES DE BIOS MSX, BDOS Y CARACTERES DE CONTROL
+; ==============================================================================
+LINL40              EQU 0F3AEH      ; Número de columnas en modos de texto
+FORCLR              EQU 0F3E9H      ; Color de primer plano actual (texto)
+BAKCLR              EQU 0F3EAH      ; Color de fondo actual (texto)
+BDRCLR              EQU 0F3EBH      ; Color del borde
+SCRMOD              EQU 0FCAFH      ; Modo de pantalla actual
+GXPOSH              EQU 0FCB3H      ; Posición X previa del cursor gráfico
+GYPOSH              EQU 0FCB5H      ; Posición Y previa del cursor gráfico
+GRPACX              EQU 0FCB7H      ; Acumulador X del cursor gráfico actual
+GRPACY              EQU 0FCB9H      ; Acumulador Y del cursor gráfico actual
+EXPTBL              EQU 0FCC1H      ; Slot de la ROM BIOS principal
 
-; ---------MSX ROM BIOS VARS
-	FORCLR 		EQU		0F3E9h 	 	;Foreground color
-	BAKCLR 		EQU 	0F3EAh		;backgroud color
-	BDRCLR 	 	EQU		0F3EBh 	 	;Border color
-	CSRXTP		EQU 	0FCB5h		;X CURSOR position in text mode
-	CSRYTP		EQU 	0FCB6h		;Y CURSOR position in text mode
-	MAXCOL		EQU		0FCB1h		;MAX columns in text mode
-	MAXROW		EQU 	0FCB0h		;MAX rows in text mode
-    GXPOSH      EQU     0FCB3h 	 	;2 	X-position of graphic cursor
-    GYPOSH		EQU     0FCB5h 	 	;2 	Y-position of graphic cursor
-    GRPACX      EQU     0FCB7h 	 	;2 	X Graphics Accumulator
-    GRPACY   	EQU     0FCB9h 	 	;2  Y Graphics Accumulator  
-    SCRMOD      EQU     0FCAFh      ; Current Screen mode
-	LINL40		EQU		0F3AEh
+CALSLT              EQU 001CH       ; Llamada inter-slot a la ROM BIOS
+CHGMOD              EQU 005FH       ; Cambiar modo de pantalla (A = modo)
+GRPPRT              EQU 008DH       ; Imprimir carácter sobre pantalla gráfica
 
-; --- MSX ROM BIOS SUBRUTINES
-    EXPTBL      EQU 	0FCC1h      ;ROM BIOS SLOT
-    CHGMOD      EQU     005Fh       ;change screen mode A
-                                    ;Input    : A  - SCREEN mode 
-    CALSLT      EQU     001Ch       ;Call inter-slot rom subrutine in IX
-	CHGCLR      EQU		0062h		;change color
-    GRPPRT      EQU     008Dh       ;Function : Displays a character on the graphic screen
-                                    ;Input    : A  - ASCII value of the character to print 
-    CHPUT       EQU     00A2h       ;Function : Displays one character
-                                    ;Input    : A  - ASCII code of character to display
-    CHGET       EQU     009Fh       ;Function : One character input (waiting)
-                                    ;Output   : A  - ASCII code of the input character 
-	POSIT		EQU  	00C6h		;Function: 	Moves the cursor
-									;Input: 	H = X-coordinate of the cursor, L for the Y-coordinate
-									;Output: 	None
+CPM                 EQU 0005H       ; Entrada a funciones BDOS (MSX-DOS)
+BDOS_CONSOLE_OUTPUT EQU 02H         ; Función BDOS: salida por consola
 
-	;
-	CPM	EQU	5
-	; --- MSX DOS SUBROUTINES
-	BDOS_CONSOLE_OUTPUT EQU 02H
+BEL                 EQU 07H         ; Pitido (Bell)
+LF                  EQU 0AH         ; Salto de línea
+CR                  EQU 0DH         ; Retorno de carro
+CRG                 EQU 1CH         ; Cursor derecha
+CLF                 EQU 1DH         ; Cursor izquierda
+CUP                 EQU 1EH         ; Cursor arriba
 
-	; --- KEYS ---
-	BEL		EQU	07H
-	CUP		EQU	1EH	;CURSOR UP
-	CDOWN	EQU	1FH	;CURSOR DOWN
-	STLN	EQU	0BH	;START OF LINE
-	EDLN	EQU	0Eh	;END OF LINE
-	DENL	EQU	05H	;DELETE TO END OF LINE
-	BACK	EQU	08H		;BACKSPACE & DELETE
-	CR 		EQU 0DH
-	LF 		EQU 0AH
-	DBACK	EQU	00H	;DEL TO START OF LINE
-	CLF		EQU	1DH	;CURSOR LEFT
-	CRG		EQU	1CH ;CURSOR RIGHT
-	DEL		EQU	7FH	;DELETE CHARACTER
-	INS		EQU	12h	;INS/OVR TOGGLE
-	ESC		EQU	1BH
-	TBY		EQU	0FH
-	TTO		EQU	0B8H
-	TFILL	EQU	03H
+VDP_LOGOP_XOR       EQU 03H         ; Operación lógica EOR/XOR del VDP (inverso)
 
 
+; ==============================================================================
+; VARIABLES Y TABLAS DE LA MAQUINA DE ESTADOS VDU
+; ==============================================================================
+VDU_MODE:           DEFB 0          ; Comando VDU activo (0 = ninguno)
+VDU_ARGV:           DEFS 32         ; Cola inversa de argumentos recibidos
+VDU_ARGC:           DEFB 0          ; Número de bytes pendientes de recibir
 
-    
+; --- Estado de colores y acciones gráficas BBC BASIC (VDU 18 / GCOL) ---
+GCOL_FG_COLOR:      DEFB 0FH        ; Color físico gráfico de primer plano
+GCOL_FG_ACTION:     DEFB 00H        ; Acción lógica de primer plano (0..4)
+GCOL_BG_COLOR:      DEFB 00H        ; Color físico gráfico de fondo
+GCOL_BG_ACTION:     DEFB 00H        ; Acción lógica de fondo (0..4)
 
-;-----------------------------VDU DRIVER---------------------------------------
-;*******************TRIANGLE SECTION************************
-; ==========================================================
-; ZONA DE DATOS (RAM) PARA TRIANGULO
-; ==========================================================
+; --- Coordenadas destino actuales durante la ejecución de VDU 25 (PLOT) ---
+PLOT_CUR_X:         DEFW 0000H
+PLOT_CUR_Y:         DEFW 0000H
 
-; --- Puntos de entrada (Rellenar antes de llamar) ---
-	P0_X: DEFW 0  
-	P0_Y: DEFW 0
-	P1_X: DEFW 0
-	P1_Y: DEFW 0
-	P2_X: DEFW 0
-	P2_Y: DEFW 0
+; --- Variables temporales para VDU 24 (definición de ventana gráfica) ---
+WIN_X1:             DEFW 0000H
+WIN_Y1:             DEFW 0000H
+WIN_X2:             DEFW 0000H
+WIN_Y2:             DEFW 0000H
 
-; --- Interfaz con  rutina de línea ---
-	USER_X0: DEFW 0 ; Start X
-	USER_Y0: DEFW 0 ; Start Y (e Y actual)
-	USER_X1: DEFW 0 ; End X
-	USER_Y1: DEFW 0 ; End Y (Ignorado si es horizontal, pero lo rellenamos por si acaso)
+; Tabla de longitud de parámetros esperados por cada código VDU (0..31)
+VDU_ARGC_LIST:
+    DEFB 0          ; VDU 0  - No hace nada
+    DEFB 0          ; VDU 1  - Enviar siguiente carácter a impresora
+    DEFB 0          ; VDU 2  - Activar impresora
+    DEFB 0          ; VDU 3  - Desactivar impresora
+    DEFB 0          ; VDU 4  - Escribir texto en cursor de texto
+    DEFB 0          ; VDU 5  - Escribir texto en cursor gráfico
+    DEFB 0          ; VDU 6  - Habilitar salida a pantalla VDU
+    DEFB 0          ; VDU 7  - Emitir pitido (BEL)
+    DEFB 0          ; VDU 8  - Mover cursor un carácter a la izquierda
+    DEFB 0          ; VDU 9  - Mover cursor un carácter a la derecha
+    DEFB 0          ; VDU 10 - Bajar cursor una línea (LF)
+    DEFB 0          ; VDU 11 - Subir cursor una línea
+    DEFB 0          ; VDU 12 - Borrar pantalla de texto (CLS)
+    DEFB 0          ; VDU 13 - Retorno de carro (CR)
+    DEFB 0          ; VDU 14 - Activar modo paginado
+    DEFB 0          ; VDU 15 - Desactivar modo paginado
+    DEFB 0          ; VDU 16 - Borrar ventana gráfica (CLG)
+    DEFB 1          ; VDU 17 - Definir color de texto (COLOUR n)
+    DEFB 2          ; VDU 18 - Definir modo y color gráfico (GCOL k, c)
+    DEFB 5          ; VDU 19 - Definir paleta lógica/RGB (COLOUR l, p / l, r, g, b)
+    DEFB 0          ; VDU 20 - Restaurar colores y paleta por defecto
+    DEFB 0          ; VDU 21 - Deshabilitar salida VDU hasta recibir VDU 6
+    DEFB 1          ; VDU 22 - Cambiar modo de pantalla (MODE n)
+    DEFB 1          ; VDU 23 - Redefinir caracteres / control de cursor
+    DEFB 8          ; VDU 24 - Definir ventana gráfica (4 palabras)
+    DEFB 5          ; VDU 25 - Comando gráfico PLOT k, x, y (1 byte + 2 palabras)
+    DEFB 0          ; VDU 26 - Restaurar ventanas de texto y gráficos por defecto
+    DEFB 0          ; VDU 27 - Enviar siguiente carácter sin interpretar
+    DEFB 4          ; VDU 28 - Definir ventana de texto (4 bytes)
+    DEFB 4          ; VDU 29 - Definir origen gráfico ORIGIN x, y (2 palabras)
+    DEFB 0          ; VDU 30 - Llevar cursor a la esquina superior izquierda (Home)
+    DEFB 2          ; VDU 31 - Posicionar cursor de texto TAB(x, y)
 
-	; --- Estructura de Rastreo de Bordes (Bresenham) ---
-	; Necesitamos dos instancias: una para el lado largo (A) y otra para el corto (B)
-	; Offset:
-	; +0 Current_X (DW)
-	; +2 Step_X    (DW) -> Pasos enteros por línea (ej: 2 pixeles) con signo
-	; +4 Error_Acc (DW) -> Acumulador de error actual
-	; +6 Error_Adj (DW) -> Cuánto restar al error (Delta Y)
-	; +8 Error_Inc (DW) -> Cuánto sumar al error (Resto de DX/DY)
-	; +10 Sign_X   (DW) -> +1 o -1 (para el ajuste del error)
+; Tabla de vectores de ejecución para VDU 0..31
+VDU_SUBR_LIST:
+    DEFW VDU0
+    DEFW VDU1
+    DEFW VDU2
+    DEFW VDU3
+    DEFW VDU4
+    DEFW VDU5
+    DEFW VDU6
+    DEFW VDU7
+    DEFW VDU8
+    DEFW VDU9
+    DEFW VDU10
+    DEFW VDU11
+    DEFW VDU12
+    DEFW VDU13
+    DEFW VDU14
+    DEFW VDU15
+    DEFW VDU16
+    DEFW VDU17
+    DEFW VDU18
+    DEFW VDU19
+    DEFW VDU20
+    DEFW VDU21
+    DEFW VDU22
+    DEFW VDU23
+    DEFW VDU24
+    DEFW VDU25
+    DEFW VDU26
+    DEFW VDU27
+    DEFW VDU28
+    DEFW VDU29
+    DEFW VDU30
+    DEFW VDU31
 
-	EDGE_LONG:  DEFS 12 ; Estructura para el lado P0 -> P2
-	EDGE_ACTIVE: DEFS 12 ; Estructura para el lado P0->P1 y luego P1->P2
-	NOP
-	NOP
-CLIP_HORIZONTAL:
-    ; ---------------------------
-    ; 1. PROCESAR START X
-    ; ---------------------------
-    LD HL, (StartX)     ; HL = Valor a comprobar
-    CALL CLIP_VAL_HL    ; Llamamos a la rutina de recorte
-    LD (StartX), HL     ; Guardamos el resultado corregido
-
-    ; ---------------------------
-    ; 2. PROCESAR END X
-    ; ---------------------------
-    LD HL, (EndX)       ; HL = Valor a comprobar
-    CALL CLIP_VAL_HL    ; Llamamos a la rutina de recorte
-    LD (EndX), HL       ; Guardamos el resultado corregido
-    RET
-
-; ==========================================================
-; CLIP_VAL_HL (VERSIÓN SIGNED)
-; Entrada: HL = Valor X a comprobar (Puede ser negativo)
-; Salida:  HL = Valor recortado (entre GVOX y GVEX)
-; ==========================================================
-CLIP_VAL_HL:
-    ; --- CHECK MIN (VDU_GVOX) ---
-    LD DE, (VDU_GVOX)   ; Cargar Mínimo (ej. 0)
-    CALL COMPARE_HL_DE ; <--- CAMBIO CLAVE AQUÍ
-    ; Si Carry está ON, significa que HL < DE (Signed)
-    ; Es decir, HL es negativo o menor que el borde izquierdo.
-    JR NC, @CHECK_MAX   ; Si HL >= Min, pasamos a ver el Máx.
-    
-    ; CORRECCIÓN MÍNIMO
-    EX DE, HL           ; HL toma el valor de DE (Mínimo)
-    RET                 ; Retornamos (Ya recortamos al mínimo)
-
-@CHECK_MAX:
-    ; --- CHECK MAX (VDU_GVEX) ---
-    LD DE, (VDU_GVEX)   ; Cargar Máximo (ej. 255 o 320)
-    CALL COMPARE_HL_DE ; <--- CAMBIO CLAVE AQUÍ
-    ; Si Carry está ON, significa HL < Max. Es válido.
-    RET C               
-    ; Si Zero está ON, significa HL == Max. Es válido.
-    RET Z               
-
-    ; CORRECCIÓN MÁXIMO
-    EX DE, HL           ; HL toma el valor de DE (Máximo)
-    RET
-
-; ==========================================================
-; COMPARE_HL_DE
-; Compara HL con DE usando aritmética de COMPLEMENTO A 2.
-; Funciona correctamente con valores negativos.
-; C set si HL < DE (ej. -5 < 0)
-; NC set si HL >= DE
-; Z set si HL == DE
-; Preserva HL y DE.
-; ==========================================================
-COMPARE_HL_DE:
-    PUSH HL
-    PUSH DE
-    
-    ; --- TRUCO DEL BIT DE SIGNO ---
-    ; Invertimos el bit 7 de H y D.
-    ; Esto mueve el rango de -32768..+32767 a 0..65535
-    ; haciendo que una resta normal funcione para comparar magnitud.
-    LD A, H
-    XOR $80
-    LD H, A
-    
-    LD A, D
-    XOR $80
-    LD D, A
-    
-    ; --- COMPARACIÓN ---
-    OR A            ; Limpiar Carry
-    SBC HL, DE      ; Resta normal (ahora con los rangos corregidos)
-    
-    POP DE          ; Restauramos los valores originales
-    POP HL
-    RET
-; ==========================================================
-; RUTINA PRINCIPAL: FILL_TRIANGLE
-; ==========================================================
-FILL_TRIANGLE:
-    ; 1. Ordenar vértices
-    call SORT_POINTS
-
-    ; 2. Calcular Altura Total y preparar EDGE_LONG
-    ld hl, (P2_Y)
-    ld de, (P0_Y)
-    or a
-    sbc hl, de
-    ret z           ; Altura 0
-    
-    ld b, h
-    ld c, l         ; BC = Altura Real (P2.y - P0.y) <--- IMPORTANTE
-    ld iy, EDGE_LONG
-    ld hl, (P2_X)
-    ld de, (P0_X)
-    call SETUP_EDGE_BRESENHAM
-
-    ; 3. --- MITAD SUPERIOR ---
-    ld hl, (P1_Y)
-    ld de, (P0_Y)
-    or a
-    sbc hl, de
-    jr z, @setup_bottom ; Triángulo con parte superior plana
-
-    push hl         ; Guardar altura superior (DY)
-    ld b, h
-    ld c, l         ; BC = Altura superior real
-    ld iy, EDGE_ACTIVE
-    ld hl, (P1_X)
-    ld de, (P0_X)
-    call SETUP_EDGE_BRESENHAM
-    
-    pop bc          ; BC = Altura para el bucle
-    ld hl, (P0_Y)
-    ld (USER_Y0), hl
-    call RENDER_LOOP
-
-    ; 4. --- MITAD INFERIOR ---
-@setup_bottom:
-    ld hl, (P2_Y)
-    ld de, (P1_Y)
-    or a
-    sbc hl, de
-    ret z           ; Parte inferior plana
-
-    push hl         ; Guardar altura inferior (DY)
-    ld b, h
-    ld c, l         ; BC = Altura inferior real
-    ld iy, EDGE_ACTIVE
-    ld hl, (P2_X)
-    ld de, (P1_X)
-    call SETUP_EDGE_BRESENHAM
-
-    pop bc          ; BC = Altura para el bucle
-    ld hl, (P1_Y)
-    ld (USER_Y0), hl
-    call RENDER_LOOP
-    ret
-
-; Entrada: BC = Número de líneas (Altura), USER_Y0 = Y actual
-RENDER_LOOP:
-    ld a, b
-    or c
-    ret z
-@loop:
-    push bc
-
-    ; 1. Cargar coordenadas X actuales de los bordes
-    ld hl, (EDGE_LONG + 0)   ; Current_X Long
-    ld (USER_X0), hl
-    
-    ld hl, (EDGE_ACTIVE + 0) ; Current_X Active
-    ld (USER_X1), hl
-    
-    ld hl, (USER_Y0)
-    ; -----    HL HAS CURRENT Y
-    ; --- Comparar con el límite superior (Y < V_YMIN) ---
-    LD DE, (VDU_GVOY)
-    CALL COMPARE_HL_DE  ; HL=Y, DE=V_YMIN. Carry si Y < V_YMIN
-    JR C, @NOTHING2DRAWORPUSH    ; Si es menor, está por encima: No dibujar
-    
-    ; --- Comparar con el límite inferior (Y > V_YMAX) ---
-    LD DE, (VDU_GVEY)
-	INC DE
-    CALL COMPARE_HL_DE  ; Carry si Y > V_MAX
-    JR NC, @NOTHING2DRAWORPUSH    ; Si es mayor, está por debajo: No dibujar
-	inc hl
-    ld (USER_Y1), hl   
-   
-    ; 2. --- RUTINA VDP---
-    ; Tu rutina lee USER_X0, Y0, USER_X1, Y1 y dibuja
-    push ix
-    push iy
-	
-	; ESTA ES mi rutina
-	LD IY, (USER_X0)
-	LD (StartX), IY
-	LD IY, (USER_Y0)
-	LD (StartY), IY
-	LD IY, (USER_X1)
-	LD (EndX), IY
-	LD IY, (USER_Y1)
-	LD (EndY), IY
-	CALL CLIP_HORIZONTAL
-	LD HL,(StartX)
-	LD DE,(EndX)
-	CALL COMPARE_HL_DE
-	JR Z,@NOTHING2DRAW
-	LD IY,vdp_cmd
-	LD (IY),10000000b    ;HMMV cmd
-	CALL VDP_DRAW_GENERIC_CMD
-	;----fin de mi rutina
-@NOTHING2DRAW:
-    pop iy
-    pop ix
-@NOTHING2DRAWORPUSH:
-	
-    ; 3. Avanzar Bresenham para el siguiente Y
-    ld iy, EDGE_LONG
-    call UPDATE_EDGE
-    
-    ld iy, EDGE_ACTIVE
-    call UPDATE_EDGE
-    
-    ; 4. Incrementar Y y bucle
-    ld hl, (USER_Y0)
-    inc hl
-    ld (USER_Y0), hl
-    
-    pop bc
-    dec bc
-    ld a, b
-    or c
-    jp nz, @loop
-    ret
-
-; ----------------------------------------------------------
-; SETUP_EDGE_BRESENHAM
-; Entrada: 
-;   IY = Puntero a estructura EDGE
-;   HL = X Destino
-;   DE = X Origen
-;   BC = Y Destino (se usa para calcular altura con Y Origen implícito)
-;   (Nota: Y Origen no se pasa explícitamente porque calculamos DY con P0_Y o P1_Y fuera,
-;    pero para simplificar, pasamos DY directamente en BC en esta versión optimizada)
-;
-;   CORRECCION: Para hacerlo genérico, recalcularemos DY dentro.
-;   Requerimos: DE = X Start, HL = X End. 
-;   Necesitamos saber DY. Asumiremos que el caller ya calculó DY y lo pasa en BC.
-;   Entrada Real: DE=X_Start, HL=X_End, BC=DY (Altura > 0), IY=Struct
-; ----------------------------------------------------------
-; ----------------------------------------------------------
-; SETUP_EDGE_BRESENHAM
-; Entrada: DE=X_Start, HL=X_End, BC=DY, IY=Struct
-; ----------------------------------------------------------
-SETUP_EDGE_BRESENHAM:
-    ; 1. Guardar X inicial
-    ld (iy+0), e
-    ld (iy+1), d   ; Current_X = X_Start
-
-    ; 2. Guardar DY (BC)
-    ld (iy+6), c
-    ld (iy+7), b   ; DY
-
-    ; 3. Calcular DX = X_End - X_Start
-    or a
-    sbc hl, de     ; HL = DX
-    
-    ; 4. Determinar signo de DX y obtener valor absoluto
-    bit 7, h
-    jr nz, @negative
-
-@positive:
-    ld (iy+10), 1  ; Sign_X = 1
-    ld (iy+11), 0
-    jr @calc_err
-
-@negative:
-    ld (iy+10), -1 ; Sign_X = -1
-    ld (iy+11), -1
-    ; HL = ABS(DX) -> Negar HL
-    ex de, hl
-    ld hl, 0
-    or a
-    sbc hl, de
-
-@calc_err:
-    ; Ahora HL = |DX| y BC = DY
-    ld (iy+2), l   ; Guardamos |DX| en el lugar de Error_Inc
-    ld (iy+3), h
-    
-    ; Inicializar Error_Acc. 
-    ; Para un centrado perfecto: Error = |DX| / 2 o simplemente 0
-    ld (iy+4), 0   
-    ld (iy+5), 0
-    ret
-
-; ----------------------------------------------------------
-; UPDATE_EDGE
-; Avanza la X para la siguiente línea Y
-; ----------------------------------------------------------
-UPDATE_EDGE:
-    ; Error_Acc += |DX|
-    ld l, (iy+4)
-    ld h, (iy+5)
-    ld c, (iy+2)   ; |DX|
-    ld b, (iy+3)
-    add hl, bc
-    
-    ; BC = DY
-    ld c, (iy+6)
-    ld b, (iy+7)
-
-@test_step:
-    ; ¿Error_Acc >= DY?
-    or a
-    sbc hl, bc
-    jr c, @finish   ; Si es menor, no hay más pasos de X en esta Y
-
-    ; X += Sign_X
-    push hl
-    ld l, (iy+0)
-    ld h, (iy+1)
-    ld e, (iy+10)  ; Sign_X
-    ld d, (iy+11)
-    add hl, de
-    ld (iy+0), l
-    ld (iy+1), h
-    pop hl
-    
-    ; Repetir para pendientes > 45º (donde |DX| > DY)
-    jr @test_step
-
-@finish:
-    ; Restaurar Error_Acc (el SBC restó DY de más)
-    add hl, bc
-    ld (iy+4), l
-    ld (iy+5), h
-    ret
-
-; ----------------------------------------------------------
-; SORT_POINTS (CORREGIDO PARA SIGNED 16-BIT)
-; Ordena P0, P1 y P2 para que P0 sea el superior (menor Y) 
-; y P2 el inferior (mayor Y).
-; ----------------------------------------------------------
-SORT_POINTS:
-    ; --- Comparar P0 y P1 ---
-    ld hl, (P0_Y)
-    ld de, (P1_Y)
-    CALL CMP_SIGNED     ; Carry Set si HL < DE (Signed)
-    jr c, @skip1        ; Si P0 < P1, está bien, saltar
-    jr z, @skip1        ; Si son iguales, saltar
-    call SWAP_P0_P1     ; Si P0 > P1, intercambiar
-
-@skip1:
-    ; --- Comparar P1 y P2 ---
-    ld hl, (P1_Y)
-    ld de, (P2_Y)
-    CALL CMP_SIGNED     ; Carry Set si HL < DE (Signed)
-    jr c, @skip2
-    jr z, @skip2
-    call SWAP_P1_P2
-
-@skip2:
-    ; --- Re-comparar P0 y P1 ---
-    ld hl, (P0_Y)
-    ld de, (P1_Y)
-    CALL CMP_SIGNED
-    ret c
-    ret z
-    call SWAP_P0_P1
-    ret
-
-; ==========================================================
-; CMP_SIGNED
-; Compara HL vs DE considerando signo (Complemento a 2)
-; Entrada: HL, DE
-; Salida: 
-;   Carry = 1 si HL < DE
-;   Carry = 0 si HL >= DE
-;   Zero  = 1 si HL == DE
-; Nota: Preserva HL y DE intactos
-; ==========================================================
-CMP_SIGNED:
-    PUSH HL
-    PUSH DE
-    
-    ; Invertimos el bit de signo (Bit 7 de H y D)
-    ; Esto desplaza el rango de -32768..32767 a 0..65535
-    LD A, H
-    XOR $80
-    LD H, A
-    
-    LD A, D
-    XOR $80
-    LD D, A
-    
-    ; Ahora comparamos normalmente
-    OR A            ; Limpiar Carry
-    SBC HL, DE      ; Comparación estándar
-    
-    POP DE          ; Recuperamos valores originales
-    POP HL          ; (POP no afecta a los flags C ni Z)
-    RET
-
-; --- Bloques de intercambio ---
+; Tabla de saltos por grupo de VDU 25 (índice = k >> 3, 32 grupos 0..31)
+; Sigue la especificación BBC Micro / BBC BASIC V:
+;   Bits 0..1: 0 = Mover, 1 = Primer plano (FG), 2 = Inverso (XOR), 3 = Fondo (BG)
+;   Bit  2:    0 = Coordenadas relativas, 1 = Coordenadas absolutas
+PLOT_GROUP_TABLE:
+    DEFW PLOT_GRP_LINE          ; 00 (000..007): Línea sólida (ambos extremos)
+    DEFW PLOT_GRP_LINE          ; 01 (008..015): Línea sólida sin último punto
+    DEFW PLOT_GRP_LINE          ; 02 (016..023): Línea punteada (pendiente -> sólida)
+    DEFW PLOT_GRP_LINE          ; 03 (024..031): Línea punteada sin último punto
+    DEFW PLOT_GRP_LINE          ; 04 (032..039): Línea sólida sin primer punto
+    DEFW PLOT_GRP_LINE          ; 05 (040..047): Línea sólida sin ambos extremos
+    DEFW PLOT_GRP_LINE          ; 06 (048..055): Línea punteada sin primer punto
+    DEFW PLOT_GRP_LINE          ; 07 (056..063): Línea punteada sin ambos extremos
+    DEFW PLOT_GRP_POINT         ; 08 (064..071): Punto individual (PSET)
+    DEFW PLOT_GRP_HLINE         ; 09 (072..079): Relleno horizontal hasta no-fondo
+    DEFW PLOT_GRP_TRI_FILL      ; 10 (080..087): Triángulo relleno
+    DEFW PLOT_GRP_NOP           ; 11 (088..095): Relleno horizontal der. hasta fondo
+    DEFW PLOT_GRP_RECT_FILL     ; 12 (096..103): Rectángulo relleno
+    DEFW PLOT_GRP_NOP           ; 13 (104..111): Relleno horizontal hasta primer plano
+    DEFW PLOT_GRP_NOP           ; 14 (112..119): Paralelogramo relleno
+    DEFW PLOT_GRP_NOP           ; 15 (120..127): Relleno horizontal der. hasta no-FG
+    DEFW PLOT_GRP_NOP           ; 16 (128..135): Flood fill hasta no-fondo (129=POINT)
+    DEFW PLOT_GRP_NOP           ; 17 (136..143): Flood fill hasta primer plano
+    DEFW PLOT_GRP_NOP           ; 18 (144..151): Círculo hueco
+    DEFW PLOT_GRP_NOP           ; 19 (152..159): Círculo relleno
+    DEFW PLOT_GRP_NOP           ; 20 (160..167): Arco circular
+    DEFW PLOT_GRP_NOP           ; 21 (168..175): Segmento circular relleno
+    DEFW PLOT_GRP_NOP           ; 22 (176..183): Sector circular relleno
+    DEFW PLOT_GRP_NOP           ; 23 (184..191): Copia/movimiento de bloque
+    DEFW PLOT_GRP_NOP           ; 24 (192..199): Elipse hueca
+    DEFW PLOT_GRP_NOP           ; 25 (200..207): Elipse rellena
+    DEFW PLOT_GRP_TRI_OUTLINE   ; 26 (208..215): Extensión MSX - Triángulo hueco (clip)
+    DEFW PLOT_GRP_RECT_OUTLINE  ; 27 (216..223): Extensión MSX - Rectángulo hueco (clip)
+    DEFW PLOT_GRP_NOP           ; 28 (224..231): Reservado
+    DEFW PLOT_GRP_NOP           ; 29 (232..239): Reservado
+    DEFW PLOT_GRP_NOP           ; 30 (240..247): Reservado
+    DEFW PLOT_GRP_NOP           ; 31 (248..255): Reservado
 
 
+; ==============================================================================
+; MAQUINA DE ESTADOS PRINCIPAL VDU
+; ==============================================================================
 
-SWAP_P0_P1:
-    ld hl, P0_X
-    ld de, P1_X
-    jr __do_swap
-
-SWAP_P1_P2:
-    ld hl, P1_X
-    ld de, P2_X
-
-__do_swap:
-    ; Intercambia 4 bytes (X low, X high, Y low, Y high)
-    ld b, 4
-@loop:
-    ld a, (hl)
-    ld c, (de)
-    ld (hl), c
-    ld (de), a
-    inc hl
-    inc de
-    djnz @loop
-    ret
-
-;***************************************************************************************
-
-SCRAP:	DEFS	31
-	DEFB	0
-;
-
-;BDOS	- Save the IX & IY registers & before performing a
-;	      msx-dos or CP/M function call in C.
-;
-;------------ VDU variables
-VDU_MODE:  DEFB 0   ; VDU command in execution, 0 if no command is in execution
-VDU_ARGV: DEFS	32  ; VDU Command Arguments vector 
-VDU_ARGC: DEFB 0    ; VDU Command arguments counter
-VDU_ARGC_LIST:      ; VDU number of arguments table
-	DEFB    0 ;VDU 0 Does nothing.
-	DEFB    0 ;VDU 1 provided the printer has been enabled (with VDU 2), tthe next character (byte) is sent to the printer and not to the screen.
-	DEFB    0 ;VDU 2 enables the printer. It causes all subsequent output to be sent to both the screen and the printer. 
-	DEFB    0 ;VDU 3 disables the printer. It cancels the effect of VDU 2 
-	DEFB    0 ;VDU 4 causes text to be written at the text cursor position in the normal way.
-	DEFB    0 ;VDU 5 causes text to be written at the graphics cursor position.
-	DEFB    0 ;VDU 6 enables output to the VDU screen.
-	DEFB    0 ;VDU 7 causes a short 'beep' from the speaker.
-	DEFB    0 ;VDU 8 moves the text cursor one character to the left
-	DEFB    0 ;VDU 9 moves the text cursor one character to the right. 
-	DEFB    0 ;VDU 10 moves the text cursor down one line. 
-	DEFB    0 ;VDU 11 moves the text cursor up one line. 
-	DEFB    0 ;VDU 12 is identical to CLS
-	DEFB    0 ;VDU 13 moves the text cursor to the left edge of the text window
-	DEFB    0 ;VDU 14 enables auto-paging mode. 
-	DEFB    0 ;VDU 15 disables auto-paging mode. 
-	DEFB    0 ;VDU 16 is identical to CLG. 
-	DEFB    1 ;VDU 17 is identical to COLOUR.N  text foreground (n<128) or background (n>=128) colours to the value n.
-	DEFB    2 ;VDU 18 is identical to GCOL. k,c
-	DEFB    5 ;VDU 19 The Palette, 1,p,r,g,b
-	DEFB    0 ;VDU 20 Restore Default Colour Setting, COLOUR 7,COLOUR 128,GCOL 0,7,GCOL 0,128 and default palette
-	DEFB    0 ;VDU 21 disables the VDU until a VDU 6 is received. 
-	DEFB    1 ;VDU 22 is identical to MODE, except that MODE zeros the value of COUNT whereas VDU 22 does not.
-	DEFB    1 ;VDU 23, Depends on next byte (mode)
-	DEFB    4*2 ;VDU 24 In the graphics modes, VDU 24 defines a graphics window. 
-	DEFB    1+(2*2) ;VDU 25 is identical to the PLOT command
-	DEFB    0 ;VDU 26 resets the text and graphics windows to their default positions 
-	DEFB    0 ;VDU 27 sends the next byte to the screen without interpreting it as a control character.
-	DEFB    4 ;VDU 28 defines a text window. 
-	DEFB    2*2 ;VDU 29 moves the graphics origin to the coordinates specified by the following two words (
-	DEFB    0 ;VDU 30 homes the text cursor to the top left corner of the text window. In VDU 5 mode, VDU 30 homes the graphics cursor to the top left corner of the graphics window. 
-	DEFB    2 ;VDU 31 is identical to PRINT TAB(x,y). It positions the text cursor according to the following two bytes. 
-	DEFB    0 ;VDU 127 Delete the character to the left of the cursor and backspace the cursor and all the characters on the line to the right of the cursor.
-VDU_SUBR_LIST:		; VDU jump table
-	DEFW VDU0
-	DEFW VDU1
-	DEFW VDU2
-	DEFW VDU3
-	DEFW VDU4
-	DEFW VDU5
-	DEFW VDU6
-	DEFW VDU7
-	DEFW VDU8
-	DEFW VDU9
-	DEFW VDU10
-	DEFW VDU11
-	DEFW VDU12
-	DEFW VDU13
-	DEFW VDU14
-	DEFW VDU15
-	DEFW VDU16
-	DEFW VDU17
-	DEFW VDU18
-	DEFW VDU19
-	DEFW VDU20
-	DEFW VDU21
-	DEFW VDU22
-	DEFW VDU23
-	DEFW VDU24
-	DEFW VDU25 
-	DEFW VDU26
-	DEFW VDU27
-	DEFW VDU28
-	DEFW VDU29
-	DEFW VDU30
-	DEFW VDU31
-	;DEFW VDU127
-
-
-
-;Command VDU
-; Input: E is the input byte
+; ------------------------------------------------------------------------------
+; VDU_CMD_W: Procesa un byte enviado al flujo VDU
+; Entrada:  E = Carácter o parámetro recibido
+; Salida:   A = Valor de retorno opcional (usado por lectura de píxel en POINT)
+; ------------------------------------------------------------------------------
 VDU_CMD_W:
-	LD A,(VDU_ARGC)	; how many arguments are we waiting?
-	CP 0			; if not 0 read this byte is an argument 
-	JR NZ,VDU_READ_PARAMS_MODE
-	LD A,E  
-	CP 32           ; else if the byte is ge to 31 it is not a VDU cmd
-	JP NC, GOSWRCH
-	LD HL,VDU_MODE	; else it is a VDU command
-	LD (HL),E       ; stores current command in VDU_MODE
-	LD HL,VDU_ARGV  ;
-	LD (HL),0		;resets arguments
-	LD HL,VDU_ARGC_LIST
-	LD E,A			;updates the expected arguments for this VDU command
-	LD D,0 
-	ADD HL,DE       ;VDU_ARGC+VDU_CMD contains the number of arguments
-	LD A,(HL)
-	LD (VDU_ARGC), A
-	LD A,(VDU_ARGC)	; how many arguments are we waiting?
-	CP 0			; if not 0 read this byte is an argument 
-	JR NZ, END_VDU   ;Start CALLING THE VDP COMMAND
+    LD      A, (VDU_ARGC)       ; ¿Estamos esperando parámetros de un comando activo?
+    OR      A
+    JR      NZ, VDU_READ_PARAMS_MODE
+
+    LD      A, E
+    CP      32                  ; Si el código es >= 32, es un carácter imprimible
+    JP      NC, GOSWRCH
+
+    ; Iniciar nuevo comando de control VDU (0..31)
+    LD      (VDU_MODE), A
+    XOR     A
+    LD      (VDU_ARGV), A       ; Limpiar primer slot de argumentos
+
+    LD      D, 0                ; E ya contiene el código de comando (0..31)
+    LD      HL, VDU_ARGC_LIST
+    ADD     HL, DE
+    LD      A, (HL)
+    LD      (VDU_ARGC), A
+    OR      A                   ; Si requiere argumentos, salir a esperarlos
+    RET     NZ
+
 EXEC_VDU_CMD:
-	LD A,(VDU_MODE)   ;command number
-	LD HL,VDU_MODE
-	LD (HL),0         ;reset command
-	ADD A, A          ; Multiply index by 2. 
-	LD DE, VDU_SUBR_LIST
-    ADD DE, A
-    LD A,(DE)   ;low byte of vdu cmd address
-	LD L,A 
-	INC DE
-	LD A,(DE)   ;high byte if vdu address
-	LD H,A
-	LD BC,END_VDU
-	PUSH BC         ;STORES PC AFTER JP IN THE PILE 
-	JP (HL)         ;CALLS THE VDP COMMAND
-END_VDU:
-	RET
+    LD      HL, VDU_MODE
+    LD      A, (HL)             ; Obtener comando VDU a ejecutar
+    LD      (HL), 0             ; Limpiar estado activo
+    ADD     A, A                ; Multiplicar índice por 2
+    LD      E, A
+    LD      D, 0
+    LD      HL, VDU_SUBR_LIST
+    ADD     HL, DE
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)
+    EX      DE, HL
+    JP      (HL)                ; Salto directo; el RET de la subrutina finaliza
+
 VDU_READ_PARAMS_MODE:
-	LD A,(VDU_ARGC) 
-	DEC A ;one less argument left
-	LD HL,VDU_ARGV	;Loads argv vector address
-	;reads the number of arguments         
-	ADD HL, A		;get the last position of the stack of parameters
-	LD (HL),E		;put the byte at the top of the parameter stack
-	LD (VDU_ARGC),A ;updates the number of arguments 
-	CP 0            ;command has no more arguments so we have to execute 
-	JR NZ, END_VDU
-	JR EXEC_VDU_CMD
+    DEC     A                   ; Queda un byte menos por recibir
+    LD      (VDU_ARGC), A
+    LD      C, A                ; Almacenar en orden inverso: VDU_ARGV + (ARGC - 1)
+    LD      B, 0
+    LD      HL, VDU_ARGV
+    ADD     HL, BC
+    LD      (HL), E
+    OR      A                   ; ¿Se han recibido ya todos los argumentos?
+    RET     NZ
+    JR      EXEC_VDU_CMD
 
 
-;
-;VDU 0 does nothing, reset the command arguments counter
-VDU0:RET
-VDU1:RET
-VDU2:RET
-VDU3:RET
-VDU4:RET
-VDU5:RET
-VDU6:RET
+; ==============================================================================
+; UTILIDADES DE CURSOR DE TEXTO EN MODO GRAFICO
+; ==============================================================================
+
+; ------------------------------------------------------------------------------
+; GET_CHAR_WIDTH: Devuelve en A el ancho de carácter en píxeles (6 u 8)
+; ------------------------------------------------------------------------------
+GET_CHAR_WIDTH:
+    LD      A, (SCRMOD)
+    CP      6
+    JR      Z, @W6
+    CP      7
+    JR      Z, @W6
+    LD      A, 8
+    RET
+@W6:
+    LD      A, 6
+    RET
+
+
+; ==============================================================================
+; IMPLEMENTACION DE COMANDOS VDU (0..31)
+; ==============================================================================
+
+VDU0:
+VDU1:
+VDU2:
+VDU3:
+VDU4:
+VDU5:
+VDU6:
+    RET
+
 VDU7:
-	;VDU 7 command is the bell character so we only need to call BDOS end return
-   	LD 	E, BEL ;BELL
-	LD  C, BDOS_CONSOLE_OUTPUT
-	LD  B, 0 
-	CALL GOSWRCH     
-	RET
+    LD      E, BEL
+    LD      C, BDOS_CONSOLE_OUTPUT
+    LD      B, 0
+    JP      GOSWRCH
+
+; ------------------------------------------------------------------------------
+; VDU 8: Mover cursor un carácter a la izquierda
+; ------------------------------------------------------------------------------
 VDU8:
-	;VDU 8 command is the ursor left character so we only need to call BDOS end return
-   	LD 	E, CLF ;cursor left
-	LD  C, BDOS_CONSOLE_OUTPUT
-	LD  B, 0 
-	CALL GOSWRCH    
-	RET
+    LD      A, (SCRMOD)
+    CP      2
+    JR      C, @TXT_MODE
+    CALL    GET_CHAR_WIDTH
+    LD      E, A
+    LD      D, 0
+    LD      HL, (GRPACX)
+    OR      A
+    SBC     HL, DE
+    RET     C                   ; No retroceder por debajo de X = 0
+    LD      (GRPACX), HL
+    RET
+@TXT_MODE:
+    LD      E, CLF
+    LD      C, BDOS_CONSOLE_OUTPUT
+    LD      B, 0
+    JP      GOSWRCH
+
+; ------------------------------------------------------------------------------
+; VDU 9: Mover cursor un carácter a la derecha
+; ------------------------------------------------------------------------------
 VDU9:
-	;VDU 9 command is the Cursor right character so we only need to call BDOS end return
-   	LD 	E, CRG; Cursor right
-	LD  C, BDOS_CONSOLE_OUTPUT
-	LD  B, 0 
-	CALL GOSWRCH   
-	RET
+    LD      A, (SCRMOD)
+    CP      2
+    JR      C, @TXT_MODE
+    CALL    GET_CHAR_WIDTH
+    LD      E, A
+    LD      D, 0
+    LD      HL, (GRPACX)
+    ADD     HL, DE
+    LD      (GRPACX), HL
+    RET
+@TXT_MODE:
+    LD      E, CRG
+    LD      C, BDOS_CONSOLE_OUTPUT
+    LD      B, 0
+    JP      GOSWRCH
+
 VDU10:
-	;VDU 10 command is the LF character so we only need to call BDOS end return
-   	LD 	E, LF ;LF
-	LD  C, BDOS_CONSOLE_OUTPUT
-	LD  B, 0 
-	CALL GOSWRCH 
-	RET
+    LD      E, LF
+    LD      C, BDOS_CONSOLE_OUTPUT
+    LD      B, 0
+    JP      GOSWRCH
+
+; ------------------------------------------------------------------------------
+; VDU 11: Subir cursor una línea (8 píxeles)
+; ------------------------------------------------------------------------------
 VDU11:
-	;VDU 11 command is the cursor up character so we only need to call BDOS end return
-   	LD 	E, CUP ;Cursor UP
-	LD  C, BDOS_CONSOLE_OUTPUT
-	LD  B, 0 
-	CALL GOSWRCH     
-	RET
+    LD      A, (SCRMOD)
+    CP      2
+    JR      C, @TXT_MODE
+    LD      HL, (GRPACY)
+    LD      DE, 8
+    OR      A
+    SBC     HL, DE
+    RET     C                   ; No subir por encima de Y = 0
+    LD      (GRPACY), HL
+    RET
+@TXT_MODE:
+    LD      E, CUP
+    LD      C, BDOS_CONSOLE_OUTPUT
+    LD      B, 0
+    JP      GOSWRCH
+
 VDU12:
-	CALL CLS
-	RET
+    JP      CLS
+
 VDU13:
-	;VDU 13, D command is the CR character so we only need to call BDOS end return
-   	LD 	E, CR ;CR
-	LD  C, BDOS_CONSOLE_OUTPUT
-	CALL GOSWRCH    
-	RET
-VDU14:RET
-VDU15:RET
-VDU16:RET
+    LD      E, CR
+    LD      C, BDOS_CONSOLE_OUTPUT
+    JP      GOSWRCH
+
+VDU14:
+VDU15:
+    RET
+
+; ------------------------------------------------------------------------------
+; VDU 16: Borrar ventana gráfica activa (CLG) con el color/acción de fondo BG
+; ------------------------------------------------------------------------------
+VDU16:
+    LD      A, (SCRMOD)
+    CP      2
+    RET     C                   ; Ignorar en modos de texto (0 y 1)
+
+    ; Preservar COLOR y LOG_OP actuales
+    LD      A, (COLOR)
+    PUSH    AF
+    LD      A, (LOG_OP)
+    PUSH    AF
+
+    LD      A, (GCOL_BG_COLOR)
+    LD      (COLOR), A
+    LD      A, (GCOL_BG_ACTION)
+    LD      (LOG_OP), A
+    CALL    VDP_CLEAR_VIEWPORT
+
+    POP     AF
+    LD      (LOG_OP), A
+    POP     AF
+    LD      (COLOR), A
+    RET
+
+; ------------------------------------------------------------------------------
+; VDU 17: Definir color de texto (COLOUR n)
+;   n < 128 (bit 7 = 0): cambia solo primer plano (FORCLR)
+;   n >= 128 (bit 7 = 1): cambia solo fondo (BAKCLR)
+; ------------------------------------------------------------------------------
 VDU17:
-	LD A,(VDU_ARGV)         ;Logical foreground color  byte
-	AND 00001111B
-	call findPhysicalColor
-	LD D, A         ;D holds the index (physical color)
-	LD A,(VDU_ARGV)         ;Logical foreground color  byte
-	AND 11110000B
-	RRA
-	RRA
-	RRA
-	RRA
-	call findPhysicalColor
-	;A holds the index of (physical color)
-	LD E,A
-	LD  HL,FORCLR
-	LD (HL),D
-	LD HL,BAKCLR
-	LD (HL),E
-	LD A,D
-	RLA 
-	RLA
-	RLA
-	RLA
-	OR E
-	call chColors
- 	RET
+    LD      A, (VDU_ARGV)
+    LD      E, A                ; Guardar byte original en E
+    LD      A, (SCRMOD)
+    CP      8
+    JR      Z, @COLOR_256       ; En SCREEN 8 no se traduce por paleta
+
+    LD      A, E
+    AND     0FH                 ; Color lógico (0..15)
+    CALL    FIND_PHYSICAL_COLOR
+    JR      @APPLY_COLOR
+
+@COLOR_256:
+    LD      A, E
+    AND     7FH                 ; Quitar bit 7 en modo 256 colores
+
+@APPLY_COLOR:
+    BIT     7, E
+    JR      NZ, @SET_BG
+
+    ; Bit 7 = 0 -> Actualizar solo primer plano (FORCLR)
+    LD      (FORCLR), A
+    JR      @UPDATE_VDP_R7
+
+@SET_BG:
+    ; Bit 7 = 1 -> Actualizar solo fondo (BAKCLR)
+    LD      (BAKCLR), A
+
+@UPDATE_VDP_R7:
+    LD      A, (SCRMOD)
+    CP      8
+    JR      Z, @R7_MODE8
+
+    ; Modos 0..7: R#7 = (FORCLR << 4) | (BAKCLR & 0Fh)
+    LD      A, (FORCLR)
+    RLCA
+    RLCA
+    RLCA
+    RLCA
+    AND     0F0H
+    LD      E, A
+    LD      A, (BAKCLR)
+    AND     0FH
+    OR      E
+    JP      SET_TEXT_COLORS
+
+@R7_MODE8:
+    ; Modo 8: R#7 guarda directamente el color de fondo/borde de 8 bits
+    LD      A, (BAKCLR)
+    JP      SET_TEXT_COLORS
+
+; ------------------------------------------------------------------------------
+; VDU 18: Definir acción lógica y color gráfico (GCOL accion, color)
+;   color < 128 (bit 7 = 0): configura primer plano gráfico (FG)
+;   color >= 128 (bit 7 = 1): configura fondo gráfico (BG)
+; ------------------------------------------------------------------------------
 VDU18:
-	;Name 	Operation 							LO3 LO2 LO1 LO0
-	;IMP 	DC=SC 								0 	0 	0 	0
-	;AND 	SC*DC 								0 	0 	0 	1
-	;OR 	SC+DC 								0 	0 	1 	0
-	;EOR 	SC*DC+SC*DC 						0 	0 	1 	1
-	;NOT 	DC=SC 								0 	1 	0 	0
-	;--- 										0 	1 	0 	1
-	;--- 										0 	1 	1 	0
-	;--- 										0 	1 	1 	1
-	;TIMP 	if SC=0 then DC=DC else DC=SC 		1 	0 	0 	0
-	;TAND 	if SC=0 then DC=DC else SC*DC 		1 	0 	0 	1
-	;TOR 	if SC=0 then DC=DC else SC+DC 		1 	0 	1 	0
-	;TEOR 	if SC=0 then DC=DC else SC*DC+SC*DC 1 	0 	1 	1
-	;TNOT 	if SC=0 then DC=DC else DC=SC 		1 	1 	0 	0
-	;--- 										1 	1 	0 	1
-	;--- 										1 	1 	1 	0
-	;--- 										1 	1 	1 	1
-	;Plot mode:
-	;0	Plot	The specified color overwrites the existing color (default).
-	;1	OR	The specified color is bitwise ORed with the color that is already there.
-	;2	AND	The specified color is bitwise ANDed with the color that is already there.
-	;3	EOR	The specified color is Exclusive-ORed (XORed) with the existing color. This mode is often used for animation as drawing the same shape twice restores the original background.
-	;4	Invert	The existing color is inverted, and the colour parameter is ignored.
-	LD 	A,(VDU_ARGV+1)       ;Logical operation is two bytes from Color
-	Ld  IX,Color
-	LD 	(IX+2),A
-	LD	DE, SCRMOD   
-	LD	A, (DE)           ;A = display mode
-	CP	8
-	JR	Z, @COLOR_256 ;no palette in 256 mode
-	LD A,(VDU_ARGV)          ;Logical foreground color  byte
-	CALL findPhysicalColor
-	LD (IX),A
-	RET
-	@COLOR_256:
-	LD A,(VDU_ARGV)          ;Logical foreground color  byte
-	LD (IX),A
- 	RET
+    LD      A, (VDU_ARGV + 0)   ; Byte de color (con bit 7 selector FG/BG)
+    LD      E, A
+    LD      A, (SCRMOD)
+    CP      8
+    JR      Z, @COLOR_256       ; En SCREEN 8 (256 colores) no hay paleta indexada
+
+    LD      A, E
+    AND     0FH                 ; Color lógico (0..15)
+    CALL    FIND_PHYSICAL_COLOR
+    JR      @STORE_GCOL
+
+@COLOR_256:
+    LD      A, E
+    AND     7FH
+
+@STORE_GCOL:
+    LD      B, A                ; B = Color físico listo para VDP
+    LD      A, (VDU_ARGV + 1)   ; A = Operación lógica nativa VDP (0..4)
+    BIT     7, E
+    JR      NZ, @SET_BG_GCOL
+
+    ; Primer plano gráfico (FG)
+    LD      (GCOL_FG_ACTION), A
+    LD      (LOG_OP), A
+    LD      A, B
+    LD      (GCOL_FG_COLOR), A
+    LD      (COLOR), A
+    RET
+
+@SET_BG_GCOL:
+    ; Fondo gráfico (BG)
+    LD      (GCOL_BG_ACTION), A
+    LD      A, B
+    LD      (GCOL_BG_COLOR), A
+    RET
+
+; ------------------------------------------------------------------------------
+; VDU 19: Definir paleta de colores (COLOUR l, p / COLOUR l, r, g, b)
+;   Formato en VDU_ARGV (orden inverso):
+;     +0 = Azul (0..7)
+;     +1 = Verde (0..7)
+;     +2 = Rojo (0..7)
+;     +3 = Modo / color físico (255 = definir RGB directo)
+;     +4 = Color lógico (0..15)
+; ------------------------------------------------------------------------------
 VDU19:
-	LD A,(VDU_ARGV)         ;Blue color  byte
-	LD H,A                 
-	LD A,(VDU_ARGV+1)       ;Green Color
-	LD L,A
-	LD A,(VDU_ARGV+2)       ;Red Color
-	RLA
-	RLA
-	RLA
-	OR H					;H=RB L=G  
-	LD A,(VDU_ARGV+3) 	    ;physical color
-	LD E,A
-	LD D,0h
-	LD A,(VDU_ARGV+4) 		;logical color
-	CALL findPhysicalColor
-	EX AF,AF'
-	LD A,E
-	CP 0FFh
-	JR NZ,DONOT_CHANGE_PALETTE
-	ex AF,AF'
-	LD E,A
-	LD IX,PALETTE
-	ADD IX,DE
-	OR L	
-	LD (IX),A			    ;loads logical color in the palete and three bits of G
-	LD (IX+1),H				;loads the RB byte
-DONOT_CHANGE_PALETTE:
-	EX AF,AF'
-	CALL ipalette			;sets the RGB palete register R#E physical, A logical
-	RET
-VDU20:RET
-VDU21:RET
-VDU22: 
-;VDU 22 is identical to MODE, except that MODE zeros the value of COUNT whereas VDU 22 does not. 
-;The mode is set according to the value of the byte following the VDU 22 command. 
-;The example below sets mode 3.
-;   VDU 22,3
+    ; 1. Construir H = 0RRR0BBB y L = 00000GGG
+    LD      A, (VDU_ARGV + 0)   ; Azul (0..7)
+    AND     07H
+    LD      H, A
+    LD      A, (VDU_ARGV + 2)   ; Rojo (0..7) -> bits 6..4
+    AND     07H
+    RLCA
+    RLCA
+    RLCA
+    RLCA
+    OR      H
+    LD      H, A                ; H = 0RRR0BBB
 
+    LD      A, (VDU_ARGV + 1)   ; Verde (0..7) -> bits 2..0
+    AND     07H
+    LD      L, A                ; L = 00000GGG
 
-		LD A,(VDU_ARGV)
-		;Reset ORIGIN
-		LD     HL,0
-		LD     (VDU_GVOX),HL
-		LD     (VDU_GVOY),HL
-		;SCALE VIEWPORT WIDTH AND HEIGHT DEPENDING ON SCREEN MODE
-		CP	   0
-		JR     Z, MODE_TEXT_1
-		CP     1;
-		JR     Z, MODE_TEXT_2
-		CP     2
-		JR     Z, SET_VIEWPORT_LR
-		CP     6;
-		JR     Z, SET_VIEWPORT_HR
-		CP     7;
-		JR     Z, SET_VIEWPORT_HR
-		CP     9;
-		JR     Z, MODE_GRAP_1   ;IT IS BE MODE 1
+    ; 2. Obtener color físico asociado al color lógico
+    LD      A, (VDU_ARGV + 4)   ; Color lógico
+    CALL    FIND_PHYSICAL_COLOR ; A = color físico (0..15)
+    LD      B, A                ; Guardar color físico en B
 
+    ; 3. Comprobar si es redefinición RGB (modo = 255 / 0FFh)
+    LD      A, (VDU_ARGV + 3)
+    CP      0FFH
+    JR      NZ, @APPLY_ONLY
 
+    ; Actualizar entrada en PALETTE[B * 2]
+    LD      A, B
+    ADD     A, A                ; Desplazamiento = B * 2
+    LD      E, A
+    LD      D, 0
+    LD      IX, PALETTE
+    ADD     IX, DE
 
-	SET_VIEWPORT_MR:
-		LD     HL,256
-		LD     (VDU_GVXW), HL
-		DEC HL
-		LD     (VDU_GVEX), HL
-		LD     HL,212
-		LD     (VDU_GVXH), HL
-		DEC HL
-		LD     (VDU_GVEY), HL
+    LD      A, B
+    RLCA
+    RLCA
+    RLCA
+    RLCA
+    AND     0F0H                ; Nibble alto = color físico
+    OR      L                   ; Nibble bajo = componente Verde
+    LD      (IX + 0), A
+    LD      (IX + 1), H         ; Bits Rojo y Azul
 
-		JR CALL_CHMOD
-	
-	SET_VIEWPORT_LR:
-		LD     HL,256
-		LD     (VDU_GVXW), HL
-		DEC HL
-		LD     (VDU_GVEX), HL
-		LD     HL,192
-		LD     (VDU_GVXH), HL
-		DEC HL
-		LD     (VDU_GVEY), HL
-		JR CALL_CHMOD
+    LD      A, B                ; A = registro físico R#16
+    LD      E, B                ; E = índice en PALETTE
+    JP      SET_PALETTE_ENTRY
 
-	SET_VIEWPORT_HR:
-		LD     HL,512
-		LD     (VDU_GVXW), HL
-		DEC HL
-		LD     (VDU_GVEX), HL
-		LD     HL,212
-		LD     (VDU_GVXH), HL
-		DEC HL
-		LD     (VDU_GVEY), HL
-		JR CALL_CHMOD
-	MODE_TEXT_1:
-	    ; La variable de sistema LINLEN (#F3EBH) almacena el número de columnas actual.
-        LD      HL,LINL40   ; Dirección de la variable de sistema LINLEN
-        LD      (HL),40    ; Establecer el valor de 80 columnas
-		jr CALL_CHMOD			
-	MODE_TEXT_2:
-	    ; La variable de sistema LINLEN (#F3EBH) almacena el número de columnas actual.
-        LD      HL,LINL40   ; Dirección de la variable de sistema LINLEN
-        LD      (HL),80    ; Establecer el valor de 80 columnas
-		XOR A
-		jr CALL_CHMOD
-	MODE_GRAP_1:
-	    ; La variable de sistema LINLEN (#F3EBH) almacena el número de columnas actual.
-		AND 00000111b
-        LD      HL,LINL40   ; Dirección de la variable de sistema LINLEN
-        LD      (HL),32     ; Establecer el valor de 80 columnas
-			
-	CALL_CHMOD:
-		LD     IY,(EXPTBL-1)       ;BIOS slot in iy
-		LD     IX, CHGMOD    
-		CALL   CALSLT
-		RET
+@APPLY_ONLY:
+    ; Reasignación sin cambiar RGB: aplicar entrada E en registro físico A
+    LD      E, A                ; E = índice de paleta solicitado
+    LD      A, B                ; A = registro físico R#16
+    JP      SET_PALETTE_ENTRY
 
-VDU23:RET
-VDU24:RET
-VDU25:
+VDU20:
+VDU21:
+    RET
 
-	;0 	Move relative to the last point.
-	;1 	Draw a line, in the current graphics foreground colour, relative to the last point.
-	;2 	Draw a line, in the logical inverse colour, relative to the last point.
-	;3 	Draw a line, in the background colour, relative to the last point.
-	;4 	Move to the absolute position X, Y.
-	;5 	Draw a line, in the current foreground colour, to the absolute coordinates specified by X and Y.
-	;6 	Draw a line, in the logical inverse colour, to the absolute coordinates specified by X and Y.
-	;7 	Draw a line, in the current background colour, to the absolute coordinates specified by X and Y.
-	LD A,(VDU_ARGV)
-	LD H,A
-	LD A,(VDU_ARGV+1)
-	LD L,A                 ;HL HAS Y COORD
-	LD A,(VDU_ARGV+2)
-	LD D,A
-	LD A,(VDU_ARGV+3)
-	LD E,A                 ;DE HAS X COORD
-	CALL    SCALE_GRAPHIC_POS  ;LOADS DE WITH X POS AND HL WITH Y POS
-	;CHECK PLOT MODE
-	LD A,(VDU_ARGV+4) 		;loads plot mode
-	;CHECKS AND CALCULATES PLOT ABSOLUTE/RELATIVE
-	BIT 2,A 
-	JR NZ,PLOT_ABSOLUTE
-;PLOT_RELATIVE:
-		;SBC HL,BC           ;HL = Y COORDINATE - GVX HEIGHT SALE NEGATIVO
-		ld a, h    ; Load high byte into accumulator
-    	cpl        ; Invert all bits (1's complement)
-    	ld h, a    ; Store back to H
-    	ld a, l    ; Load low byte into accumulator
-    	cpl        ; Invert all bits
-    	ld l, a    ; Store back to L
-		INC HL
-		LD BC,(GRPACY);	Y Graphics Accumulator
-		ADD HL,BC
-		LD IX, (GRPACX);
-		ADD IX,DE
-		PUSH IX
-		POP DE
-		JR DO_NOT_NEED_INVERT
-PLOT_ABSOLUTE:
-	;INVERT AXIS Y
-    LD 		BC,(VDU_GVEY)					        
-	SBC 	HL,BC
-	CALL    CPL_HL
-	
-DO_NOT_NEED_INVERT:	  ; HL contiene Y escalado e invertido, H siempre es 0
-GET_POINT:
-	LD A,(VDU_ARGV+4) 		;loads plot mode 
-	BIT 7,A 	;(BIT 7 )
-	JP Z,BIT7_OFF
-	AND 00000011B
-	CP 0 					;move relative command
-	JR Z, MOVETO
-	;CMD IMPLEMENTATION
-	GET_POINT_BGC:
-		LD BC, (GRPACX)
-		LD (StartX), BC
-		LD BC, (GRPACY)
-		LD (StartY), BC
-		LD (EndX),DE
-		LD (EndY),HL
-		CALL pointSinglePoint
-		LD	DE, SCRMOD   
-		EX  AF,AF'
-		LD	A, (DE)           ;A = display mode
-		CP	8
-		JR	Z, @COLOR_256 
-		EX  AF,AF'
-		;point ya devuelve el color logico (el real) || call findLogicalColor
-	@COLOR_256:
-	RET
+; ------------------------------------------------------------------------------
+; VDU 22: Seleccionar modo de pantalla (MODE n) y reiniciar estado gráfico
+; ------------------------------------------------------------------------------
+VDU22:
+    LD      A, (VDU_ARGV)
+    LD      HL, 0
+    LD      (VDU_GVOX), HL
+    LD      (VDU_GVOY), HL
+    LD      (VDU_ORG_X), HL     ; Reiniciar origen gráfico (ORIGIN 0, 0)
+    LD      (VDU_ORG_Y), HL
 
-BIT7_OFF:
-	LD A,(VDU_ARGV+4) 		;loads plot mode AGAIN
-	BIT 6,A 
-	JR NZ,PLOT_POINT
-PLOT_LINE:
-	LD IY,vdp_cmd
-	LD (IY),01110000b
-	AND 00000011B
-	CP 0 					;move relative command
-	JR Z, MOVETO
-	CP 1 					;draw line relative pos in foreground color
-	JR Z, DRAW_LINE_FGC
-	CP 2 					;draw line relative pos in inverse foreground color
-	JR Z, DRAW_LINE_IFG
-	CP 3 					;draw line relative pos in background color
-	JR Z, DRAW_LINE_BGC
-	
-	;CMD IMPLEMENTATION
-	MOVETO:
-		LD BC, (GRPACX)
-		LD (GXPOSH), BC
-		LD BC, (GRPACY)    ;use GXPOSH to store last pos before the new pos...
-		LD (GYPOSH), BC	   ;not sure if this system variable is used for this purpose
-		;store graphic cursor pos in the grpac
-		LD (GRPACY),HL
-		LD (GRPACX),DE
-		RET
-	DRAW_LINE_FGC:
-	DRAW_LINE_IFG:
-	DRAW_LINE_BGC:
-		LD BC, (GRPACX)
-		LD (StartX), BC
-		LD BC, (GRPACY)
-		LD (StartY), BC
-		LD (EndX),DE
-		LD (EndY),HL
-		CALL VDP_DRAW_GENERIC_CMD
-		LD HL,(EndX)
-		LD (GRPACX),HL    ;move to the last point
-		LD HL,(EndY)
-		LD (GRPACY),HL
-		RET
+    ; Restablecer colores gráficos por defecto (FG = blanco, BG = negro, IMP)
+    PUSH    AF
+    LD      B, 0FH
+    CP      8
+    JR      NZ, @DEF_GCOL
+    LD      B, 0FFH             ; Blanco en SCREEN 8
+@DEF_GCOL:
+    LD      A, B
+    LD      (GCOL_FG_COLOR), A
+    LD      (COLOR), A
+    XOR     A
+    LD      (GCOL_FG_ACTION), A
+    LD      (GCOL_BG_COLOR), A
+    LD      (GCOL_BG_ACTION), A
+    LD      (LOG_OP), A
+    POP     AF
 
+    CP      0
+    JR      Z, @MODE_TEXT_1
+    CP      1
+    JR      Z, @MODE_TEXT_2
+    CP      2
+    JR      Z, @SET_VIEWPORT_LR
+    CP      6
+    JR      Z, @SET_VIEWPORT_HR
+    CP      7
+    JR      Z, @SET_VIEWPORT_HR
+    CP      9
+    JR      Z, @MODE_GRAP_1
 
+    ; Resolución media por defecto (256 x 212: modos 4, 5, 8)
+@SET_VIEWPORT_MR:
+    LD      HL, 256
+    LD      (VDU_GVXW), HL
+    DEC     HL
+    LD      (VDU_GVEX), HL
+    LD      HL, 212
+    LD      (VDU_GVXH), HL
+    DEC     HL
+    LD      (VDU_GVEY), HL
+    JR      @CALL_CHGMOD
 
+    ; Baja resolución vertical (256 x 192: modo 2 / 3)
+@SET_VIEWPORT_LR:
+    LD      HL, 256
+    LD      (VDU_GVXW), HL
+    DEC     HL
+    LD      (VDU_GVEX), HL
+    LD      HL, 192
+    LD      (VDU_GVXH), HL
+    DEC     HL
+    LD      (VDU_GVEY), HL
+    JR      @CALL_CHGMOD
 
+    ; Alta resolución horizontal (512 x 212: modos 6 y 7)
+@SET_VIEWPORT_HR:
+    LD      HL, 512
+    LD      (VDU_GVXW), HL
+    DEC     HL
+    LD      (VDU_GVEX), HL
+    LD      HL, 212
+    LD      (VDU_GVXH), HL
+    DEC     HL
+    LD      (VDU_GVEY), HL
+    JR      @CALL_CHGMOD
 
-PLOT_POINT:
-	BIT 5,A 	;(BIT 6 AND 5 )
-	JP NZ,PLOT_RECTANGLE
-	BIT 4,A     ;(BIT 6 AND 4 )
-	JR NZ,PLOT_TRIANGLE
-	BIT 3,A     ;(BIT 6 AND 3 )
-	JP NZ,PLOT_FILL_HORIZONTAL_LINE
-	AND 00000011b
-	CP 0 					;move relative command
-	JR Z, MOVETO
-	CP 1 					;draw line relative pos in foreground color
-	JR Z, PLOT_POINT_FGC
-	CP 2 					;draw line relative pos in inverse foreground color
-	JR Z, PLOT_POINT_IFG
-	CP 3 					;draw line relative pos in background color
-	JR Z, PLOT_POINT_BGC
+@MODE_TEXT_1:
+    LD      HL, LINL40
+    LD      (HL), 40
+    JR      @CALL_CHGMOD
 
-	
-	;CMD IMPLEMENTATION
-	PLOT_POINT_FGC:
-	PLOT_POINT_IFG:
-	PLOT_POINT_BGC:
-		LD BC, (GRPACX)
-		LD (StartX), BC
-		LD BC, (GRPACY)
-		LD (StartY), BC
-		LD (EndX),DE
-		LD (EndY),HL
-		CALL plotSinglePoint
-	RET
+@MODE_TEXT_2:
+    LD      HL, LINL40
+    LD      (HL), 80
+    XOR     A
+    JR      @CALL_CHGMOD
 
-PLOT_TRIANGLE:
-	LD IY,vdp_cmd
-	LD (IY),01110000b    ;line cmd
-	AND 00000011b
-	CP 0 					;move relative command
-	JP Z, MOVETO
-	CP 1 					;draw line relative pos in foreground color
-	JR Z, PLOT_TRIANGLE_FGC
-	CP 2 					;draw line relative pos in inverse foreground color
-	JR Z, PLOT_TRIANGLE_IFG
-	CP 3 					;draw line relative pos in background color
-	JR Z, PLOT_TRIANGLE_BGC
-	;CMD IMPLEMENTATION
-	PLOT_TRIANGLE_FGC:
+@MODE_GRAP_1:
+    AND     00000111B
+    LD      HL, LINL40
+    LD      (HL), 32
 
-		LD BC, (GXPOSH)    ;desde 1er punto
-		LD (P0_X), BC
-		LD BC, (GYPOSH)
-		LD (P0_Y), BC	
-		LD BC,(GRPACX)      ;hasta segundo
-		LD (P1_X),BC
-		LD BC,(GRPACY)
-		LD (P1_Y),BC
-		LD (P2_X),DE
-		LD (P2_Y),HL
-		call FILL_TRIANGLE
-		RET
-	PLOT_TRIANGLE_IFG:
-	PLOT_TRIANGLE_BGC:
-		LD BC, (GXPOSH)    ;desde 1er punto
-		LD (StartX), BC
-		LD BC, (GYPOSH)
-		LD (StartY), BC
-		LD (EndX),DE		;hasta tercero
-		LD (EndY),HL
-		CALL VDP_DRAW_GENERIC_CMD
-		LD BC, (EndX)		;desde tercero
-		LD (StartX), BC
-		LD BC, (EndY)
-		LD (StartY), BC
-		LD BC,(GRPACX)      ;hasta segundo
-		LD (EndX),BC
-		LD BC,(GRPACY)
-		LD (EndY),BC
-		CALL VDP_DRAW_GENERIC_CMD
-		LD BC, (EndX)		;desde segundo
-		LD (StartX), BC	
-		LD BC, (EndY)
-		LD (StartY), BC
-		LD BC,(GXPOSH)      ;hasta primero
-		LD (EndX),BC
-		LD BC,(GYPOSH)
-		LD (EndY),BC
-		CALL VDP_DRAW_GENERIC_CMD
-		RET
+@CALL_CHGMOD:
+    LD      IY, (EXPTBL - 1)
+    LD      IX, CHGMOD
+    JP      CALSLT
 
-PLOT_RECTANGLE:
-	LD IY,vdp_cmd
-	LD (IY),01110000b    ;line cmd
-	AND 00000011b
-	CP 0 					;move relative command
-	JP Z, MOVETO
-	CP 1 					;draw rectangle at pos in foreground color
-	JR Z, PLOT_RECTANGLE_FGC
-	CP 2 					;draw rectangle at pos in inverse foreground color
-	JR Z, PLOT_RECTANGLE_IFG
-	CP 3 					;draw rectangle at pos in background color
-	JR Z, PLOT_RECTANGLE_BGC
-	;CMD IMPLEMENTATION
-	PLOT_RECTANGLE_FGC:
-		LD IY,vdp_cmd
-		LD (IY),10000000b    ;HMMV cmd
-		LD BC, (GRPACX)
-		LD (StartX), BC
-		LD BC, (GRPACY)
-		LD (StartY), BC
-		LD (EndX),DE
-		LD (EndY),HL
-		CALL VDP_DRAW_GENERIC_CMD
-		RET
-	PLOT_RECTANGLE_IFG:
-	PLOT_RECTANGLE_BGC:	
-		LD BC,(GRPACY)
-		LD (StartY),BC
-		LD (EndY),HL
-		LD BC,(GRPACX)      ;DESDE PUNTO ANTERIOR
-		LD (StartX),BC
-		LD (EndX),BC	
-		PUSH HL
-		PUSH DE
-		CALL VDP_DRAW_GENERIC_CMD
-		POP DE
-		POP HL
-		LD (StartY),HL
-		LD BC,(GRPACX) 
-		LD (StartX),BC
-		LD (EndX),DE		
-		LD (EndY),HL
-		PUSH HL
-		PUSH DE
-		CALL VDP_DRAW_GENERIC_CMD
-		POP DE
-		POP HL
-		LD (StartY),HL
-		LD (StartX),DE
-		LD BC,(GRPACY)
-		LD (EndY),BC
-		LD (EndX),DE
-		PUSH HL
-		PUSH DE
-		CALL VDP_DRAW_GENERIC_CMD
-		POP DE
-		POP HL
-		LD BC,(GRPACY)
-		LD (StartY),BC
-		LD (StartX),DE
-		LD (EndY),BC
-		LD BC,(GRPACX)      ;HASTA PUNTO ANTERIOR
-		LD (EndX),BC
-		CALL VDP_DRAW_GENERIC_CMD
-		RET
+VDU23:
+    RET
 
+; ------------------------------------------------------------------------------
+; VDU 24: Definir ventana gráfica (VDU 24, left; bottom; right; top;)
+;   Orden inverso en VDU_ARGV:
+;     +7/+6 = left (x1), +5/+4 = bottom (y1), +3/+2 = right (x2), +1/+0 = top (y2)
+; ------------------------------------------------------------------------------
+VDU24:
+    ; 1. Convertir esquina inferior-izquierda (x1, y1) a coordenadas de pantalla
+    LD      A, (VDU_ARGV + 6)
+    LD      D, A
+    LD      A, (VDU_ARGV + 7)
+    LD      E, A                ; DE = x1 (left)
+    LD      A, (VDU_ARGV + 4)
+    LD      H, A
+    LD      A, (VDU_ARGV + 5)
+    LD      L, A                ; HL = y1 (bottom)
+    CALL    LOGICAL_TO_SCREEN
+    LD      (WIN_X1), DE        ; X izquierda
+    LD      (WIN_Y1), HL        ; Y inferior (mayor valor en MSX)
 
+    ; 2. Convertir esquina superior-derecha (x2, y2) a coordenadas de pantalla
+    LD      A, (VDU_ARGV + 2)
+    LD      D, A
+    LD      A, (VDU_ARGV + 3)
+    LD      E, A                ; DE = x2 (right)
+    LD      A, (VDU_ARGV + 0)
+    LD      H, A
+    LD      A, (VDU_ARGV + 1)
+    LD      L, A                ; HL = y2 (top)
+    CALL    LOGICAL_TO_SCREEN
+    LD      (WIN_X2), DE        ; X derecha
+    LD      (WIN_Y2), HL        ; Y superior (menor valor en MSX)
 
+    ; 3. Validar que la ventana no esté invertida (X1 <= X2 y Y2 <= Y1)
+    LD      HL, (WIN_X2)
+    LD      DE, (WIN_X1)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; X2 < X1 -> ventana inválida
 
-PLOT_FILL_HORIZONTAL_LINE:
-	LD IY,vdp_cmd
-	LD (IY),01100000b    ;line cmd
-	AND 00000011b
-	CP 0 					;move relative command
-	JP Z, MOVETO
-	CP 1 					;draw horizontal line at pos in foreground color
-	JR Z, PLOT_FILL_HORIZONTAL_LINE_FGC
-	CP 2 					;draw horizontal line  at pos in inverse foreground color
-	JR Z, PLOT_FILL_HORIZONTAL_LINE_IFG
-	CP 3 					;draw horizontal line  at pos in background color
-	JR Z, PLOT_FILL_HORIZONTAL_LINE_BGC
-	;CMD IMPLEMENTATION
-	PLOT_FILL_HORIZONTAL_LINE_FGC:
-	PLOT_FILL_HORIZONTAL_LINE_IFG:
-	PLOT_FILL_HORIZONTAL_LINE_BGC:
-		LD (StartX), DE
-		LD (StartY), HL
-		LD BC,00
-		LD (EndX),BC
-		INC HL
-		LD (EndY),HL
-		LD A,(Color)  ;stores current color in STACK
-		PUSH AF
-		LD A,(BAKCLR) ;sets color to bg color
-		LD (Color),A
-		CALL VDP_DRAW_GENERIC_CMD	;SEARCHES TO THE LEFT
-		CALL wait_vdp_ready
-		LD A, 8
-		CALL read_vdp_status_register ;reads result of register 8
-		LD L,A
-		LD A, 9
-		CALL read_vdp_status_register ;reads result of register 9
-		AND 00000001B
-		LD H,A
-		PUSH HL
-		LD BC,(VDU_GVXW)
-		DEC BC
-		LD (EndX),BC
-		CALL VDP_DRAW_GENERIC_CMD   ;SEARCHES TO THE RIGHT
-		CALL wait_vdp_ready
-		LD A, 8
-		CALL read_vdp_status_register;reads result of register 8
-		LD E,A
-		LD A, 9
-		CALL read_vdp_status_register;reads result of register 9
-		AND 00000001B
-		LD D,A
-		POP HL
-		POP AF
-		LD (Color),A  
-		LD A, H
-    	XOR D          ; Compara parte alta
-    	JR NZ, HL_NO_IGUAL_DE
-    	LD A, L
-    	XOR E          ; Compara parte baja
-    	JR NZ, HL_NO_IGUAL_DE
-		ret
-HL_NO_IGUAL_DE:
-    ; HL es exactamente igual a DE
-		ld (StartX),HL
-		ld (EndX),DE
-		LD IY,vdp_cmd
-		LD (IY),10000000b    ;HMMV VDP->VRAM cmd
-		CALL VDP_DRAW_GENERIC_CMD
-		RET
+    LD      HL, (WIN_Y1)
+    LD      DE, (WIN_Y2)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; Y1 < Y2 -> ventana inválida
 
+    ; 4. Recortar a los límites físicos de pantalla [0..GVXW-1, 0..GVXH-1]
+    LD      HL, (WIN_X1)
+    CALL    CLAMP_SCREEN_X
+    LD      (WIN_X1), HL
 
+    LD      HL, (WIN_X2)
+    CALL    CLAMP_SCREEN_X
+    LD      (WIN_X2), HL
 
-VDU26:RET
-VDU27:RET
-	
-VDU28:RET
-VDU29:
-	;LOADS DE WITH X POS AND HL WITH Y POS
-	LD A,(VDU_ARGV)
-	LD H,A
-	LD A,(VDU_ARGV+1)
-	LD L,A                 ;HL HAS Y COORD
-	LD A,(VDU_ARGV+2)
-	LD D,A
-	LD A,(VDU_ARGV+3)
-	LD E,A                 ;DE HAS X COORD
-	;SCALE
+    LD      HL, (WIN_Y2)
+    CALL    CLAMP_SCREEN_Y
+    LD      (WIN_Y2), HL
+
+    LD      HL, (WIN_Y1)
+    CALL    CLAMP_SCREEN_Y
+    LD      (WIN_Y1), HL
+
+    ; 5. Aplicar nueva ventana gráfica activa
+    LD      HL, (WIN_X1)
+    LD      (VDU_GVOX), HL
+    LD      HL, (WIN_X2)
+    LD      (VDU_GVEX), HL
+    LD      HL, (WIN_Y2)
+    LD      (VDU_GVOY), HL
+    LD      HL, (WIN_Y1)
+    LD      (VDU_GVEY), HL
+    RET
+
+; ------------------------------------------------------------------------------
+; LOGICAL_TO_SCREEN: Escala (DE, HL), suma ORIGIN e invierte Y contra pantalla
+; Entrada:  DE = X lógica, HL = Y lógica
+; Salida:   DE = X pantalla, HL = Y pantalla
+; ------------------------------------------------------------------------------
+LOGICAL_TO_SCREEN:
     CALL    SCALE_GRAPHIC_POS
-    LD 		BC,(VDU_GVEY)					        
-	SBC 	HL,BC		  ; HL contiene Y escalado e invertido, H siempre es 0
-	CALL CPL_HL
-	;LOADS SCALED COORD TO VDU_GVOX AND VDU_GVOY
-	LD A,E
-	LD (VDU_GVOX),A 		;LOW BYTE GRAPHIC ORIGIN X
-	LD A,D
-	LD (VDU_GVOX+1),A 	;HIGH BYTE GRAPHIC ORIGIN X
-	LD A,L
-	LD (VDU_GVOY),A		;LOW BYTE GRAPHIC ORIGIN Y
-	LD A,H
-	LD (VDU_GVOY+1),A	;HIGH BYTE GRAPHIC ORIGIN X
-	RET
-VDU30:RET
+    EX      DE, HL
+    LD      BC, (VDU_ORG_X)
+    ADD     HL, BC
+    EX      DE, HL              ; DE = X_escalada + VDU_ORG_X
+    LD      BC, (VDU_ORG_Y)
+    ADD     HL, BC              ; HL = Y_escalada + VDU_ORG_Y
+    LD      BC, (VDU_GVXH)
+    DEC     BC                  ; BC = Alto físico - 1 (211 o 191)
+    OR      A
+    SBC     HL, BC
+    JP      CPL_HL              ; HL = (GVXH - 1) - (Y_escalada + VDU_ORG_Y)
+
+; ------------------------------------------------------------------------------
+; CLAMP_SCREEN_X / CLAMP_SCREEN_Y: Recorta HL al rango físico de pantalla
+; ------------------------------------------------------------------------------
+CLAMP_SCREEN_X:
+    BIT     7, H
+    JR      Z, @CHK_MAX_SX
+    LD      HL, 0
+    RET
+@CHK_MAX_SX:
+    LD      DE, (VDU_GVXW)
+    DEC     DE
+    CALL    CMP_SIGNED_HL_DE
+    RET     C
+    RET     Z
+    EX      DE, HL
+    RET
+
+CLAMP_SCREEN_Y:
+    BIT     7, H
+    JR      Z, @CHK_MAX_SY
+    LD      HL, 0
+    RET
+@CHK_MAX_SY:
+    LD      DE, (VDU_GVXH)
+    DEC     DE
+    CALL    CMP_SIGNED_HL_DE
+    RET     C
+    RET     Z
+    EX      DE, HL
+    RET
+
+
+; ==============================================================================
+; VDU 25: DESPACHADOR GRAFICO PLOT k, x, y (ESPECIFICACION BBC MICRO)
+; ==============================================================================
+
+; ------------------------------------------------------------------------------
+; SELECT_PLOT_STYLE: Configura COLOR y LOG_OP según los bits 0..1 de k (1..3)
+; Entrada:  A = 1 (Primer plano FG), 2 (Inverso XOR), 3 (Fondo BG)
+; Destruye: AF
+; ------------------------------------------------------------------------------
+SELECT_PLOT_STYLE:
+    CP      1
+    JR      Z, @USE_FG
+    CP      2
+    JR      Z, @USE_INVERSE
+
+    ; Acción 3: Color y operación lógica de fondo gráfico (BG)
+    LD      A, (GCOL_BG_COLOR)
+    LD      (COLOR), A
+    LD      A, (GCOL_BG_ACTION)
+    LD      (LOG_OP), A
+    RET
+
+@USE_FG:
+    ; Acción 1: Color y operación lógica de primer plano gráfico (FG)
+    LD      A, (GCOL_FG_COLOR)
+    LD      (COLOR), A
+    LD      A, (GCOL_FG_ACTION)
+    LD      (LOG_OP), A
+    RET
+
+@USE_INVERSE:
+    ; Acción 2: Inversión lógica del píxel existente (XOR con máscara de color)
+    LD      A, VDP_LOGOP_XOR
+    LD      (LOG_OP), A
+    LD      A, (SCRMOD)
+    CP      8
+    JR      Z, @INV_MODE8
+    LD      A, 0FH
+    LD      (COLOR), A
+    RET
+@INV_MODE8:
+    LD      A, 0FFH
+    LD      (COLOR), A
+    RET
+
+; ------------------------------------------------------------------------------
+; VDU 25: Punto de entrada principal para todos los comandos PLOT
+; ------------------------------------------------------------------------------
+VDU25:
+    ; 1. Extraer coordenadas lógicas X (DE) e Y (HL) y escalarlas a pantalla
+    LD      A, (VDU_ARGV + 0)
+    LD      H, A
+    LD      A, (VDU_ARGV + 1)
+    LD      L, A                ; HL = Coordenada Y lógica
+    LD      A, (VDU_ARGV + 2)
+    LD      D, A
+    LD      A, (VDU_ARGV + 3)
+    LD      E, A                ; DE = Coordenada X lógica
+    CALL    SCALE_GRAPHIC_POS   ; DE = X escalada, HL = Y escalada
+
+    ; 2. Transformar coordenadas absolutas o relativas (invirtiendo eje Y)
+    LD      A, (VDU_ARGV + 4)   ; A = Código de operación PLOT (k)
+    CP      129                 ; POINT(x,y) desde msx.asm es siempre absoluto
+    JR      Z, @PLOT_ABSOLUTE
+    BIT     2, A
+    JR      NZ, @PLOT_ABSOLUTE
+
+    ; Coordenadas relativas respecto al último punto gráfico (GRPACX, GRPACY)
+    CALL    CPL_HL              ; En pantalla MSX el eje Y crece hacia abajo
+    LD      BC, (GRPACY)
+    ADD     HL, BC
+    EX      DE, HL
+    LD      BC, (GRPACX)
+    ADD     HL, BC
+    EX      DE, HL
+    JR      @COORDS_READY
+
+@PLOT_ABSOLUTE:
+    ; Aplicar desplazamiento del origen gráfico e invertir Y contra pantalla física
+    EX      DE, HL
+    LD      BC, (VDU_ORG_X)
+    ADD     HL, BC
+    EX      DE, HL              ; DE = X_escalada + VDU_ORG_X
+    LD      BC, (VDU_ORG_Y)
+    ADD     HL, BC              ; HL = Y_escalada + VDU_ORG_Y
+    LD      BC, (VDU_GVXH)
+    DEC     BC                  ; BC = Alto físico - 1 (independiente de VDU 24)
+    OR      A                   ; Limpiar Carry antes de SBC
+    SBC     HL, BC
+    CALL    CPL_HL              ; HL = (GVXH - 1) - (Y_escalada + VDU_ORG_Y)
+
+@COORDS_READY:
+    LD      (PLOT_CUR_X), DE
+    LD      (PLOT_CUR_Y), HL
+
+    ; 3. Caso especial POINT(x,y) (código 129 desde msx.asm): lee sin mover cursor
+    LD      A, (VDU_ARGV + 4)
+    CP      129
+    JR      NZ, @CHECK_ACTION
+    LD      (END_X), DE
+    LD      (END_Y), HL
+    JP      VDP_READ_POINT      ; Devuelve el color del píxel en A
+
+@CHECK_ACTION:
+    ; 4. Bits 0..1 = 0 siempre es MOVE (solo actualiza historial de cursor)
+    AND     03H
+    JR      Z, @UPDATE_CURSOR
+
+    ; 5. Configurar COLOR y LOG_OP según acción (1=FG, 2=Inverso, 3=BG)
+    CALL    SELECT_PLOT_STYLE
+
+    ; 6. Despachar por tabla de saltos según el grupo (k >> 3)
+    LD      A, (VDU_ARGV + 4)
+    RRCA
+    RRCA
+    RRCA
+    AND     1FH                 ; Grupo 0..31
+    ADD     A, A                ; Desplazamiento en tabla de words (x2)
+    LD      E, A
+    LD      D, 0
+    LD      HL, PLOT_GROUP_TABLE
+    ADD     HL, DE
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)
+    EX      DE, HL              ; HL = dirección del manejador de grupo
+
+    ; Apilar @UPDATE_CURSOR como dirección de retorno tras dibujar
+    LD      BC, @UPDATE_CURSOR
+    PUSH    BC
+    JP      (HL)
+
+@UPDATE_CURSOR:
+    ; Actualizar historial de 2 puntos gráficos (estándar BBC Micro):
+    ;   (GXPOSH, GYPOSH) <- (GRPACX, GRPACY) <- (PLOT_CUR_X, PLOT_CUR_Y)
+    LD      HL, (GRPACX)
+    LD      (GXPOSH), HL
+    LD      HL, (GRPACY)
+    LD      (GYPOSH), HL
+    LD      HL, (PLOT_CUR_X)
+    LD      (GRPACX), HL
+    LD      HL, (PLOT_CUR_Y)
+    LD      (GRPACY), HL
+    RET
+
+
+; ==============================================================================
+; MANEJADORES DE GRUPO PARA VDU 25 (INVOCADOS DESDE PLOT_GROUP_TABLE)
+; ==============================================================================
+
+PLOT_GRP_NOP:
+    RET
+
+; --- Grupos 0..7 (0..63): Trazado de línea recortada ---
+PLOT_GRP_LINE:
+    LD      HL, (GRPACX)
+    LD      (START_X), HL
+    LD      HL, (GRPACY)
+    LD      (START_Y), HL
+    LD      HL, (PLOT_CUR_X)
+    LD      (END_X), HL
+    LD      HL, (PLOT_CUR_Y)
+    LD      (END_Y), HL
+    JP      VDP_DRAW_LINE
+
+; --- Grupo 8 (64..71): Punto individual ---
+PLOT_GRP_POINT:
+    LD      HL, (PLOT_CUR_X)
+    LD      (END_X), HL
+    LD      HL, (PLOT_CUR_Y)
+    LD      (END_Y), HL
+    JP      VDP_PLOT_POINT
+
+; --- Grupo 9 (72..79): Relleno horizontal hasta no-fondo ---
+PLOT_GRP_HLINE:
+    LD      HL, (PLOT_CUR_X)
+    LD      (START_X), HL
+    LD      HL, (PLOT_CUR_Y)
+    LD      (START_Y), HL
+    JP      VDP_FILL_HLINE
+
+; --- Grupo 10 (80..87): Triángulo relleno (P0=GXPOSH, P1=GRPACX, P2=Actual) ---
+PLOT_GRP_TRI_FILL:
+    CALL    LOAD_TRIANGLE_VERTICES
+    JP      VDP_FILL_TRIANGLE
+
+; --- Grupo 26 (208..215): Extensión MSX - Triángulo hueco con clipping ---
+PLOT_GRP_TRI_OUTLINE:
+    CALL    LOAD_TRIANGLE_VERTICES
+    JP      VDP_OUTLINE_TRIANGLE
+
+; Helper común para cargar los 3 vértices del triángulo
+LOAD_TRIANGLE_VERTICES:
+    LD      HL, (GXPOSH)
+    LD      (P0_X), HL
+    LD      HL, (GYPOSH)
+    LD      (P0_Y), HL
+    LD      HL, (GRPACX)
+    LD      (P1_X), HL
+    LD      HL, (GRPACY)
+    LD      (P1_Y), HL
+    LD      HL, (PLOT_CUR_X)
+    LD      (P2_X), HL
+    LD      HL, (PLOT_CUR_Y)
+    LD      (P2_Y), HL
+    RET
+
+; --- Grupo 12 (96..103): Rectángulo relleno ---
+PLOT_GRP_RECT_FILL:
+    LD      HL, (GRPACX)
+    LD      (START_X), HL
+    LD      HL, (GRPACY)
+    LD      (START_Y), HL
+    LD      HL, (PLOT_CUR_X)
+    LD      (END_X), HL
+    LD      HL, (PLOT_CUR_Y)
+    LD      (END_Y), HL
+    JP      VDP_FILL_RECT
+
+; --- Grupo 27 (216..223): Extensión MSX - Rectángulo hueco con clipping ---
+PLOT_GRP_RECT_OUTLINE:
+    LD      HL, (GRPACX)
+    LD      (P0_X), HL
+    LD      HL, (GRPACY)
+    LD      (P0_Y), HL
+    LD      HL, (PLOT_CUR_X)
+    LD      (P1_X), HL
+    LD      HL, (PLOT_CUR_Y)
+    LD      (P1_Y), HL
+    JP      VDP_OUTLINE_RECT
+
+
+; ==============================================================================
+; RESTO DE COMANDOS VDU (26..31, 127) Y SALIDA DE CARACTERES
+; ==============================================================================
+
+; ------------------------------------------------------------------------------
+; VDU 26: Restaurar ventana gráfica, origen y cursor gráfico por defecto
+; ------------------------------------------------------------------------------
+VDU26:
+    LD      HL, 0
+    LD      (VDU_GVOX), HL
+    LD      (VDU_GVOY), HL
+    LD      (VDU_ORG_X), HL
+    LD      (VDU_ORG_Y), HL
+    LD      (GRPACX), HL
+    LD      (GXPOSH), HL
+
+    LD      HL, (VDU_GVXW)
+    DEC     HL
+    LD      (VDU_GVEX), HL
+
+    LD      HL, (VDU_GVXH)
+    DEC     HL
+    LD      (VDU_GVEY), HL
+    LD      (GRPACY), HL        ; Cursor gráfico en (0, 0) lógico
+    LD      (GYPOSH), HL
+    RET
+
+VDU27:
+VDU28:
+    RET
+
+; ------------------------------------------------------------------------------
+; VDU 29: Establecer origen de coordenadas gráficas (ORIGIN x, y)
+; ------------------------------------------------------------------------------
+VDU29:
+    LD      A, (VDU_ARGV + 0)
+    LD      H, A
+    LD      A, (VDU_ARGV + 1)
+    LD      L, A                ; HL = Y lógica
+    LD      A, (VDU_ARGV + 2)
+    LD      D, A
+    LD      A, (VDU_ARGV + 3)
+    LD      E, A                ; DE = X lógica
+    CALL    SCALE_GRAPHIC_POS   ; DE = X escalada, HL = Y escalada
+    LD      (VDU_ORG_X), DE
+    LD      (VDU_ORG_Y), HL
+    RET
+
+VDU30:
+    RET
+
+; ------------------------------------------------------------------------------
+; VDU 31: Posicionar cursor de texto en columna y fila (PRINT TAB(x, y))
+; ------------------------------------------------------------------------------
 VDU31:
-	LD A,(VDU_ARGV)
-	LD H,0
-	LD L,A
-	LD A,(VDU_ARGV+1)
-	LD D,0                ;HL HAS Y COORD
-	LD E,A                ;DE HAS X COORD         
-	CALL PCSR
-	RET
-VDU127:RET
+    LD      A, (VDU_ARGV + 0)
+    LD      H, 0
+    LD      L, A                ; HL = Fila (Y)
+    LD      A, (VDU_ARGV + 1)
+    LD      D, 0
+    LD      E, A                ; DE = Columna (X)
+    JP      PCSR
+
+VDU127:
+    RET
 
 
+; ==============================================================================
+; SALIDA DE CARACTERES EN MODO TEXTO Y GRAFICO
+; ==============================================================================
 
-
-;GOSWRCH function: Writes a character to the standard output
-;		 Input: E is the character to print
-;destroys DE, AF'
+; ------------------------------------------------------------------------------
+; GOSWRCH: Envía el carácter en E a la pantalla de texto (BDOS) o gráfica (BIOS)
+; ------------------------------------------------------------------------------
 GOSWRCH:
-	LD 	   A,E  ; FOR CONVENIENCE WITH CPM CALL 
-	LD     DE, SCRMOD   
-	EX     AF,AF'
-	LD     A, (DE)      ; A = display mode
-	CP     2
-	JR     C,GOSWRCH_TEXMODE
-	EX     AF,AF'
-	LD     IX, GRPPRT
-	LD     IY,(EXPTBL-1)       ;BIOS slot in iy
-	CALL   CALSLT    
-	LD A,(GRPACY)
-	CP 208
-	CALL NC,VSCROLL    
-	JR EXIT_GOSWRCH
-GOSWRCH_TEXMODE:
-	EX     AF,AF'
-	LD     E, A     ; print one char in text mode 
-	;LD 	C,2 
-	CALL   CPM        ; call interslot subrutine
-EXIT_GOSWRCH:
-	RET
+    LD      A, E
+    EX      AF, AF'
+    LD      A, (SCRMOD)
+    CP      2
+    JR      C, @TEXT_MODE
 
+    EX      AF, AF'
+    LD      IX, GRPPRT
+    LD      IY, (EXPTBL - 1)
+    CALL    CALSLT
+    LD      A, (GRPACY)
+    CP      208
+    CALL    NC, VSCROLL
+    RET
 
-
-
-
-
-                                                          
+@TEXT_MODE:
+    EX      AF, AF'
+    LD      E, A
+    JP      CPM

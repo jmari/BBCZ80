@@ -1,1306 +1,1866 @@
-;	TITLE MSX VDP DRAWING ROUTINES	
-;   COPYRIGHT (C) J.MARI
-;   V1.0, 27-01-2026
-;PATCH FOR BBC BASIC TO MSX-DOS
-;* ACORN COMPUTERS Z80 TUBE VERSION  *
-;(C) COPYRIGHT R.T.RUSSELL, 02-01-1984
-;VERSION 5.0, 12-07-2024
+; ==============================================================================
+; TITULO:   RUTINAS DE DIBUJO Y PRIMITIVAS VDP PARA MSX2
+; AUTOR:    COPYRIGHT (C) J.MARI
+; VERSION:  1.4 (Bloque A - Clipping en PSET/FILL_RECT + VDP_CLEAR_VIEWPORT)
+; NOTAS:    Parche para BBC BASIC Z80 sobre MSX-DOS 2
+;           Basado en Acorn Computers Z80 Tube Version (C) R.T.Russell
+; ==============================================================================
+
+; --- Símbolos públicos: Área de parámetros VDP y figuras ---
+    PUBLIC  START_X
+    PUBLIC  START_Y
+    PUBLIC  END_X
+    PUBLIC  END_Y
+    PUBLIC  MAJ
+    PUBLIC  MIN
+    PUBLIC  COLOR
+    PUBLIC  LINE_FLAGS
+    PUBLIC  LOG_OP
+    PUBLIC  VDP_CMD
+    PUBLIC  P0_X
+    PUBLIC  P0_Y
+    PUBLIC  P1_X
+    PUBLIC  P1_Y
+    PUBLIC  P2_X
+    PUBLIC  P2_Y
+
+; --- Símbolos públicos: Variables de Viewport, Origen y Paleta ---
+    PUBLIC  VDU_GVOX
+    PUBLIC  VDU_GVOY
+    PUBLIC  VDU_GVXW
+    PUBLIC  VDU_GVXH
+    PUBLIC  VDU_GVEX
+    PUBLIC  VDU_GVEY
+    PUBLIC  VDU_ORG_X
+    PUBLIC  VDU_ORG_Y
+    PUBLIC  PALETTE
+
+; --- Símbolos públicos: Primitivas de dibujo y control VDP ---
+    PUBLIC  VDP_EXEC_GENERIC_CMD
+    PUBLIC  VDP_PLOT_POINT
+    PUBLIC  VDP_READ_POINT
+    PUBLIC  VDP_DRAW_LINE
+    PUBLIC  VDP_FILL_RECT
+    PUBLIC  VDP_OUTLINE_RECT
+    PUBLIC  VDP_FILL_TRIANGLE
+    PUBLIC  VDP_OUTLINE_TRIANGLE
+    PUBLIC  VDP_FILL_HLINE
+    PUBLIC  VDP_CLEAR_VIEWPORT
+    PUBLIC  SET_PALETTE_ENTRY
+    PUBLIC  SET_TEXT_COLORS
+    PUBLIC  FIND_PHYSICAL_COLOR
+    PUBLIC  FIND_LOGICAL_COLOR
+    PUBLIC  READ_VDP_STATUS
+    PUBLIC  WAIT_VDP_READY
+
+; --- Símbolos públicos: Escalado, cursor, pantalla y utilidades ---
+    PUBLIC  SCALE_TEXT_POS
+    PUBLIC  SCALE_GRAPHIC_POS
+    PUBLIC  PCSR
+    PUBLIC  VSCROLL
+    PUBLIC  CLS
+    PUBLIC  CPL_HL
+    PUBLIC  CMP_SIGNED_HL_DE
+
+; --- Símbolos externos ---
+    EXTERN  FPP                 ; Rutinas matemáticas en punto flotante (math.asm)
+    ; Nota: Se mantienen en minúsculas por sensibilidad de mayúsculas en luttables.asm
+    EXTERN  lut_scale_256
+    EXTERN  lut_scale_192
+    EXTERN  lut_scale_212
+
+; ==============================================================================
+; CONSTANTES DE PUERTOS Y COMANDOS DEL VDP (V9938 / V9958)
+; ==============================================================================
+VDP_DATA_PORT       EQU 98H
+VDP_CTRL_PORT       EQU 99H
+VDP_PALETTE_PORT    EQU 9AH
+VDP_INDR_PORT       EQU 9BH
+
+VDP_CMD_POINT       EQU 01000000B   ; 40H - Leer color de un píxel
+VDP_CMD_PSET        EQU 01010000B   ; 50H - Dibujar un píxel con operación lógica
+VDP_CMD_SRCH        EQU 01100000B   ; 60H - Buscar píxel de borde horizontalmente
+VDP_CMD_LINE        EQU 01110000B   ; 70H - Dibujar línea con operación lógica
+VDP_CMD_LMMV        EQU 10000000B   ; 80H - Relleno rectangular con operación lógica
+
+; ==============================================================================
+; VARIABLES Y RUTINAS DE LA BIOS MSX
+; ==============================================================================
+LINL40              EQU 0F3AEH      ; Ancho actual en modo texto de 40/80 columnas
+FORCLR              EQU 0F3E9H      ; Color de primer plano
+BAKCLR              EQU 0F3EAH      ; Color de fondo
+BDRCLR              EQU 0F3EBH      ; Color del borde
+SCRMOD              EQU 0FCAFH      ; Modo de pantalla actual
+MAXROW              EQU 0FCB0H      ; Máximo de filas en modo texto
+MAXCOL              EQU 0FCB1H      ; Máximo de columnas en modo texto
+GXPOSH              EQU 0FCB3H      ; Posición X previa del cursor gráfico (2 bytes)
+GYPOSH              EQU 0FCB5H      ; Posición Y previa del cursor gráfico (2 bytes)
+CSRXTP              EQU 0FCB5H      ; Posición X del cursor de texto
+CSRYTP              EQU 0FCB6H      ; Posición Y del cursor de texto
+GRPACX              EQU 0FCB7H      ; Acumulador gráfico X (2 bytes)
+GRPACY              EQU 0FCB9H      ; Acumulador gráfico Y (2 bytes)
+EXPTBL              EQU 0FCC1H      ; Slot de la ROM BIOS principal
+
+CALSLT              EQU 001CH       ; Llamada inter-slot (IX = dir, IY = slot)
+CLS_BIOS            EQU 00C3H       ; Borrado de pantalla por BIOS
+POSIT               EQU 00C6H       ; Posicionar cursor de texto (H = X, L = Y)
+
+; ==============================================================================
+; ZONA DE VARIABLES EN RAM (VIEWPORTS, ORIGEN, PALETA Y COMANDOS VDP)
+; ==============================================================================
+
+; --- Variables del Viewport gráfico (límites de clipping en pantalla) ---
+VDU_GVOX:           DEFW 0000H      ; Límite mínimo X del viewport gráfico
+VDU_GVOY:           DEFW 0000H      ; Límite mínimo Y del viewport gráfico
+VDU_GVXW:           DEFW 0000H      ; Ancho físico de pantalla en píxeles (256/512)
+VDU_GVXH:           DEFW 0000H      ; Alto físico de pantalla en píxeles (192/212)
+VDU_GVEX:           DEFW 0000H      ; Límite máximo X del viewport gráfico
+VDU_GVEY:           DEFW 0000H      ; Límite máximo Y del viewport gráfico
+
+; --- Origen gráfico desplazable por VDU 29 (ORIGIN x, y) en píxeles escalados ---
+VDU_ORG_X:          DEFW 0000H      ; Desplazamiento X del origen (crece a derecha)
+VDU_ORG_Y:          DEFW 0000H      ; Desplazamiento Y del origen (crece hacia arriba)
+
+; --- Variables del Viewport de texto ---
+VDU_TVOX:           DEFB 00H
+VDU_TVOY:           DEFB 00H
+VDU_TVXW:           DEFB 00H
+VDU_TVXH:           DEFB 00H
+
+; --- Copia de la paleta en RAM (Byte 0: LLLLGGGG, Byte 1: 0RRR0BBB) ---
+PALETTE:
+    DEFB 00000000B, 00000000B
+    DEFB 00010010B, 00000000B
+    DEFB 00100000B, 00000011B
+    DEFB 00110010B, 00000011B
+    DEFB 01000000B, 00011000B
+    DEFB 01010010B, 00011000B
+    DEFB 01100000B, 00011011B
+    DEFB 01110010B, 00011011B
+    DEFB 10000010B, 00100111B
+    DEFB 10010111B, 00000000B
+    DEFB 10100000B, 00000111B
+    DEFB 10110111B, 00000111B
+    DEFB 11000000B, 00111000B
+    DEFB 11010111B, 00111000B
+    DEFB 11100000B, 00111111B
+    DEFB 11110111B, 00111111B
+
+; --- Bloque de trabajo para comandos VDP ---
+START_X:            DEFW 50
+START_Y:            DEFW 50
+END_X:              DEFW 200
+END_Y:              DEFW 150
+MAJ:                DEFW 150
+MIN:                DEFW 100
+COLOR:              DEFB 0
+LINE_FLAGS:         DEFB 0
+LOG_OP:             DEFB 0
+VDP_CMD:            DEFB 0
+
+; --- Posición actual de desplazamiento vertical por hardware ---
+SCROLL_Y_POS:       DEFB 00H
+
+; --- Vértices de trabajo para triángulos y rectángulos ---
+P0_X:               DEFW 0
+P0_Y:               DEFW 0
+P1_X:               DEFW 0
+P1_Y:               DEFW 0
+P2_X:               DEFW 0
+P2_Y:               DEFW 0
+
+; --- Variables internas de recorte de líneas (Cohen-Sutherland) ---
+CLIP_X0:            DEFW 0
+CLIP_Y0:            DEFW 0
+CLIP_X1:            DEFW 0
+CLIP_Y1:            DEFW 0
+CLIP_NEW_X:         DEFW 0
+CLIP_NEW_Y:         DEFW 0
+CLIP_CODE0:         DEFB 0
+CLIP_CODE1:         DEFB 0
+CLIP_COUT:          DEFB 0
+MUL_SIGN:           DEFB 0
+
+; --- Variables internas de rasterizado de triángulos ---
+SCAN_X0:            DEFW 0
+SCAN_Y0:            DEFW 0
+SCAN_X1:            DEFW 0
+SCAN_Y1:            DEFW 0
+
+; Estructura de rastreo de bordes Bresenham (12 bytes por borde):
+;   +0: Current_X (DEFW) - Coordenada X actual
+;   +2: Abs_DX    (DEFW) - Incremento de error |DX|
+;   +4: Error_Acc (DEFW) - Acumulador de error actual
+;   +6: DY        (DEFW) - Altura del tramo (Delta Y)
+;   +8: Reservado (DEFW)
+;  +10: Sign_X    (DEFW) - Dirección del paso en X (+1 o -1)
+EDGE_LONG:          DEFS 12
+EDGE_ACTIVE:        DEFS 12
 
 
-; --- PUBLIC ---
-;	PUBLIC GENERIC CMD AREA
-	PUBLIC 	StartX 	    
-	PUBLIC 	StartY
-	PUBLIC 	EndX
-	PUBLIC 	EndY
-	PUBLIC 	Maj
-	PUBLIC 	Min
-	PUBLIC 	Color
-	PUBLIC 	lineFlags
-	PUBLIC 	LogOp
-	PUBLIC 	vdp_cmd
+; ==============================================================================
+; UTILIDADES MATEMATICAS DE 16 Y 32 BITS
+; ==============================================================================
 
-; PUBLIC VIEWPORT VARS
-	PUBLIC  VDU_GVXW	
-	PUBLIC  VDU_GVXH
-	PUBLIC 	VDU_GVOX
-	PUBLIC 	VDU_GVEX
-	PUBLIC	VDU_GVOY
-	PUBLIC	VDU_GVEY
-
-; PUBLIC VDP SUBROUTINES
-	PUBLIC 	VDP_DRAW_GENERIC_CMD
-	PUBLIC	SCALE_TEXT_POS
-	PUBLIC	SCALE_GRAPHIC_POS
-	PUBLIC	PALETTE
-	PUBLIC  PCSR
-	PUBLIC 	VSCROLL
-	PUBLIC	CLS
-	PUBLIC	findPhysicalColor
-    PUBLIC 	findLogicalColor
-	PUBLIC	ipalette
-	PUBLIC	read_vdp_status_register
-	PUBLIC 	wait_vdp_ready
-	PUBLIC	plotSinglePoint
-	PUBLIC	pointSinglePoint
-	PUBLIC	chColors
-; UTILITIES
-	PUBLIC	CPL_HL
-; --- EXTERN ---
-
-    EXTERN  FPP       ;for Math subrutines operation
-
-; VDP I/O PORTS
-; --- Definiciones de Puertos y Registros VDP ---
-	VDP_DATA_PORT   EQU 98h
-	VDP_CTRL_PORT   EQU 99h
-	VDP_PALETTE_PORT   EQU 9Ah
-	VDP_INDR_PORT   EQU 9Bh
-
-	R36 EQU 36
-	R38 EQU 38
-	R40 EQU 40
-	R42 EQU 42
-	R44 EQU 44
-	R46 EQU 46   ; CMD register when using this command set
-
-;
-; ---------MSX ROM BIOS VARS
-	FORCLR 		EQU		0F3E9h 	 	;Foreground color
-	BAKCLR 		EQU 	0F3EAh		;backgroud color
-	BDRCLR 	 	EQU		0F3EBh 	 	;Border color
-	CSRXTP		EQU 	0FCB5h		;X CURSOR position in text mode
-	CSRYTP		EQU 	0FCB6h		;Y CURSOR position in text mode
-	MAXCOL		EQU		0FCB1h		;MAX columns in text mode
-	MAXROW		EQU 	0FCB0h		;MAX rows in text mode
-    GXPOSH      EQU     0FCB3h 	 	;2 	X-position of graphic cursor
-    GYPOSH		EQU     0FCB5h 	 	;2 	Y-position of graphic cursor
-    GRPACX      EQU     0FCB7h 	 	;2 	X Graphics Accumulator
-    GRPACY   	EQU     0FCB9h 	 	;2  Y Graphics Accumulator  
-    SCRMOD      EQU     0FCAFh      ; Current Screen mode
-	LINL40		EQU		0F3AEh
-
-; ---------MSX ROM BIOS SUBRUTINES
-    EXPTBL      EQU 	0FCC1h      ;ROM BIOS SLOT
-    CHGMOD      EQU     005Fh       ;change screen mode A
-                                    ;Input    : A  - SCREEN mode 
-    CALSLT      EQU     001Ch       ;Call inter-slot rom subrutine in IX
-	CHGCLR      EQU		0062h		;change color
-    GRPPRT      EQU     008Dh       ;Function : Displays a character on the graphic screen
-                                    ;Input    : A  - ASCII value of the character to print 
-    CHPUT       EQU     00A2h       ;Function : Displays one character
-                                    ;Input    : A  - ASCII code of character to display
-    CHGET       EQU     009Fh       ;Function : One character input (waiting)
-                                    ;Output   : A  - ASCII code of the input character 
-	POSIT		EQU  	00C6h		;Function: 	Moves the cursor
-									;Input: 	H = X-coordinate of the cursor, L for the Y-coordinate
-									;Output: 	None
-;----------Graphic Viewport variables----------
-	VDU_GVOX:	DEFW 0000H	
-	VDU_GVOY:	DEFW 0000H
-	VDU_GVXW: 	DEFW 0000H
-	VDU_GVXH:	DEFW 0000H
-	VDU_GVEX: 	DEFW 0000H
-	VDU_GVEY:	DEFW 0000H
-;----------Text Viewport variables-------------
-	VDU_TVOX:	DEFB 0000H	
-	VDU_TVOY:	DEFB 0000H
-	VDU_TVXW: 	DEFB 0000H
-	VDU_TVXH:	DEFB 0000H
-
-;-----------Palete copy in ram-----------------
-	PALETTE:  ;logical color,B,RG
-	  			DB 00000000b,00000000b
-				DB 00010010b,00000000b
-				DB 00100000b,00000011b
-				DB 00110010b,00000011b
-				DB 01000000b,00011000b
-				DB 01010010b,00011000b
-				DB 01100000b,00011011b
-				DB 01110010b,00011011b
-				DB 10000010b,00100111b
-				DB 10010111b,00000000b
-				DB 10100000b,00000111b
-				DB 10110111b,00000111b
-				DB 11000000b,00111000b
-				DB 11010111b,00111000b
-				DB 11100000b,00111111b
-				DB 11110111b,00111111b
-
-;  A : logical color 
-;  returns A: physical color
-
-EXTERN lut_scale_256
-EXTERN lut_scale_192
-EXTERN lut_scale_212
-
-; --- Espacio de datos para comandos VDP simplificados ---
-	StartX:     DW 50   ;0
-	StartY:     DW 50   ;2
-	EndX:       DW 200  ;4
-	EndY:       DW 150  ;6
-	Maj:		DW 150  ;8
-	Min:		DW 100  ;10
-	Color:		DB 0    ;12
-	lineFlags:	DB 0    ;13
-	LogOp:		DB 0    ;14
-	vdp_cmd:	DB 0	;15
-
-; --- SCROLL POSITION ---
-
-	SCROLL_Y_POS: DEFB 00H
-
-
-
+; ------------------------------------------------------------------------------
+; CPL_HL: Calcula el complemento a 2 de HL (HL = -HL)
+; Destruye: AF
+; ------------------------------------------------------------------------------
 CPL_HL:
-    ; Negar el byte bajo (L)
-    ld a, l       ; Cargar el contenido de L en el acumulador A
-    cpl           ; Complementar A bit a bit (A = ~A)
-    ld l, a       ; Guardar el resultado negado de vuelta en L
-    ; Negar el byte alto (H)
-    ld a, h       ; Cargar el contenido de H en el acumulador A
-    cpl           ; Complementar A bit a bit (A = ~A)
-    ld h, a       ; Guardar el resultado negado de vuelta en H
-	inc hl
-    ret           ; Retornar de la subrutina (si se usa como CALL)
-
-
-VDP_DRAW_GENERIC_CMD:
-	push ix
-	ld ix,StartX
-	ld (ix+13),0 ;reset flags
-	ld hl,(ix)
-	ld de,(ix+4)
-	or a
-	set 2,(ix+13)
-	SBC HL, DE
-	bit 7,H
-	jr Z,@positive_left_flag
-	res 2,(ix+13)
-	call CPL_HL    ;nbX es ahora positivo 
-@positive_left_flag:
-	ld (ix+8),hl
-	ld hl,(ix+2)
-	ld de,(ix+6)
-	or a
-	set 3,(ix+13)
-	SBC HL, DE
-	bit 7,H
-	jr Z,@positive_up_flag
-	res 3,(ix+13)
-	call CPL_HL    ;nbY es ahora positivo 
-@positive_up_flag:
-	ld (ix+10),HL
-	ld b,(ix+13)
-	ld a,(ix+14)
-;who is larger
-	ld hl,(ix+8)
-	ld de,(ix+10)
-	or a
-	SBC HL, DE
-	bit 7,H
-	jr Z, @hl_geq_de
-	SET 0,(ix+13)
-	ld hl,(ix+8)
-	LD (ix+8),de
-	LD (ix+10),hl
-
-@hl_geq_de:
-	ld a,(ix+15)	;vdp command
-	CP 01100000b	;search command
-	JR Z,_isearch
-_iline:
-	;hay que indicar el registro de inicio , NO SIEMPRE ES EL 36
-	;DEPENDERÁ DEL COMANDO
-	call	wait_vdp_ready
-	ld	a,36
-	out	(VDP_CTRL_PORT),a   ;R#36
-	ld	a,128+17
-	out	(VDP_CTRL_PORT),a	;R#17 indirect access
-	ld	c,VDP_INDR_PORT
-	xor a
-	ld hl,(ix)
-	ld de,(ix+2)
-	out	(c),l		;X from R#36
-	out	(c),h		;       R#37
-	out	(c),e		;Y from R#38
-	out	(c),d		;       R#39
-	ld hl,(ix+8)	;Maj    
-	ld de,(ix+10)	;Min    
-	out	(c),l		;Majsid R#40
-	out	(c),h		;       R#41
-	out	(c),e		;Minsid R#42
-	out	(c),d       ;       R#43
-	ld a,(ix+12)    ;Color
-	out	(c),a		;       R#44   
-	ld a,(ix+13)	;Flags
-	out	(c),a       ;       R#45
-	ld a,(ix+14)	;logop  
-	ld l,(ix+15)	;vdp command
-	or l
-	out	(c),a		;       R#46
-	pop ix
-	ret
-
-_isearch:
-	call	wait_vdp_ready
-	ld a,(ix+13)	;set Flag
-	set 1,a
-	ld (ix+13),a
-	ld	a,32
-	out	(VDP_CTRL_PORT),a
-	ld	a,128+17
-	out	(VDP_CTRL_PORT),a	;R#17 indirect access
-	ld	c,VDP_INDR_PORT
-	xor a
-	ld hl,(ix)
-	ld de,(ix+2)
-	out	(c),l		;X from R#32
-	out	(c),h		;       R#33
-	out	(c),e		;Y from R#34
-	out	(c),d		;       R#35
-	ld	a,44
-	out	(VDP_CTRL_PORT),a
-	ld	a,128+17
-	out	(VDP_CTRL_PORT),a	;R#17 indirect access
-	ld a,(ix+12)    ;Color
-	out	(c),a		;       R#44   
-	ld a,(ix+13)	;Flags
-	out	(c),a       ;       R#45
-	ld a,(ix+14)	;logop  
-	ld l,(ix+15)	;vdp command
-	or l
-	out	(c),a		;       R#46
-	pop ix
-	ret
-
-	;E is the physical color
-	;and the index in the palette table
-ipalette:    
-	;call	wait_vdp_ready ;i think we dont need that
-	
-    di
-	out	(VDP_CTRL_PORT),a
-	ld	a,128+16 
-	out	(VDP_CTRL_PORT),a	   ;R#16 := palete register number (physical color)
-	ld	c,VDP_PALETTE_PORT
-	sla e
-	ld d,0
-    ld ix, PALETTE
-	add ix,de
-	ld a,(ix+1)
-	out	(c),a      ;red and blue colors
-	ld a,(ix)      
-	and 00001111b
-    ei
-	out	(c),a      ;green color
-	ret
-
-plotSinglePoint:
-	push ix
-	ld ix,StartX
-	call	wait_vdp_ready
-	ld	a,36
-	out	(VDP_CTRL_PORT),a
-	ld	a,128+17
-	out	(VDP_CTRL_PORT),a	;R#17 := 36
-	ld	c,VDP_INDR_PORT
-	xor a
-	ld hl,(ix+4)
-	ld de,(ix+6)
-	out	(c),l		;end X 
-	out	(c),h
-	out	(c),e		;end Y
-	out	(c),d
-	ld a,(ix+12)	
-    di	    
-	out	(VDP_CTRL_PORT),a   ;Color
-	ld	a,128+44
-    ei
-	out	(VDP_CTRL_PORT),a   ;R#44 := Color
-	ld a,(ix+14)		    ;logical op
-	or	01010000b		    ;cmd pset
-    di
-	out	(VDP_CTRL_PORT),a
-	ld	a,128+46
-    ei
-	out	(VDP_CTRL_PORT),a	 ;R#46 
-	pop ix
-	ret
-
-
-pointSinglePoint:
-    push ix
-    ld ix,StartX
-    call    wait_vdp_ready
-    
-    ; 1. Apuntar R#17 a R#32 (Source X)
-    ld  a,32
-    di
-    out (VDP_CTRL_PORT),a
-    ld  a,128+17
-    ei
-    out (VDP_CTRL_PORT),a   ; R#17 := 32
-    
-    ; 2. Enviar SX y SY por el puerto indirecto ($9B)
-    ; (No necesita DI/EI porque escribir en el $9B es de 1 solo paso)
-    ld  c,VDP_INDR_PORT
-    ld hl,(ix+4)    ;EndX
-    ld de,(ix+6)    ;EndY
-    out (c),l       ; Source X Low  (R#32)
-    out (c),h       ; Source X High (R#33)
-    out (c),e       ; Source Y Low  (R#34)
-    out (c),d       ; Source Y High (R#35)
-    
-    ; 3. Escribir el comando POINT (0x40) en R#46
-    ld  a,01000000b         ; DATO: Comando POINT
-    di
-    out (VDP_CTRL_PORT),a   
-    ld  a,128+46      
-    ei      ; REGISTRO: 46 + 128 (Write bit)
-    out (VDP_CTRL_PORT),a   
-    
-    ; 5. Leer el resultado en el Registro de Estado 7
-    ld a, 7                 ; Seleccionar Registro de Estado 7
-    di
-    out (VDP_CTRL_PORT), a
-    ld a, 128+15            ; Escribir en R15
-    out (VDP_CTRL_PORT), a
-    in a, (VDP_CTRL_PORT)   ; A = Color devuelto por el VDP
-    ex af,af'
-    xor a
-    out (VDP_CTRL_PORT),a
-    ld a, 128+15  
-    ei
-    out (VDP_CTRL_PORT),a
-    ex af,af
-    pop ix
-    ret
-
-;changes fore an back color (input aA)
-chColors:
-    di
-    OUT  (VDP_CTRL_PORT), A
-	LD   A, 128+7
-    ei
-    OUT  (VDP_CTRL_PORT), A
+    LD      A, L
+    CPL
+    LD      L, A
+    LD      A, H
+    CPL
+    LD      H, A
+    INC     HL
     RET
 
-wait_vdp_ready:
-	
-    ld a,2
-    di
-    out (VDP_CTRL_PORT),a     ; select s#2
-    ld a,15 + 128
-    out (VDP_CTRL_PORT),a
-    in a,(VDP_CTRL_PORT)
-    rra
-    ld a,0          ; back to s#0, enable ints
-    out (VDP_CTRL_PORT),a
-    ld a,15 + 128
-    ei
-    out (VDP_CTRL_PORT),a     ; loop if vdp not ready (CE)
-    jp c,wait_vdp_ready
-    ret
+; ------------------------------------------------------------------------------
+; CPL_DE: Calcula el complemento a 2 de DE (DE = -DE)
+; Destruye: AF
+; ------------------------------------------------------------------------------
+CPL_DE:
+    LD      A, E
+    CPL
+    LD      E, A
+    LD      A, D
+    CPL
+    LD      D, A
+    INC     DE
+    RET
 
-read_vdp_status_register:
-	di
-    out (VDP_CTRL_PORT),a     ; select s#A
-    ld a,15 + 128
-    out (VDP_CTRL_PORT),a
-    in a,(VDP_CTRL_PORT)
-    ex af,af'
-    xor a           ; ld a,0
-    out (VDP_CTRL_PORT),a
-    ld a,15 + 128
-    ei
-    out (VDP_CTRL_PORT),a
-    ex af,af'
-    ret
+; ------------------------------------------------------------------------------
+; CMP_SIGNED_HL_DE: Compara HL con DE en complemento a 2 (16 bits con signo)
+; Salida:   Carry = 1 si HL < DE
+;           Carry = 0 si HL >= DE
+;           Zero  = 1 si HL == DE
+; Preserva: HL, DE, BC
+; ------------------------------------------------------------------------------
+CMP_SIGNED_HL_DE:
+    PUSH    HL
+    PUSH    DE
+    LD      A, H
+    XOR     80H
+    LD      H, A
+    LD      A, D
+    XOR     80H
+    LD      D, A
+    OR      A                   ; Limpiar Carry antes de restar
+    SBC     HL, DE
+    POP     DE
+    POP     HL
+    RET
+
+; ------------------------------------------------------------------------------
+; MUL_U16_U16: Multiplicación sin signo de 16 x 16 -> 32 bits
+; Entrada:  DE = multiplicador, BC = multiplicando
+; Salida:   HL:DE = producto de 32 bits (HL = parte alta, DE = parte baja)
+; Destruye: AF
+; ------------------------------------------------------------------------------
+MUL_U16_U16:
+    LD      HL, 0
+    LD      A, 16
+@LOOP:
+    BIT     0, E
+    JR      Z, @NO_ADD
+    ADD     HL, BC              ; Carry recibe el bit 16 de la suma
+    JR      @SHIFT
+@NO_ADD:
+    OR      A                   ; Limpiar Carry antes de desplazar (preserva A)
+@SHIFT:
+    RR      H
+    RR      L
+    RR      D
+    RR      E
+    DEC     A
+    JR      NZ, @LOOP
+    RET
+
+; ------------------------------------------------------------------------------
+; DIV_U32_U16: División sin signo de 32 / 16 -> 16 bits
+; Entrada:  HL:DE = dividendo de 32 bits, BC = divisor de 16 bits (BC > 0)
+; Salida:   DE = cociente de 16 bits, HL = resto de 16 bits
+; Destruye: AF
+; ------------------------------------------------------------------------------
+DIV_U32_U16:
+    LD      A, 16
+@LOOP:
+    SLA     E
+    RL      D
+    RL      L
+    RL      H
+    JR      C, @SUB_FORCE       ; Si hubo acarreo en H, 1:HL >= BC siempre
+    OR      A
+    SBC     HL, BC
+    JR      NC, @SET_BIT
+    ADD     HL, BC              ; Restaurar resto si HL < BC
+    JR      @NEXT_BIT
+@SUB_FORCE:
+    OR      A
+    SBC     HL, BC
+@SET_BIT:
+    INC     E                   ; Activar bit 0 del cociente (SLA dejó bit 0 = 0)
+@NEXT_BIT:
+    DEC     A
+    JR      NZ, @LOOP
+    RET
+
+; ------------------------------------------------------------------------------
+; MUL_DIV_SIGNED: Calcula HL = (DE * HL) / BC con signo en aritmética de 32 bits
+; Entrada:  DE = factor A, HL = factor B, BC = divisor C (BC != 0)
+; Salida:   HL = resultado con signo truncado hacia cero
+; Destruye: AF, BC, DE
+; ------------------------------------------------------------------------------
+MUL_DIV_SIGNED:
+    XOR     A
+    LD      (MUL_SIGN), A
+
+    ; Normalizar signo de DE
+    BIT     7, D
+    JR      Z, @DE_POS
+    CALL    CPL_DE
+    LD      A, (MUL_SIGN)
+    XOR     1
+    LD      (MUL_SIGN), A
+@DE_POS:
+    ; Normalizar signo de HL
+    BIT     7, H
+    JR      Z, @HL_POS
+    CALL    CPL_HL
+    LD      A, (MUL_SIGN)
+    XOR     1
+    LD      (MUL_SIGN), A
+@HL_POS:
+    ; Normalizar signo de BC
+    BIT     7, B
+    JR      Z, @BC_POS
+    PUSH    HL
+    LD      H, B
+    LD      L, C
+    CALL    CPL_HL
+    LD      B, H
+    LD      C, L
+    POP     HL
+    LD      A, (MUL_SIGN)
+    XOR     1
+    LD      (MUL_SIGN), A
+@BC_POS:
+    PUSH    BC                  ; Guardar divisor |BC|
+    LD      B, H
+    LD      C, L                ; BC = |HL|
+    CALL    MUL_U16_U16         ; HL:DE = |DE| * |HL|
+    POP     BC                  ; Recuperar divisor |BC|
+    CALL    DIV_U32_U16         ; DE = cociente, HL = resto
+    EX      DE, HL              ; HL = cociente absoluto
+
+    LD      A, (MUL_SIGN)
+    OR      A
+    RET     Z
+    JP      CPL_HL              ; Negar resultado si el signo final es negativo
 
 
-;-----------Palete copy in ram-----------------
-;  A: physical color
-;  returns A : logical color 
+; ==============================================================================
+; CONTROL DE REGISTROS, ESTADO Y PALETA DEL VDP
+; ==============================================================================
 
-findLogicalColor:
-	LD B,15
-	RLA
-	RLA
-	RLA
-	RLA
-	AND 11110000B
-	LD E,A
-	LD HL, PALETTE
-@loop:
-	LD A,(HL)
-	AND 11110000B
-	CP  E
-	jr Z,@exit_loop
-	INC HL
-	INC HL
-	DJNZ @loop
-@exit_loop:
-	LD A,15
-	SUB B
-	RET
-;-----------Palete copy in ram-----------------
-;  A : logical color 
-;  returns A: physical color
+; ------------------------------------------------------------------------------
+; WAIT_VDP_READY: Espera a que el VDP termine el comando en curso (bit CE en S#2)
+; Destruye: AF
+; ------------------------------------------------------------------------------
+WAIT_VDP_READY:
+    LD      A, 2
+    DI
+    OUT     (VDP_CTRL_PORT), A  ; Seleccionar registro de estado S#2
+    LD      A, 128 + 15
+    OUT     (VDP_CTRL_PORT), A
+    IN      A, (VDP_CTRL_PORT)
+    RRA                         ; Bit 0 (CE) pasa al flag Carry
+    LD      A, 0                ; Restaurar S#0 para las interrupciones de BIOS
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 15
+    EI
+    OUT     (VDP_CTRL_PORT), A
+    JP      C, WAIT_VDP_READY
+    RET
 
-findPhysicalColor:
-    LD  HL, PALETTE
-    ADD HL,A
-    ADD HL,A ;x 2 IS A WORD
-    LD  A,(HL)
+; ------------------------------------------------------------------------------
+; READ_VDP_STATUS: Lee el registro de estado del VDP indicado en A
+; Entrada:  A = Número de registro de estado (S#0..S#9)
+; Salida:   A = Valor leído (deja S#0 restaurado al salir)
+; Destruye: AF, AF'
+; ------------------------------------------------------------------------------
+READ_VDP_STATUS:
+    DI
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 15
+    OUT     (VDP_CTRL_PORT), A
+    IN      A, (VDP_CTRL_PORT)
+    EX      AF, AF'
+    XOR     A                   ; Restaurar S#0 por defecto
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 15
+    EI
+    OUT     (VDP_CTRL_PORT), A
+    EX      AF, AF'
+    RET
+
+; ------------------------------------------------------------------------------
+; WRITE_VDP_REG: Escribe un valor en un registro del VDP
+; Entrada:  L = Valor a escribir, H = Registro + 80H
+; Destruye: AF
+; ------------------------------------------------------------------------------
+WRITE_VDP_REG:
+    LD      A, L
+    DI
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, H
+    OUT     (VDP_CTRL_PORT), A
+    EI
+    RET
+
+; ------------------------------------------------------------------------------
+; SET_TEXT_COLORS: Actualiza R#7 del VDP (colores de texto/borde)
+; Entrada:  A = (Foreground << 4) | Background
+; Destruye: AF
+; ------------------------------------------------------------------------------
+SET_TEXT_COLORS:
+    DI
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 7
+    EI
+    OUT     (VDP_CTRL_PORT), A
+    RET
+
+; ------------------------------------------------------------------------------
+; SET_PALETTE_ENTRY: Programa un registro físico de paleta del VDP desde PALETTE
+; Entrada:  A = Color físico (R#16), E = Indice en la tabla PALETTE
+; Destruye: AF, BC, DE, IX
+; ------------------------------------------------------------------------------
+SET_PALETTE_ENTRY:
+    DI
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 16
+    OUT     (VDP_CTRL_PORT), A  ; R#16 := Número de color físico
+    LD      C, VDP_PALETTE_PORT
+    SLA     E
+    LD      D, 0
+    LD      IX, PALETTE
+    ADD     IX, DE
+    LD      A, (IX+1)
+    OUT     (C), A              ; Enviar componentes Rojo y Azul (0RRR0BBB)
+    LD      A, (IX+0)
+    AND     00001111B
+    EI
+    OUT     (C), A              ; Enviar componente Verde (00000GGG)
+    RET
+
+; ------------------------------------------------------------------------------
+; FIND_LOGICAL_COLOR: Busca el color lógico asociado a un color físico
+; Entrada:  A = Color físico (0..15)
+; Salida:   A = Color lógico (0..15)
+; Destruye: AF, B, E, HL
+; ------------------------------------------------------------------------------
+FIND_LOGICAL_COLOR:
+    LD      B, 15
+    RLA
+    RLA
+    RLA
+    RLA
+    AND     11110000B
+    LD      E, A
+    LD      HL, PALETTE
+@LOOP:
+    LD      A, (HL)
+    AND     11110000B
+    CP      E
+    JR      Z, @EXIT_LOOP
+    INC     HL
+    INC     HL
+    DJNZ    @LOOP
+@EXIT_LOOP:
+    LD      A, 15
+    SUB     B
+    RET
+
+; ------------------------------------------------------------------------------
+; FIND_PHYSICAL_COLOR: Obtiene el color físico asociado a un color lógico
+; Entrada:  A = Color lógico (0..15)
+; Salida:   A = Color físico (0..15)
+; Preserva: BC, DE, HL
+; ------------------------------------------------------------------------------
+FIND_PHYSICAL_COLOR:
+    PUSH    HL
+    AND     0FH                 ; Asegurar rango 0..15
+    ADD     A, A                ; Multiplicar índice por 2 (2 bytes por entrada)
+    LD      HL, PALETTE
+    ADD     A, L
+    LD      L, A
+    ADC     A, H
+    SUB     L
+    LD      H, A
+    LD      A, (HL)
     RRA
-	RRA
-	RRA
-	RRA
-    AND 0Fh
+    RRA
+    RRA
+    RRA
+    AND     0FH
+    POP     HL
     RET
 
 
-;*******************TRIANGLE SECTION************************
-; ==========================================================
-; ZONA DE DATOS (RAM)
-; ==========================================================
+; ==============================================================================
+; PRIMITIVAS DE DIBUJO EN BAJO NIVEL (VDP)
+; ==============================================================================
 
-; --- Puntos de entrada (Rellenar antes de llamar) ---
-P0_X: DEFW 0  
-P0_Y: DEFW 0
-P1_X: DEFW 0
-P1_Y: DEFW 0
-P2_X: DEFW 0
-P2_Y: DEFW 0
+; ------------------------------------------------------------------------------
+; VDP_EXEC_GENERIC_CMD: Ejecuta comandos VDP parametrizados (LINE, LMMV, SRCH)
+; Entrada:  Variables START_X, START_Y, END_X, END_Y, COLOR, LOG_OP y VDP_CMD
+; Destruye: AF, BC, DE, HL
+; ------------------------------------------------------------------------------
+VDP_EXEC_GENERIC_CMD:
+    XOR     A
+    LD      (LINE_FLAGS), A     ; Reiniciar flags de dirección/eje (R#45)
 
-; --- Interfaz con  rutina de línea ---
-USER_X0: DEFW 0 ; Start X
-USER_Y0: DEFW 0 ; Start Y (e Y actual)
-USER_X1: DEFW 0 ; End X
-USER_Y1: DEFW 0 ; End Y (Ignorado si es horizontal, pero lo rellenamos por si acaso)
+    ; 1. Calcular |DX| y flag DIX (bit 2: 1 = izquierda, 0 = derecha)
+    LD      HL, (START_X)
+    LD      DE, (END_X)
+    OR      A
+    SBC     HL, DE
+    BIT     7, H
+    JR      Z, @DX_LEFT
+    CALL    CPL_HL              ; HL = |DX| (destruye A)
+    XOR     A                   ; START_X < END_X -> derecha (DIX = 0)
+    JR      @DX_READY
+@DX_LEFT:
+    LD      A, 00000100B        ; START_X >= END_X -> izquierda (DIX = 1)
+@DX_READY:
+    LD      (LINE_FLAGS), A
+    LD      (MAJ), HL
 
-; --- Estructura de Rastreo de Bordes (Bresenham) ---
-; Necesitamos dos instancias: una para el lado largo (A) y otra para el corto (B)
-; Offset:
-; +0 Current_X (DW)
-; +2 Step_X    (DW) -> Pasos enteros por línea (ej: 2 pixeles) con signo
-; +4 Error_Acc (DW) -> Acumulador de error actual
-; +6 Error_Adj (DW) -> Cuánto restar al error (Delta Y)
-; +8 Error_Inc (DW) -> Cuánto sumar al error (Resto de DX/DY)
-; +10 Sign_X   (DW) -> +1 o -1 (para el ajuste del error)
+    ; 2. Calcular |DY| y flag DIY (bit 3: 1 = arriba, 0 = abajo)
+    LD      HL, (START_Y)
+    LD      DE, (END_Y)
+    OR      A
+    SBC     HL, DE
+    BIT     7, H
+    JR      NZ, @DY_DOWN
+    LD      A, (LINE_FLAGS)
+    SET     3, A                ; START_Y >= END_Y -> arriba (DIY = 1)
+    LD      (LINE_FLAGS), A
+    JR      @DY_READY
+@DY_DOWN:
+    CALL    CPL_HL              ; START_Y < END_Y -> abajo (DIY = 0), HL = |DY|
+@DY_READY:
+    LD      (MIN), HL
 
-EDGE_LONG:  DEFS 12 ; Estructura para el lado P0 -> P2
-EDGE_ACTIVE: DEFS 12 ; Estructura para el lado P0->P1 y luego P1->P2
-NOP
-NOP
+    ; 3. Seleccionar comportamiento según el comando VDP
+    LD      A, (VDP_CMD)
+    CP      VDP_CMD_SRCH
+    JR      Z, @EXEC_SEARCH
+    CP      VDP_CMD_LINE
+    JR      Z, @SETUP_LINE_AXES
+
+    ; En comandos de bloque (LMMV), NX y NY no se intercambian ni pueden ser 0
+    LD      HL, (MAJ)
+    LD      A, H
+    OR      L
+    JR      NZ, @NX_OK
+    INC     HL
+    LD      (MAJ), HL
+@NX_OK:
+    LD      HL, (MIN)
+    LD      A, H
+    OR      L
+    JR      NZ, @SEND_DRAW_REGS
+    INC     HL
+    LD      (MIN), HL
+    JR      @SEND_DRAW_REGS
+
+@SETUP_LINE_AXES:
+    ; Solo en LINE: R#40 debe ser el eje mayor y R#42 el eje menor
+    LD      HL, (MAJ)
+    LD      DE, (MIN)
+    OR      A
+    SBC     HL, DE
+    BIT     7, H
+    JR      Z, @SEND_DRAW_REGS  ; Si |DX| >= |DY|, el orden actual es correcto
+    LD      A, (LINE_FLAGS)
+    SET     0, A                ; Activar bit MAJ (eje mayor = Y)
+    LD      (LINE_FLAGS), A
+    LD      HL, (MAJ)
+    LD      (MAJ), DE
+    LD      (MIN), HL
+
+@SEND_DRAW_REGS:
+    CALL    WAIT_VDP_READY
+    ; DI AÑADIDO EN REVISION
+    LD      A, 36
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 17
+    ; EI AÑADIDO EN REVISION
+    OUT     (VDP_CTRL_PORT), A  ; R#17 := 36 (autoincremento desde DX)
+    LD      C, VDP_INDR_PORT
+    LD      HL, (START_X)
+    LD      DE, (START_Y)
+    OUT     (C), L              ; R#36: DX bajo
+    OUT     (C), H              ; R#37: DX alto
+    OUT     (C), E              ; R#38: DY bajo
+    OUT     (C), D              ; R#39: DY alto
+    LD      HL, (MAJ)
+    LD      DE, (MIN)
+    OUT     (C), L              ; R#40: MAJ / NX bajo
+    OUT     (C), H              ; R#41: MAJ / NX alto
+    OUT     (C), E              ; R#42: MIN / NY bajo
+    OUT     (C), D              ; R#43: MIN / NY alto
+    LD      A, (COLOR)
+    OUT     (C), A              ; R#44: Color
+    LD      A, (LINE_FLAGS)
+    OUT     (C), A              ; R#45: Argumentos (DIX, DIY, MAJ)
+    LD      A, (LOG_OP)
+    LD      B, A
+    LD      A, (VDP_CMD)
+    OR      B
+    OUT     (C), A              ; R#46: Comando + Operación lógica
+    RET
+
+@EXEC_SEARCH:
+    CALL    WAIT_VDP_READY
+    LD      A, (LINE_FLAGS)
+    SET     1, A                ; Bit EQ = 1 (detener al encontrar color distinto)
+    LD      (LINE_FLAGS), A
+    ; DI AÑADIDO EN REVISION
+    LD      A, 32
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 17
+    ; EI AÑADIDO EN REVISION
+    OUT     (VDP_CTRL_PORT), A  ; R#17 := 32 (SX, SY)
+    LD      C, VDP_INDR_PORT
+    LD      HL, (START_X)
+    LD      DE, (START_Y)
+    OUT     (C), L              ; R#32: SX bajo
+    OUT     (C), H              ; R#33: SX alto
+    OUT     (C), E              ; R#34: SY bajo
+    OUT     (C), D              ; R#35: SY alto
+    ; DI AÑADIDO EN REVISION
+    LD      A, 44
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 17
+    ; EI AÑADIDO EN REVISION
+    OUT     (VDP_CTRL_PORT), A  ; R#17 := 44 (CLR, ARG, CMD)
+    LD      A, (COLOR)
+    OUT     (C), A              ; R#44: Color de referencia
+    LD      A, (LINE_FLAGS)
+    OUT     (C), A              ; R#45: Dirección y condición EQ
+    LD      A, (LOG_OP)
+    LD      B, A
+    LD      A, (VDP_CMD)
+    OR      B
+    OUT     (C), A              ; R#46: Comando SRCH
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_PLOT_POINT: Dibuja un píxel en (END_X, END_Y) recortado al viewport activo
+; Destruye: AF, BC, DE, HL
+; ------------------------------------------------------------------------------
+VDP_PLOT_POINT:
+    ; Comprobar clipping contra [VDU_GVOX..VDU_GVEX] y [VDU_GVOY..VDU_GVEY]
+    LD      HL, (END_X)
+    LD      DE, (VDU_GVOX)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; END_X < VDU_GVOX
+    EX      DE, HL              ; DE = END_X
+    LD      HL, (VDU_GVEX)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; VDU_GVEX < END_X
+
+    LD      HL, (END_Y)
+    LD      DE, (VDU_GVOY)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; END_Y < VDU_GVOY
+    EX      DE, HL              ; DE = END_Y
+    LD      HL, (VDU_GVEY)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; VDU_GVEY < END_Y
+
+    CALL    WAIT_VDP_READY
+    ; DI AÑADIDO EN REVISION
+    LD      A, 36
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 17
+    ; EI AÑADIDO EN REVISION
+    OUT     (VDP_CTRL_PORT), A  ; R#17 := 36
+    LD      C, VDP_INDR_PORT
+    LD      HL, (END_X)
+    LD      DE, (END_Y)
+    OUT     (C), L              ; R#36: DX bajo
+    OUT     (C), H              ; R#37: DX alto
+    OUT     (C), E              ; R#38: DY bajo
+    OUT     (C), D              ; R#39: DY alto
+    LD      A, (COLOR)
+    DI
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 44
+    EI
+    OUT     (VDP_CTRL_PORT), A  ; R#44 := Color
+    LD      A, (LOG_OP)
+    OR      VDP_CMD_PSET
+    DI
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 46
+    EI
+    OUT     (VDP_CTRL_PORT), A  ; R#46 := PSET + LOG_OP
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_CLEAR_VIEWPORT: Rellena exactamente el viewport activo [GVOX..GVEX, GVOY..GVEY]
+; con COLOR y LOG_OP usando LMMV inclusivo (usado por VDU 16 / CLG).
+; Destruye: AF, BC, DE, HL
+; ------------------------------------------------------------------------------
+VDP_CLEAR_VIEWPORT:
+    CALL    WAIT_VDP_READY
+    LD      A, 36
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 17
+    OUT     (VDP_CTRL_PORT), A  ; R#17 := 36
+
+    LD      C, VDP_INDR_PORT
+    LD      HL, (VDU_GVOX)
+    LD      DE, (VDU_GVOY)
+    OUT     (C), L              ; R#36: DX bajo
+    OUT     (C), H              ; R#37: DX alto
+    OUT     (C), E              ; R#38: DY bajo
+    OUT     (C), D              ; R#39: DY alto
+
+    ; NX = VDU_GVEX - VDU_GVOX + 1
+    LD      HL, (VDU_GVEX)
+    LD      DE, (VDU_GVOX)
+    OR      A
+    SBC     HL, DE
+    INC     HL
+    OUT     (C), L              ; R#40: NX bajo
+    OUT     (C), H              ; R#41: NX alto
+
+    ; NY = VDU_GVEY - VDU_GVOY + 1
+    LD      HL, (VDU_GVEY)
+    LD      DE, (VDU_GVOY)
+    OR      A
+    SBC     HL, DE
+    INC     HL
+    OUT     (C), L              ; R#42: NY bajo
+    OUT     (C), H              ; R#43: NY alto
+
+    LD      A, (COLOR)
+    OUT     (C), A              ; R#44: Color
+    XOR     A
+    OUT     (C), A              ; R#45: ARG = 0 (derecha y abajo)
+    LD      A, (LOG_OP)
+    OR      VDP_CMD_LMMV
+    OUT     (C), A              ; R#46: LMMV + LOG_OP
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_READ_POINT: Obtiene el color del píxel situado en (END_X, END_Y)
+; Salida:   A = Color devuelto por el VDP (S#7)
+; Destruye: AF, AF', C, DE, HL
+; ------------------------------------------------------------------------------
+VDP_READ_POINT:
+    CALL    WAIT_VDP_READY
+
+    ; 1. Apuntar R#17 a R#32 (Source X)
+    LD      A, 32
+    DI
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 17
+    EI
+    OUT     (VDP_CTRL_PORT), A
+
+    ; 2. Enviar coordenadas SX y SY por el puerto indirecto
+    LD      C, VDP_INDR_PORT
+    LD      HL, (END_X)
+    LD      DE, (END_Y)
+    OUT     (C), L              ; R#32: SX bajo
+    OUT     (C), H              ; R#33: SX alto
+    OUT     (C), E              ; R#34: SY bajo
+    OUT     (C), D              ; R#35: SY alto
+
+    ; 3. Lanzar el comando POINT en R#46
+    LD      A, VDP_CMD_POINT
+    DI
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 46
+    EI
+    OUT     (VDP_CTRL_PORT), A
+
+    ; 4. Esperar finalización y leer el color resultante en S#7
+    CALL    WAIT_VDP_READY
+    LD      A, 7
+    JP      READ_VDP_STATUS
+
+
+; ==============================================================================
+; RECORTE DE LINEAS CONTRA VIEWPORT (COHEN-SUTHERLAND 16 BITS CON SIGNO)
+; ==============================================================================
+
+; ------------------------------------------------------------------------------
+; COMPUTE_OUTCODE: Calcula el código de región (4 bits) de un punto (DE, HL)
+; Entrada:  DE = Coordenada X con signo, HL = Coordenada Y con signo
+; Salida:   A = Código de región (Bit0=IZQ, Bit1=DER, Bit2=ARR, Bit3=ABA)
+; Destruye: AF, B, DE, HL
+; ------------------------------------------------------------------------------
+COMPUTE_OUTCODE:
+    LD      B, 0
+    PUSH    HL                  ; Guardar Y
+    EX      DE, HL              ; HL = X
+    LD      DE, (VDU_GVOX)
+    CALL    CMP_SIGNED_HL_DE    ; ¿X < VDU_GVOX?
+    JR      NC, @CHK_RIGHT
+    SET     0, B                ; Fuera por la izquierda
+    JR      @CHK_Y
+@CHK_RIGHT:
+    EX      DE, HL              ; DE = X
+    LD      HL, (VDU_GVEX)
+    CALL    CMP_SIGNED_HL_DE    ; ¿VDU_GVEX < X? (X > VDU_GVEX)
+    JR      NC, @CHK_Y
+    SET     1, B                ; Fuera por la derecha
+@CHK_Y:
+    POP     HL                  ; HL = Y
+    LD      DE, (VDU_GVOY)
+    CALL    CMP_SIGNED_HL_DE    ; ¿Y < VDU_GVOY?
+    JR      NC, @CHK_BOTTOM
+    SET     2, B                ; Fuera por arriba
+    JR      @DONE
+@CHK_BOTTOM:
+    EX      DE, HL              ; DE = Y
+    LD      HL, (VDU_GVEY)
+    CALL    CMP_SIGNED_HL_DE    ; ¿VDU_GVEY < Y? (Y > VDU_GVEY)
+    JR      NC, @DONE
+    SET     3, B                ; Fuera por abajo
+@DONE:
+    LD      A, B
+    RET
+
+; ------------------------------------------------------------------------------
+; CLIP_LINE_CS: Recorta el segmento (CLIP_X0, CLIP_Y0)-(CLIP_X1, CLIP_Y1)
+; Salida:   Carry = 0 -> Línea visible (extremos actualizados en CLIP_X0..Y1)
+;           Carry = 1 -> Línea completamente fuera del viewport (no dibujar)
+; ------------------------------------------------------------------------------
+CLIP_LINE_CS:
+    LD      DE, (CLIP_X0)
+    LD      HL, (CLIP_Y0)
+    CALL    COMPUTE_OUTCODE
+    LD      (CLIP_CODE0), A
+
+    LD      DE, (CLIP_X1)
+    LD      HL, (CLIP_Y1)
+    CALL    COMPUTE_OUTCODE
+    LD      (CLIP_CODE1), A
+
+@LOOP:
+    LD      A, (CLIP_CODE0)
+    LD      B, A
+    LD      A, (CLIP_CODE1)
+    LD      C, A
+
+    OR      B                   ; ¿Ambos extremos dentro (CODE0 | CODE1 == 0)?
+    JR      NZ, @CHECK_REJECT
+    OR      A                   ; Carry = 0: aceptar segmento
+    RET
+
+@CHECK_REJECT:
+    LD      A, B
+    AND     C                   ; ¿Comparten región externa (CODE0 & CODE1 != 0)?
+    JR      Z, @DO_CLIP
+    SCF                         ; Carry = 1: rechazar segmento
+    RET
+
+@DO_CLIP:
+    ; Seleccionar un extremo que esté fuera (prioridad a P0)
+    LD      A, B
+    OR      A
+    JR      NZ, @USE_CODE0
+    LD      A, C
+@USE_CODE0:
+    LD      (CLIP_COUT), A
+
+    ; Probar bordes horizontales (abajo / arriba)
+    BIT     3, A
+    JR      Z, @TRY_TOP
+    LD      HL, (VDU_GVEY)      ; Intersección con borde inferior
+    JR      @CLIP_HORIZ_EDGE
+
+@TRY_TOP:
+    BIT     2, A
+    JR      Z, @TRY_RIGHT
+    LD      HL, (VDU_GVOY)      ; Intersección con borde superior
+
+@CLIP_HORIZ_EDGE:
+    ; NEW_Y = Y_EDGE, NEW_X = X0 + (DX * (Y_EDGE - Y0)) / DY
+    LD      (CLIP_NEW_Y), HL
+    LD      DE, (CLIP_Y0)
+    OR      A
+    SBC     HL, DE              ; HL = Y_EDGE - Y0
+    PUSH    HL
+
+    LD      HL, (CLIP_X1)
+    LD      DE, (CLIP_X0)
+    OR      A
+    SBC     HL, DE
+    EX      DE, HL              ; DE = DX = X1 - X0
+
+    LD      HL, (CLIP_Y1)
+    LD      BC, (CLIP_Y0)
+    OR      A
+    SBC     HL, BC
+    LD      B, H
+    LD      C, L                ; BC = DY = Y1 - Y0 (garantizado != 0)
+
+    POP     HL                  ; HL = Y_EDGE - Y0
+    CALL    MUL_DIV_SIGNED
+    LD      DE, (CLIP_X0)
+    ADD     HL, DE
+    LD      (CLIP_NEW_X), HL
+    JR      @UPDATE_ENDPOINT
+
+@TRY_RIGHT:
+    BIT     1, A
+    JR      Z, @TRY_LEFT
+    LD      HL, (VDU_GVEX)      ; Intersección con borde derecho
+    JR      @CLIP_VERT_EDGE
+
+@TRY_LEFT:
+    LD      HL, (VDU_GVOX)      ; Intersección con borde izquierdo
+
+@CLIP_VERT_EDGE:
+    ; NEW_X = X_EDGE, NEW_Y = Y0 + (DY * (X_EDGE - X0)) / DX
+    LD      (CLIP_NEW_X), HL
+    LD      DE, (CLIP_X0)
+    OR      A
+    SBC     HL, DE              ; HL = X_EDGE - X0
+    PUSH    HL
+
+    LD      HL, (CLIP_Y1)
+    LD      DE, (CLIP_Y0)
+    OR      A
+    SBC     HL, DE
+    EX      DE, HL              ; DE = DY = Y1 - Y0
+
+    LD      HL, (CLIP_X1)
+    LD      BC, (CLIP_X0)
+    OR      A
+    SBC     HL, BC
+    LD      B, H
+    LD      C, L                ; BC = DX = X1 - X0 (garantizado != 0)
+
+    POP     HL                  ; HL = X_EDGE - X0
+    CALL    MUL_DIV_SIGNED
+    LD      DE, (CLIP_Y0)
+    ADD     HL, DE
+    LD      (CLIP_NEW_Y), HL
+
+@UPDATE_ENDPOINT:
+    LD      A, (CLIP_COUT)
+    LD      B, A
+    LD      A, (CLIP_CODE0)
+    CP      B
+    JR      NZ, @UPDATE_P1
+
+    LD      DE, (CLIP_NEW_X)
+    LD      (CLIP_X0), DE
+    LD      HL, (CLIP_NEW_Y)
+    LD      (CLIP_Y0), HL
+    CALL    COMPUTE_OUTCODE
+    LD      (CLIP_CODE0), A
+    JP      @LOOP
+
+@UPDATE_P1:
+    LD      DE, (CLIP_NEW_X)
+    LD      (CLIP_X1), DE
+    LD      HL, (CLIP_NEW_Y)
+    LD      (CLIP_Y1), HL
+    CALL    COMPUTE_OUTCODE
+    LD      (CLIP_CODE1), A
+    JP      @LOOP
+
+; ------------------------------------------------------------------------------
+; VDP_DRAW_LINE: Dibuja una línea recortada contra el viewport activo.
+; Preserva START_X, START_Y, END_X y END_Y para mantener el cursor gráfico real.
+; ------------------------------------------------------------------------------
+VDP_DRAW_LINE:
+    LD      HL, (START_X)
+    PUSH    HL
+    LD      (CLIP_X0), HL
+    LD      HL, (START_Y)
+    PUSH    HL
+    LD      (CLIP_Y0), HL
+    LD      HL, (END_X)
+    PUSH    HL
+    LD      (CLIP_X1), HL
+    LD      HL, (END_Y)
+    PUSH    HL
+    LD      (CLIP_Y1), HL
+
+    CALL    CLIP_LINE_CS
+    JR      C, @RESTORE_COORDS  ; Fuera del viewport: no dibujar
+
+    LD      HL, (CLIP_X0)
+    LD      (START_X), HL
+    LD      HL, (CLIP_Y0)
+    LD      (START_Y), HL
+    LD      HL, (CLIP_X1)
+    LD      (END_X), HL
+    LD      HL, (CLIP_Y1)
+    LD      (END_Y), HL
+
+    LD      A, VDP_CMD_LINE
+    LD      (VDP_CMD), A
+    CALL    VDP_EXEC_GENERIC_CMD
+
+@RESTORE_COORDS:
+    POP     HL
+    LD      (END_Y), HL
+    POP     HL
+    LD      (END_X), HL
+    POP     HL
+    LD      (START_Y), HL
+    POP     HL
+    LD      (START_X), HL
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_FILL_RECT: Rellena un rectángulo recortado contra el viewport activo
+; Entrada:  START_X, START_Y, END_X, END_Y (cualquier orden, 16 bits con signo)
+; ------------------------------------------------------------------------------
+VDP_FILL_RECT:
+    ; 1. Normalizar X: asegurar START_X <= END_X
+    LD      HL, (START_X)
+    LD      DE, (END_X)
+    CALL    CMP_SIGNED_HL_DE
+    JR      C, @X_ORDERED
+    JR      Z, @X_ORDERED
+    LD      (START_X), DE
+    LD      (END_X), HL
+@X_ORDERED:
+    ; Rechazar si totalmente fuera en X
+    LD      HL, (END_X)
+    LD      DE, (VDU_GVOX)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; END_X < VDU_GVOX
+    LD      HL, (VDU_GVEX)
+    LD      DE, (START_X)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; VDU_GVEX < START_X
+
+    ; 2. Normalizar Y: asegurar START_Y <= END_Y
+    LD      HL, (START_Y)
+    LD      DE, (END_Y)
+    CALL    CMP_SIGNED_HL_DE
+    JR      C, @Y_ORDERED
+    JR      Z, @Y_ORDERED
+    LD      (START_Y), DE
+    LD      (END_Y), HL
+@Y_ORDERED:
+    ; Rechazar si totalmente fuera en Y
+    LD      HL, (END_Y)
+    LD      DE, (VDU_GVOY)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; END_Y < VDU_GVOY
+    LD      HL, (VDU_GVEY)
+    LD      DE, (START_Y)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; VDU_GVEY < START_Y
+
+    ; 3. Recortar X a [VDU_GVOX, VDU_GVEX] y Y a [VDU_GVOY, VDU_GVEY]
+    CALL    CLIP_HORIZONTAL
+    LD      HL, (START_Y)
+    CALL    CLIP_VAL_Y_HL
+    LD      (START_Y), HL
+    LD      HL, (END_Y)
+    CALL    CLIP_VAL_Y_HL
+    LD      (END_Y), HL
+
+    LD      A, VDP_CMD_LMMV
+    LD      (VDP_CMD), A
+    JP      VDP_EXEC_GENERIC_CMD
+
+; ------------------------------------------------------------------------------
+; VDP_OUTLINE_RECT: Dibuja el contorno recortado de un rectángulo dados 2 vértices
+; Entrada:  P0_X, P0_Y = Primer vértice; P1_X, P1_Y = Vértice opuesto
+; ------------------------------------------------------------------------------
+VDP_OUTLINE_RECT:
+    ; Lado 1: (X0, Y0) -> (X0, Y1)
+    LD      HL, (P0_X)
+    LD      (START_X), HL
+    LD      (END_X), HL
+    LD      HL, (P0_Y)
+    LD      (START_Y), HL
+    LD      HL, (P1_Y)
+    LD      (END_Y), HL
+    CALL    VDP_DRAW_LINE
+
+    ; Lado 2: (X0, Y1) -> (X1, Y1)
+    LD      HL, (P0_X)
+    LD      (START_X), HL
+    LD      HL, (P1_X)
+    LD      (END_X), HL
+    LD      HL, (P1_Y)
+    LD      (START_Y), HL
+    LD      (END_Y), HL
+    CALL    VDP_DRAW_LINE
+
+    ; Lado 3: (X1, Y1) -> (X1, Y0)
+    LD      HL, (P1_X)
+    LD      (START_X), HL
+    LD      (END_X), HL
+    LD      HL, (P1_Y)
+    LD      (START_Y), HL
+    LD      HL, (P0_Y)
+    LD      (END_Y), HL
+    CALL    VDP_DRAW_LINE
+
+    ; Lado 4: (X1, Y0) -> (X0, Y0)
+    LD      HL, (P1_X)
+    LD      (START_X), HL
+    LD      HL, (P0_X)
+    LD      (END_X), HL
+    LD      HL, (P0_Y)
+    LD      (START_Y), HL
+    LD      (END_Y), HL
+    JP      VDP_DRAW_LINE
+
+; ------------------------------------------------------------------------------
+; VDP_OUTLINE_TRIANGLE: Dibuja un triángulo hueco con clipping (P0, P1, P2)
+; Entrada:  P0_X/Y, P1_X/Y, P2_X/Y
+; ------------------------------------------------------------------------------
+VDP_OUTLINE_TRIANGLE:
+    ; Lado 1: P0 -> P2
+    LD      HL, (P0_X)
+    LD      (START_X), HL
+    LD      HL, (P0_Y)
+    LD      (START_Y), HL
+    LD      HL, (P2_X)
+    LD      (END_X), HL
+    LD      HL, (P2_Y)
+    LD      (END_Y), HL
+    CALL    VDP_DRAW_LINE
+
+    ; Lado 2: P2 -> P1
+    LD      HL, (P2_X)
+    LD      (START_X), HL
+    LD      HL, (P2_Y)
+    LD      (START_Y), HL
+    LD      HL, (P1_X)
+    LD      (END_X), HL
+    LD      HL, (P1_Y)
+    LD      (END_Y), HL
+    CALL    VDP_DRAW_LINE
+
+    ; Lado 3: P1 -> P0
+    LD      HL, (P1_X)
+    LD      (START_X), HL
+    LD      HL, (P1_Y)
+    LD      (START_Y), HL
+    LD      HL, (P0_X)
+    LD      (END_X), HL
+    LD      HL, (P0_Y)
+    LD      (END_Y), HL
+    JP      VDP_DRAW_LINE
+
+; ------------------------------------------------------------------------------
+; VDP_FILL_HLINE: Rellena una línea horizontal desde (START_X, START_Y)
+; buscando bordes distintos al color de fondo a izquierda y derecha.
+; ------------------------------------------------------------------------------
+VDP_FILL_HLINE:
+    ; Comprobar que el punto semilla está dentro del viewport activo
+    LD      HL, (START_X)
+    LD      DE, (VDU_GVOX)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; X < VDU_GVOX -> fuera
+    LD      DE, (VDU_GVEX)
+    INC     DE
+    CALL    CMP_SIGNED_HL_DE
+    RET     NC                  ; X > VDU_GVEX -> fuera
+
+    LD      HL, (START_Y)
+    LD      DE, (VDU_GVOY)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C                   ; Y < VDU_GVOY -> fuera
+    LD      DE, (VDU_GVEY)
+    INC     DE
+    CALL    CMP_SIGNED_HL_DE
+    RET     NC                  ; Y > VDU_GVEY -> fuera
+
+    LD      A, VDP_CMD_SRCH
+    LD      (VDP_CMD), A
+    LD      HL, 0
+    LD      (END_X), HL         ; Buscar hacia el borde izquierdo (0)
+    LD      HL, (START_Y)
+    INC     HL
+    LD      (END_Y), HL         ; Alto de 1 línea preparado para el relleno final
+
+    LD      A, (COLOR)          ; Preservar color de dibujo actual
+    PUSH    AF
+    LD      A, (BAKCLR)         ; Buscar transición respecto al color de fondo
+    LD      (COLOR), A
+
+    ; 1. Búsqueda hacia la izquierda
+    CALL    VDP_EXEC_GENERIC_CMD
+    CALL    WAIT_VDP_READY
+    LD      A, 2
+    CALL    READ_VDP_STATUS     ; Comprobar bit 4 (BD: borde detectado) en S#2
+    BIT     4, A
+    JR      Z, @LEFT_NO_BORDER
+    LD      A, 8
+    CALL    READ_VDP_STATUS
+    LD      L, A
+    LD      A, 9
+    CALL    READ_VDP_STATUS
+    AND     00000001B
+    LD      H, A
+    JR      @LEFT_DONE
+@LEFT_NO_BORDER:
+    LD      HL, (VDU_GVOX)      ; Sin borde: extender hasta el límite izquierdo
+@LEFT_DONE:
+    PUSH    HL                  ; Guardar límite izquierdo encontrado
+
+    ; 2. Búsqueda hacia la derecha
+    LD      BC, (VDU_GVXW)
+    DEC     BC
+    LD      (END_X), BC
+    CALL    VDP_EXEC_GENERIC_CMD
+    CALL    WAIT_VDP_READY
+    LD      A, 2
+    CALL    READ_VDP_STATUS     ; Comprobar bit 4 (BD: borde detectado) en S#2
+    BIT     4, A
+    JR      Z, @RIGHT_NO_BORDER
+    LD      A, 8
+    CALL    READ_VDP_STATUS
+    LD      E, A
+    LD      A, 9
+    CALL    READ_VDP_STATUS
+    AND     00000001B
+    LD      D, A
+    JR      @RIGHT_DONE
+@RIGHT_NO_BORDER:
+    LD      DE, (VDU_GVEX)      ; Sin borde: extender hasta el límite derecho
+@RIGHT_DONE:
+    POP     HL                  ; Recuperar límite izquierdo en HL
+    POP     AF                  ; Restaurar color de dibujo original
+    LD      (COLOR), A
+
+    ; 3. Si ambos extremos coinciden no hay tramo que rellenar
+    LD      A, H
+    XOR     D
+    JR      NZ, @DRAW_SPAN
+    LD      A, L
+    XOR     E
+    RET     Z
+
+@DRAW_SPAN:
+    LD      (START_X), HL
+    LD      (END_X), DE
+    JP      VDP_FILL_RECT
+
+
+; ==============================================================================
+; MOTOR DE TRIANGULO RELLENO CON CLIPPING DE VIEWPORT
+; ==============================================================================
+
+; ------------------------------------------------------------------------------
+; CLIP_HORIZONTAL: Recorta START_X y END_X a los límites VDU_GVOX..VDU_GVEX
+; ------------------------------------------------------------------------------
 CLIP_HORIZONTAL:
-    ; ---------------------------
-    ; 1. PROCESAR START X
-    ; ---------------------------
-    LD HL, (StartX)     ; HL = Valor a comprobar
-    CALL CLIP_VAL_HL    ; Llamamos a la rutina de recorte
-    LD (StartX), HL     ; Guardamos el resultado corregido
-
-    ; ---------------------------
-    ; 2. PROCESAR END X
-    ; ---------------------------
-    LD HL, (EndX)       ; HL = Valor a comprobar
-    CALL CLIP_VAL_HL    ; Llamamos a la rutina de recorte
-    LD (EndX), HL       ; Guardamos el resultado corregido
+    LD      HL, (START_X)
+    CALL    CLIP_VAL_HL
+    LD      (START_X), HL
+    LD      HL, (END_X)
+    CALL    CLIP_VAL_HL
+    LD      (END_X), HL
     RET
 
-; ==========================================================
-; CLIP_VAL_HL (VERSIÓN SIGNED)
-; Entrada: HL = Valor X a comprobar (Puede ser negativo)
-; Salida:  HL = Valor recortado (entre GVOX y GVEX)
-; ==========================================================
+; ------------------------------------------------------------------------------
+; CLIP_VAL_HL: Recorta el valor con signo HL al rango [VDU_GVOX, VDU_GVEX]
+; ------------------------------------------------------------------------------
 CLIP_VAL_HL:
-    ; --- CHECK MIN (VDU_GVOX) ---
-    LD DE, (VDU_GVOX)   ; Cargar Mínimo (ej. 0)
-    CALL COMPARE_HL_DE ; <--- CAMBIO CLAVE AQUÍ
-    ; Si Carry está ON, significa que HL < DE (Signed)
-    ; Es decir, HL es negativo o menor que el borde izquierdo.
-    JR NC, @CHECK_MAX   ; Si HL >= Min, pasamos a ver el Máx.
-    
-    ; CORRECCIÓN MÍNIMO
-    EX DE, HL           ; HL toma el valor de DE (Mínimo)
-    RET                 ; Retornamos (Ya recortamos al mínimo)
-
+    LD      DE, (VDU_GVOX)
+    CALL    CMP_SIGNED_HL_DE
+    JR      NC, @CHECK_MAX
+    EX      DE, HL              ; HL < Mínimo -> fijar al mínimo
+    RET
 @CHECK_MAX:
-    ; --- CHECK MAX (VDU_GVEX) ---
-    LD DE, (VDU_GVEX)   ; Cargar Máximo (ej. 255 o 320)
-    CALL COMPARE_HL_DE ; <--- CAMBIO CLAVE AQUÍ
-    ; Si Carry está ON, significa HL < Max. Es válido.
-    RET C               
-    ; Si Zero está ON, significa HL == Max. Es válido.
-    RET Z               
-
-    ; CORRECCIÓN MÁXIMO
-    EX DE, HL           ; HL toma el valor de DE (Máximo)
+    LD      DE, (VDU_GVEX)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C
+    RET     Z
+    EX      DE, HL              ; HL > Máximo -> fijar al máximo
     RET
 
-; ==========================================================
-; COMPARE_HL_DE
-; Compara HL con DE usando aritmética de COMPLEMENTO A 2.
-; Funciona correctamente con valores negativos.
-; C set si HL < DE (ej. -5 < 0)
-; NC set si HL >= DE
-; Z set si HL == DE
-; Preserva HL y DE.
-; ==========================================================
-COMPARE_HL_DE:
-    PUSH HL
-    PUSH DE
-    
-    ; --- TRUCO DEL BIT DE SIGNO ---
-    ; Invertimos el bit 7 de H y D.
-    ; Esto mueve el rango de -32768..+32767 a 0..65535
-    ; haciendo que una resta normal funcione para comparar magnitud.
-    LD A, H
-    XOR $80
-    LD H, A
-    
-    LD A, D
-    XOR $80
-    LD D, A
-    
-    ; --- COMPARACIÓN ---
-    OR A            ; Limpiar Carry
-    SBC HL, DE      ; Resta normal (ahora con los rangos corregidos)
-    
-    POP DE          ; Restauramos los valores originales
-    POP HL
+; ------------------------------------------------------------------------------
+; CLIP_VAL_Y_HL: Recorta el valor con signo HL al rango [VDU_GVOY, VDU_GVEY]
+; ------------------------------------------------------------------------------
+CLIP_VAL_Y_HL:
+    LD      DE, (VDU_GVOY)
+    CALL    CMP_SIGNED_HL_DE
+    JR      NC, @CHECK_MAX_Y
+    EX      DE, HL              ; HL < Mínimo -> fijar al mínimo
     RET
-; ==========================================================
-; RUTINA PRINCIPAL: FILL_TRIANGLE
-; ==========================================================
-FILL_TRIANGLE:
-    ; 1. Ordenar vértices
-    call SORT_POINTS
+@CHECK_MAX_Y:
+    LD      DE, (VDU_GVEY)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C
+    RET     Z
+    EX      DE, HL              ; HL > Máximo -> fijar al máximo
+    RET
 
-    ; 2. Calcular Altura Total y preparar EDGE_LONG
-    ld hl, (P2_Y)
-    ld de, (P0_Y)
-    or a
-    sbc hl, de
-    ret z           ; Altura 0
-    
-    ld b, h
-    ld c, l         ; BC = Altura Real (P2.y - P0.y) <--- IMPORTANTE
-    ld iy, EDGE_LONG
-    ld hl, (P2_X)
-    ld de, (P0_X)
-    call SETUP_EDGE_BRESENHAM
+; ------------------------------------------------------------------------------
+; VDP_FILL_TRIANGLE: Rasteriza un triángulo sólido con vértices P0, P1 y P2
+; ------------------------------------------------------------------------------
+VDP_FILL_TRIANGLE:
+    ; 1. Ordenar vértices verticalmente (P0_Y <= P1_Y <= P2_Y)
+    CALL    SORT_POINTS
 
-    ; 3. --- MITAD SUPERIOR ---
-    ld hl, (P1_Y)
-    ld de, (P0_Y)
-    or a
-    sbc hl, de
-    jr z, @setup_bottom ; Triángulo con parte superior plana
+    ; 2. Calcular altura total y configurar el borde largo (P0 -> P2)
+    LD      HL, (P2_Y)
+    LD      DE, (P0_Y)
+    OR      A
+    SBC     HL, DE
+    RET     Z                   ; Triángulo de altura 0
 
-    push hl         ; Guardar altura superior (DY)
-    ld b, h
-    ld c, l         ; BC = Altura superior real
-    ld iy, EDGE_ACTIVE
-    ld hl, (P1_X)
-    ld de, (P0_X)
-    call SETUP_EDGE_BRESENHAM
-    
-    pop bc          ; BC = Altura para el bucle
-    ld hl, (P0_Y)
-    ld (USER_Y0), hl
-    call RENDER_LOOP
+    LD      B, H
+    LD      C, L                ; BC = Altura total (P2_Y - P0_Y)
+    LD      IY, EDGE_LONG
+    LD      HL, (P2_X)
+    LD      DE, (P0_X)
+    CALL    SETUP_EDGE_BRESENHAM
 
-    ; 4. --- MITAD INFERIOR ---
-@setup_bottom:
-    ld hl, (P2_Y)
-    ld de, (P1_Y)
-    or a
-    sbc hl, de
-    ret z           ; Parte inferior plana
+    ; 3. Renderizar mitad superior (P0 -> P1)
+    LD      HL, (P1_Y)
+    LD      DE, (P0_Y)
+    OR      A
+    SBC     HL, DE
+    JR      Z, @SETUP_BOTTOM    ; Triángulo con base superior plana
 
-    push hl         ; Guardar altura inferior (DY)
-    ld b, h
-    ld c, l         ; BC = Altura inferior real
-    ld iy, EDGE_ACTIVE
-    ld hl, (P2_X)
-    ld de, (P1_X)
-    call SETUP_EDGE_BRESENHAM
+    PUSH    HL
+    LD      B, H
+    LD      C, L
+    LD      IY, EDGE_ACTIVE
+    LD      HL, (P1_X)
+    LD      DE, (P0_X)
+    CALL    SETUP_EDGE_BRESENHAM
 
-    pop bc          ; BC = Altura para el bucle
-    ld hl, (P1_Y)
-    ld (USER_Y0), hl
-    call RENDER_LOOP
-    ret
+    POP     BC
+    LD      HL, (P0_Y)
+    LD      (SCAN_Y0), HL
+    CALL    RENDER_LOOP
 
-; Entrada: BC = Número de líneas (Altura), USER_Y0 = Y actual
+    ; 4. Renderizar mitad inferior (P1 -> P2)
+@SETUP_BOTTOM:
+    LD      HL, (P2_Y)
+    LD      DE, (P1_Y)
+    OR      A
+    SBC     HL, DE
+    RET     Z                   ; Triángulo con base inferior plana
+
+    PUSH    HL
+    LD      B, H
+    LD      C, L
+    LD      IY, EDGE_ACTIVE
+    LD      HL, (P2_X)
+    LD      DE, (P1_X)
+    CALL    SETUP_EDGE_BRESENHAM
+
+    POP     BC
+    LD      HL, (P1_Y)
+    LD      (SCAN_Y0), HL
+    JP      RENDER_LOOP
+
+; ------------------------------------------------------------------------------
+; RENDER_LOOP: Bucle de líneas horizontales para rellenar medio triángulo
+; Entrada:  BC = Número de líneas a procesar, SCAN_Y0 = Coordenada Y inicial
+; ------------------------------------------------------------------------------
 RENDER_LOOP:
-    ld a, b
-    or c
-    ret z
-@loop:
-    push bc
+    LD      A, B
+    OR      C
+    RET     Z
+@LOOP:
+    PUSH    BC
 
-    ; 1. Cargar coordenadas X actuales de los bordes
-    ld hl, (EDGE_LONG + 0)   ; Current_X Long
-    ld (USER_X0), hl
-    
-    ld hl, (EDGE_ACTIVE + 0) ; Current_X Active
-    ld (USER_X1), hl
-    
-    ld hl, (USER_Y0)
-    ; -----    HL HAS CURRENT Y
-    ; --- Comparar con el límite superior (Y < V_YMIN) ---
-    LD DE, (VDU_GVOY)
-    CALL COMPARE_HL_DE  ; HL=Y, DE=V_YMIN. Carry si Y < V_YMIN
-    JR C, @NOTHING2DRAWORPUSH    ; Si es menor, está por encima: No dibujar
-    
-    ; --- Comparar con el límite inferior (Y > V_YMAX) ---
-    LD DE, (VDU_GVEY)
-	INC DE
-    CALL COMPARE_HL_DE  ; Carry si Y > V_MAX
-    JR NC, @NOTHING2DRAWORPUSH    ; Si es mayor, está por debajo: No dibujar
-	inc hl
-    ld (USER_Y1), hl   
-   
-    ; 2. --- RUTINA VDP---
-    ; Tu rutina lee USER_X0, Y0, USER_X1, Y1 y dibuja
-    push ix
-    push iy
-	
-	; ESTA ES mi rutina
-	LD IY, (USER_X0)
-	LD (StartX), IY
-	LD IY, (USER_Y0)
-	LD (StartY), IY
-	LD IY, (USER_X1)
-	LD (EndX), IY
-	LD IY, (USER_Y1)
-	LD (EndY), IY
-	CALL CLIP_HORIZONTAL
-	LD HL,(StartX)
-	LD DE,(EndX)
-	CALL COMPARE_HL_DE
-	JR Z,@NOTHING2DRAW
-	LD IY,vdp_cmd
-	LD (IY),10000000b    ;HMMV cmd
-	CALL VDP_DRAW_GENERIC_CMD
-	;----fin de mi rutina
-@NOTHING2DRAW:
-    pop iy
-    pop ix
-@NOTHING2DRAWORPUSH:
-	
-    ; 3. Avanzar Bresenham para el siguiente Y
-    ld iy, EDGE_LONG
-    call UPDATE_EDGE
-    
-    ld iy, EDGE_ACTIVE
-    call UPDATE_EDGE
-    
-    ; 4. Incrementar Y y bucle
-    ld hl, (USER_Y0)
-    inc hl
-    ld (USER_Y0), hl
-    
-    pop bc
-    dec bc
-    ld a, b
-    or c
-    jp nz, @loop
-    ret
+    LD      HL, (EDGE_LONG + 0)
+    LD      (SCAN_X0), HL
+    LD      HL, (EDGE_ACTIVE + 0)
+    LD      (SCAN_X1), HL
 
-; ----------------------------------------------------------
-; SETUP_EDGE_BRESENHAM
-; Entrada: 
-;   IY = Puntero a estructura EDGE
-;   HL = X Destino
-;   DE = X Origen
-;   BC = Y Destino (se usa para calcular altura con Y Origen implícito)
-;   (Nota: Y Origen no se pasa explícitamente porque calculamos DY con P0_Y o P1_Y fuera,
-;    pero para simplificar, pasamos DY directamente en BC en esta versión optimizada)
-;
-;   CORRECCION: Para hacerlo genérico, recalcularemos DY dentro.
-;   Requerimos: DE = X Start, HL = X End. 
-;   Necesitamos saber DY. Asumiremos que el caller ya calculó DY y lo pasa en BC.
-;   Entrada Real: DE=X_Start, HL=X_End, BC=DY (Altura > 0), IY=Struct
-; ----------------------------------------------------------
-; ----------------------------------------------------------
-; SETUP_EDGE_BRESENHAM
-; Entrada: DE=X_Start, HL=X_End, BC=DY, IY=Struct
-; ----------------------------------------------------------
-SETUP_EDGE_BRESENHAM:
-    ; 1. Guardar X inicial
-    ld (iy+0), e
-    ld (iy+1), d   ; Current_X = X_Start
+    ; Comprobar clipping vertical (VDU_GVOY <= Y <= VDU_GVEY)
+    LD      HL, (SCAN_Y0)
+    LD      DE, (VDU_GVOY)
+    CALL    CMP_SIGNED_HL_DE
+    JR      C, @NEXT_LINE       ; Por encima del viewport
 
-    ; 2. Guardar DY (BC)
-    ld (iy+6), c
-    ld (iy+7), b   ; DY
+    LD      DE, (VDU_GVEY)
+    INC     DE
+    CALL    CMP_SIGNED_HL_DE
+    JR      NC, @NEXT_LINE      ; Por debajo del viewport
 
-    ; 3. Calcular DX = X_End - X_Start
-    or a
-    sbc hl, de     ; HL = DX
-    
-    ; 4. Determinar signo de DX y obtener valor absoluto
-    bit 7, h
-    jr nz, @negative
+    INC     HL
+    LD      (SCAN_Y1), HL
 
-@positive:
-    ld (iy+10), 1  ; Sign_X = 1
-    ld (iy+11), 0
-    jr @calc_err
+    ; Preparar tramo horizontal recortado y enviarlo al VDP
+    LD      HL, (SCAN_X0)
+    LD      (START_X), HL
+    LD      HL, (SCAN_Y0)
+    LD      (START_Y), HL
+    LD      HL, (SCAN_X1)
+    LD      (END_X), HL
+    LD      HL, (SCAN_Y1)
+    LD      (END_Y), HL
 
-@negative:
-    ld (iy+10), -1 ; Sign_X = -1
-    ld (iy+11), -1
-    ; HL = ABS(DX) -> Negar HL
-    ex de, hl
-    ld hl, 0
-    or a
-    sbc hl, de
+    CALL    CLIP_HORIZONTAL
+    LD      HL, (START_X)
+    LD      DE, (END_X)
+    CALL    CMP_SIGNED_HL_DE
+    JR      Z, @NEXT_LINE       ; Ancho nulo tras recortar
 
-@calc_err:
-    ; Ahora HL = |DX| y BC = DY
-    ld (iy+2), l   ; Guardamos |DX| en el lugar de Error_Inc
-    ld (iy+3), h
-    
-    ; Inicializar Error_Acc. 
-    ; Para un centrado perfecto: Error = |DX| / 2 o simplemente 0
-    ld (iy+4), 0   
-    ld (iy+5), 0
-    ret
+    CALL    VDP_FILL_RECT
 
-; ----------------------------------------------------------
-; UPDATE_EDGE
-; Avanza la X para la siguiente línea Y
-; ----------------------------------------------------------
-UPDATE_EDGE:
-    ; Error_Acc += |DX|
-    ld l, (iy+4)
-    ld h, (iy+5)
-    ld c, (iy+2)   ; |DX|
-    ld b, (iy+3)
-    add hl, bc
-    
-    ; BC = DY
-    ld c, (iy+6)
-    ld b, (iy+7)
+@NEXT_LINE:
+    ; Avanzar ambos bordes para el siguiente scanline
+    LD      IY, EDGE_LONG
+    CALL    UPDATE_EDGE
+    LD      IY, EDGE_ACTIVE
+    CALL    UPDATE_EDGE
 
-@test_step:
-    ; ¿Error_Acc >= DY?
-    or a
-    sbc hl, bc
-    jr c, @finish   ; Si es menor, no hay más pasos de X en esta Y
+    LD      HL, (SCAN_Y0)
+    INC     HL
+    LD      (SCAN_Y0), HL
 
-    ; X += Sign_X
-    push hl
-    ld l, (iy+0)
-    ld h, (iy+1)
-    ld e, (iy+10)  ; Sign_X
-    ld d, (iy+11)
-    add hl, de
-    ld (iy+0), l
-    ld (iy+1), h
-    pop hl
-    
-    ; Repetir para pendientes > 45º (donde |DX| > DY)
-    jr @test_step
-
-@finish:
-    ; Restaurar Error_Acc (el SBC restó DY de más)
-    add hl, bc
-    ld (iy+4), l
-    ld (iy+5), h
-    ret
-
-; ----------------------------------------------------------
-; SORT_POINTS (CORREGIDO PARA SIGNED 16-BIT)
-; Ordena P0, P1 y P2 para que P0 sea el superior (menor Y) 
-; y P2 el inferior (mayor Y).
-; ----------------------------------------------------------
-SORT_POINTS:
-    ; --- Comparar P0 y P1 ---
-    ld hl, (P0_Y)
-    ld de, (P1_Y)
-    CALL CMP_SIGNED     ; Carry Set si HL < DE (Signed)
-    jr c, @skip1        ; Si P0 < P1, está bien, saltar
-    jr z, @skip1        ; Si son iguales, saltar
-    call SWAP_P0_P1     ; Si P0 > P1, intercambiar
-
-@skip1:
-    ; --- Comparar P1 y P2 ---
-    ld hl, (P1_Y)
-    ld de, (P2_Y)
-    CALL CMP_SIGNED     ; Carry Set si HL < DE (Signed)
-    jr c, @skip2
-    jr z, @skip2
-    call SWAP_P1_P2
-
-@skip2:
-    ; --- Re-comparar P0 y P1 ---
-    ld hl, (P0_Y)
-    ld de, (P1_Y)
-    CALL CMP_SIGNED
-    ret c
-    ret z
-    call SWAP_P0_P1
-    ret
-
-; ==========================================================
-; CMP_SIGNED
-; Compara HL vs DE considerando signo (Complemento a 2)
-; Entrada: HL, DE
-; Salida: 
-;   Carry = 1 si HL < DE
-;   Carry = 0 si HL >= DE
-;   Zero  = 1 si HL == DE
-; Nota: Preserva HL y DE intactos
-; ==========================================================
-CMP_SIGNED:
-    PUSH HL
-    PUSH DE
-    
-    ; Invertimos el bit de signo (Bit 7 de H y D)
-    ; Esto desplaza el rango de -32768..32767 a 0..65535
-    LD A, H
-    XOR $80
-    LD H, A
-    
-    LD A, D
-    XOR $80
-    LD D, A
-    
-    ; Ahora comparamos normalmente
-    OR A            ; Limpiar Carry
-    SBC HL, DE      ; Comparación estándar
-    
-    POP DE          ; Recuperamos valores originales
-    POP HL          ; (POP no afecta a los flags C ni Z)
+    POP     BC
+    DEC     BC
+    LD      A, B
+    OR      C
+    JP      NZ, @LOOP
     RET
 
-; --- Bloques de intercambio ---
+; ------------------------------------------------------------------------------
+; SETUP_EDGE_BRESENHAM: Inicializa una estructura de borde para interpolar X
+; Entrada:  DE = X origen, HL = X destino, BC = DY (> 0), IY = Estructura EDGE
+; ------------------------------------------------------------------------------
+SETUP_EDGE_BRESENHAM:
+    LD      (IY+0), E
+    LD      (IY+1), D           ; Current_X = X origen
+    LD      (IY+6), C
+    LD      (IY+7), B           ; DY
 
+    OR      A
+    SBC     HL, DE              ; HL = DX = X destino - X origen
+    BIT     7, H
+    JR      NZ, @NEGATIVE
 
+    LD      (IY+10), 1          ; Sign_X = +1
+    LD      (IY+11), 0
+    JR      @CALC_ERR
+
+@NEGATIVE:
+    LD      (IY+10), 0FFH       ; Sign_X = -1
+    LD      (IY+11), 0FFH
+    CALL    CPL_HL              ; HL = |DX|
+
+@CALC_ERR:
+    LD      (IY+2), L           ; Guardar |DX|
+    LD      (IY+3), H
+    LD      (IY+4), 0           ; Error_Acc = 0
+    LD      (IY+5), 0
+    RET
+
+; ------------------------------------------------------------------------------
+; UPDATE_EDGE: Avanza la coordenada X del borde apuntado por IY un paso en Y
+; ------------------------------------------------------------------------------
+UPDATE_EDGE:
+    LD      L, (IY+4)
+    LD      H, (IY+5)
+    LD      C, (IY+2)           ; BC = |DX|
+    LD      B, (IY+3)
+    ADD     HL, BC              ; Error_Acc += |DX|
+
+    LD      C, (IY+6)           ; BC = DY
+    LD      B, (IY+7)
+
+@TEST_STEP:
+    OR      A
+    SBC     HL, BC
+    JR      C, @FINISH          ; Error_Acc < DY -> fin de pasos en esta línea
+
+    PUSH    HL
+    LD      L, (IY+0)
+    LD      H, (IY+1)
+    LD      E, (IY+10)          ; DE = Sign_X
+    LD      D, (IY+11)
+    ADD     HL, DE
+    LD      (IY+0), L
+    LD      (IY+1), H
+    POP     HL
+    JR      @TEST_STEP
+
+@FINISH:
+    ADD     HL, BC              ; Restaurar resto del acumulador de error
+    LD      (IY+4), L
+    LD      (IY+5), H
+    RET
+
+; ------------------------------------------------------------------------------
+; SORT_POINTS: Ordena P0, P1 y P2 por su coordenada Y con signo (P0 <= P1 <= P2)
+; ------------------------------------------------------------------------------
+SORT_POINTS:
+    LD      HL, (P0_Y)
+    LD      DE, (P1_Y)
+    CALL    CMP_SIGNED_HL_DE
+    JR      C, @SKIP1
+    JR      Z, @SKIP1
+    CALL    SWAP_P0_P1
+@SKIP1:
+    LD      HL, (P1_Y)
+    LD      DE, (P2_Y)
+    CALL    CMP_SIGNED_HL_DE
+    JR      C, @SKIP2
+    JR      Z, @SKIP2
+    CALL    SWAP_P1_P2
+@SKIP2:
+    LD      HL, (P0_Y)
+    LD      DE, (P1_Y)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C
+    RET     Z
+    JP      SWAP_P0_P1
 
 SWAP_P0_P1:
-    ld hl, P0_X
-    ld de, P1_X
-    jr __do_swap
+    LD      HL, P0_X
+    LD      DE, P1_X
+    JR      DO_SWAP_POINTS
 
 SWAP_P1_P2:
-    ld hl, P1_X
-    ld de, P2_X
+    LD      HL, P1_X
+    LD      DE, P2_X
 
-__do_swap:
-    ; Intercambia 4 bytes (X low, X high, Y low, Y high)
-    ld b, 4
-@loop:
-    ld a, (hl)
-    ld c, (de)
-    ld (hl), c
-    ld (de), a
-    inc hl
-    inc de
-    djnz @loop
-    ret
+DO_SWAP_POINTS:
+    LD      B, 4
+@LOOP:
+    LD      A, (HL)
+    LD      C, (DE)
+    LD      (HL), C
+    LD      (DE), A
+    INC     HL
+    INC     DE
+    DJNZ    @LOOP
+    RET
 
 
-;
-;PCSR	- Move cursor to specified position.
-;   	  Inputs: DE = horizontal position (LHS=0)
-;                 HL = vertical position (TOP=0)
-; 	  Destroys: A,D,E,H,L,F
-;
+; ==============================================================================
+; CURSOR, ESCALADO DE COORDENADAS, SCROLL Y BORRADO DE PANTALLA
+; ==============================================================================
+
+; ------------------------------------------------------------------------------
+; PCSR: Mueve el cursor de texto/gráfico a la columna/fila indicadas
+; Entrada:  DE = Columna (izquierda = 0), HL = Fila (arriba = 0)
+; Destruye: AF, DE, HL
+; ------------------------------------------------------------------------------
 PCSR:
-	LD A,E
-	LD (CSRXTP),A
-	LD A,L	
-	LD (CSRYTP),A
-	LD H,A
-	LD L,E
-	CALL SCALE_TEXT_POS ; DE has now scaled to graphic position;
-						; C=1 for X>256
-	LD  HL, GRPACY+1
-	LD (HL), 0  ;accumulator Y coordenadas gráficas H
-	dec HL
-	LD (HL), E  ;accumulator Y coordenadas gráficas L
-	dec HL
-	JR NC, PCSR_NO_CARRY
-	LD (HL), 1  ;accumulator X coordenada grafica D
-	JR PCSR_CARRY
-PCSR_NO_CARRY:
-	LD (HL), 0  ;accumulator X coordenada grafica D
-PCSR_CARRY:
-	dec HL
-	LD (HL), D  ;accumulator X coordenadas gráficas E
-	
-	dec  HL     ;
-	LD (HL), 0  ; 0fCB6   ;no se para que sirve
-	dec HL
-	LD (HL), 0  ; 0fCB5   ;no se para que sirve
-	dec  HL     ;
-	LD (HL), 0  ; 0fCB4   ;no se para que sirve
-	dec HL
-	LD (HL), 0  ; 0fCB3   ;no se para que sirve	
-	RET
-	
+    LD      A, E
+    LD      (CSRXTP), A
+    LD      A, L
+    LD      (CSRYTP), A
+    LD      H, A
+    LD      L, E
+    CALL    SCALE_TEXT_POS      ; Devuelve D = X, E = Y, Carry = 1 si X >= 256
+    LD      HL, GRPACY + 1
+    LD      (HL), 0             ; GRPACY alto
+    DEC     HL
+    LD      (HL), E             ; GRPACY bajo
+    DEC     HL
+    JR      NC, @NO_CARRY
+    LD      (HL), 1             ; GRPACX alto (X >= 256 en modos de 512 px)
+    JR      @STORE_X_LOW
+@NO_CARRY:
+    LD      (HL), 0             ; GRPACX alto
+@STORE_X_LOW:
+    DEC     HL
+    LD      (HL), D             ; GRPACX bajo
+    DEC     HL
+    LD      (HL), 0             ; Limpiar GYPOSH / GXPOSH
+    DEC     HL
+    LD      (HL), 0
+    DEC     HL
+    LD      (HL), 0
+    DEC     HL
+    LD      (HL), 0
+    RET
 
-;*********************SCALE SUBRUTINES************************
+; ------------------------------------------------------------------------------
+; SCALE_TEXT_POS: Convierte coordenadas de texto (L = col, H = fila) a píxeles
+; Salida:   D = X baja (Carry = bit 8 de X en modos de 80 col), E = Y
+; ------------------------------------------------------------------------------
 SCALE_TEXT_POS:
+    LD      A, (SCRMOD)
+    CP      2
+    JR      C, @IS_TXT_MODE     ; Modos 0 y 1: posicionamiento vía BIOS POSIT
+    CP      6
+    JR      C, @IS_32_COLUMNS   ; Modos 2..5: caracteres de 8 píxeles de ancho
+    CP      8
+    JR      Z, @IS_32_COLUMNS   ; Modo 8: caracteres de 8 píxeles de ancho
 
-    ; get the screen mode
-    LD A, (SCRMOD)      ; A = display mode
-
-    ; calculates X (Columna * ancho_carácter)
-    CP 2
-    JR C, IS_TXT_MODE       ; Si A < 1 (Modos 0), es modo txt..ojo
-    CP 6
-    JR C, IS_32_COLUMNS     ; Si A < 6 (Modos 4 y 5), es de 40/32 columnas
-    CP 8
-    JR Z, IS_32_COLUMNS     ; Si A == 8, es de 32 columnas
-    
-    ; Lógica para 80 columnas (caracteres de 6 píxeles de ancho)
-	CALL Y_CALC     ;E has Y pos
-    LD A, L
-    SLA A           ; A = Columna * 2
-    ADD A, L        ; A = Columna * 3
-    SLA A           ; A = Columna * 6  Carry bit one needed for High Res modes
-	LD D, A         ; D = Coordenada X
-	
-    RET				; 
-
-IS_32_COLUMNS:
-    ; Lógica para 32 columnas (caracteres de 8 píxeles de ancho)
-    LD A, L
-    SLA A           ; A = Columna * 2
-    SLA A           ; A = Columna * 4
-    SLA A           ; A = Columna * 8
-    LD D, A         ; D = Coordenada X
-
-
-Y_CALC:
-    ; Calcular Y (Fila * 8), siempre 8 píxeles de alto
-    LD A, H
-    SLA A           ; A = Fila * 2
-    SLA A           ; A = Fila * 4
-    SLA A           ; A = Fila * 8
-    LD E, A         ; E = Coordenada Y
+    ; Modos 6 y 7 (80 columnas, caracteres de 6 píxeles de ancho)
+    CALL    @Y_CALC
+    LD      A, L
+    SLA     A                   ; Columna * 2
+    ADD     A, L                ; Columna * 3
+    SLA     A                   ; Columna * 6 (Carry contiene el bit 8 si >= 256)
+    LD      D, A
     RET
 
+@IS_32_COLUMNS:
+    LD      A, L
+    SLA     A
+    SLA     A
+    SLA     A                   ; Columna * 8
+    LD      D, A
 
-IS_TXT_MODE:
-    ;HL has yx
-    LD A, H     ; Guarda el contenido de H en A
-    LD H, L     ; Mueve el contenido de L a H
-    LD L, A     ; Mueve el contenido de A (que era H) a L
-	INC H       ; IN MSX 1 IS POINT 0,0 IS 1,1
-	INC L
-    PUSH HL
-    LD	IX, POSIT             ;address of posit BIOS routine
-	LD     IY,(EXPTBL-1)       ;BIOS slot in iy
-	CALL   CALSLT      ; CALSLT
-    POP DE
+@Y_CALC:
+    LD      A, H
+    SLA     A
+    SLA     A
+    SLA     A                   ; Fila * 8
+    LD      E, A
     RET
 
+@IS_TXT_MODE:
+    LD      A, H
+    LD      H, L
+    LD      L, A
+    INC     H                   ; En la BIOS MSX el origen de texto es (1,1)
+    INC     L
+    PUSH    HL
+    LD      IX, POSIT
+    LD      IY, (EXPTBL - 1)
+    CALL    CALSLT
+    POP     DE
+    RET
 
-
-; =============================================================================
-; SCALE_GRAPHIC_POS: Filtro de seguridad e interpolación de rutas de escalado
-; Inputs:       DE = Coordenada X original (0..1279 o valor fuera de rango)
-;               HL = Coordenada Y original (0..1023 o valor fuera de rango)
-; Outputs:      DE = Coordenada X escalada
-;               HL = Coordenada Y escalada
-; Destroys:     (DE y HL devuelven los valores ya escalados)
-; =============================================================================
-
+; ------------------------------------------------------------------------------
+; SCALE_GRAPHIC_POS: Escala coordenadas lógicas BBC (1280x1024) a píxeles MSX
+; Entrada:  DE = Coordenada X lógica, HL = Coordenada Y lógica (con signo)
+; Salida:   DE = Coordenada X escalada, HL = Coordenada Y escalada
+; ------------------------------------------------------------------------------
 SCALE_GRAPHIC_POS:
     PUSH    AF
-    PUSH    HL                  ; 1. Guardamos Y original en la pila
-    PUSH    DE                  ; 2. Guardamos X original en la pila
-                                ; Estructura Stack: [Top = X_orig, Next = Y_orig]
-    ; -------------------------------------------------------------------------
-    ; COMPROBACIÓN DEL EJE X (DE) -> Límites: -1279 a 1279
-    ; -------------------------------------------------------------------------
-    LD      HL, 1279            ; Cargamos el límite en HL para operar
-    BIT     7, D                ; ¿Es X (DE) un número negativo?
+    PUSH    HL                  ; Guardar Y original
+    PUSH    DE                  ; Guardar X original
+
+    ; Comprobar si X está en el rango rápido de la tabla LUT [-1279..1279]
+    LD      HL, 1279
+    BIT     7, D
     JR      NZ, @X_IS_NEGATIVE
 
-@X_IS_POSITIVE:
-    OR      A                   ; Limpiamos Carry
-    SBC     HL, DE              ; HL = 1179 - X
-    JR      C, @FORCE_INTEGERS  ; Si 1179 < X, hay Carry -> Fuera de rango (X > 1179)
-    JR      @X_IS_SAFE          ; X es menor o igual, continuamos
+    OR      A
+    SBC     HL, DE
+    JR      C, @FORCE_INTEGERS
+    JR      @X_IS_SAFE
 
 @X_IS_NEGATIVE:
-    ADD     HL, DE              ; HL = 1179 + X (Equivale a 1179 - |X|)
-    BIT     7, H                ; Comprobamos el signo del resultado directamente en el registro
-                                ; (Nota: ADD HL no actualiza el Flag de Signo, por eso usamos BIT)
-    JR      NZ, @FORCE_INTEGERS ; Si el resultado es negativo, significa que X < -1179
+    ADD     HL, DE
+    BIT     7, H
+    JR      NZ, @FORCE_INTEGERS
 
 @X_IS_SAFE:
-    ; -------------------------------------------------------------------------
-    ; COMPROBACIÓN DEL EJE Y (HL) -> Límites: -1023 a 1023
-    ; -------------------------------------------------------------------------
-    ; Necesitamos recuperar los valores originales para testear Y, manteniendo la pila intacta
-    POP     DE                  ; DE = X_orig
-    POP     HL                  ; HL = Y_orig
-    PUSH    HL                  ; Los volvemos a dejar en la pila exactamente igual
-    PUSH    DE                  ; para los CALLs finales.
+    ; Comprobar si Y está en el rango rápido de la tabla LUT [-1059..1059]
+    POP     DE
+    POP     HL
+    PUSH    HL
+    PUSH    DE
 
-    LD      DE, 1059            ; Cargamos el límite de Y en DE
-    BIT     7, H                ; ¿Es Y (HL) negativo?
+    LD      DE, 1059
+    BIT     7, H
     JR      NZ, @Y_IS_NEGATIVE
 
-@Y_IS_POSITIVE:
-    EX      DE, HL              ; HL = 1023, DE = Y_orig
-    OR      A                   ; Limpiamos Carry
-    SBC     HL, DE              ; HL = 1023 - Y
-    JR      C, @FORCE_INTEGERS  ; Si 1023 < Y, hay Carry -> Fuera de rango (Y > 1023)
-    JR      @USE_LUT            ; Si llegamos aquí, ambos están en rango seguro
+    EX      DE, HL
+    OR      A
+    SBC     HL, DE
+    JR      C, @FORCE_INTEGERS
+    JR      @USE_LUT
 
 @Y_IS_NEGATIVE:
-    ; En este punto, HL = Y (negativo) y DE = 1023
-    ADD     HL, DE              ; HL = Y + 1023
-    BIT     7, H                ; Si el resultado sigue siendo negativo...
-    JR      NZ, @FORCE_INTEGERS ; ...significa que Y < -1023
+    ADD     HL, DE
+    BIT     7, H
+    JR      NZ, @FORCE_INTEGERS
 
-    ; -------------------------------------------------------------------------
-    ; DESPACHO Y RENDERIZADO
-    ; -------------------------------------------------------------------------
 @USE_LUT:
-    POP     DE                  ; Restauramos X original limpio en DE
-    POP     HL                  ; Restauramos Y original limpio en HL
-    CALL    lut_SCALE_GRAPHIC_POS   ; ◄--- LLAMADA A TU RUTINA LUT (Rango Seguro)
-    POP AF
-    RET                         ; Retorna al programa con HL y DE escalados por LUT
+    POP     DE
+    POP     HL
+    CALL    LUT_SCALE_GRAPHIC_POS
+    POP     AF
+    RET
 
 @FORCE_INTEGERS:
-    POP     DE                  ; Restauramos X original limpio en DE
-    POP     HL                  ; Restauramos Y original limpio en HL
-    CALL    calc_SCALE_GRAPHIC_POS ; ◄--- LLAMADA A TU RUTINA DE ENTEROS (Fallback)
-    POP AF
-    RET                         ; Retorna al programa con HL y DE escalados por Math
+    POP     DE
+    POP     HL
+    CALL    CALC_SCALE_GRAPHIC_POS
+    POP     AF
+    RET
 
+; ------------------------------------------------------------------------------
+; LUT_SCALE_GRAPHIC_POS: Escalado rápido mediante tablas precalculadas
+; ------------------------------------------------------------------------------
+LUT_SCALE_GRAPHIC_POS:
+    PUSH    BC
+    PUSH    HL
 
-lut_SCALE_GRAPHIC_POS:
-    PUSH BC                         ;STACK AF,BC
-    PUSH HL                         ;STACK AF,BC,HL
-
-    ;ARITHMETIC & LOGICAL OPERATORS:
-    ;All take two arguments, in HLH"L'C & DED'E"B.
-    ; Output in HLH'L'C
-    ; Subrutina para escalar un valor rango 1280 al ancho del viewport.
-    ;
-
-    LD      BC, (VDU_GVXW); Carga el ancho del viewport en BC
-	BIT 	7,D
-	JR      NZ,lut_DE_IS_NEGATIVE
-    RES     1,C
-	;tenemos que obtener el valor escalado de la tabla LUT
-lut_SCALE_DE:
-    LD      HL ,lut_scale_256
-    ADD     HL ,DE
-    LD      E,(HL)
-    BIT     1,B ;resolucion 512?
-    LD      D,0
-    JR      Z, lut_WIDTH256
-lut_WIDTH512:
+    LD      BC, (VDU_GVXW)      ; Cargar ancho físico en BC
+    BIT     7, D
+    JR      NZ, @DE_IS_NEGATIVE
+    RES     1, C
+@SCALE_DE:
+    LD      HL, lut_scale_256
+    ADD     HL, DE
+    LD      E, (HL)
+    BIT     1, B                ; ¿Resolución horizontal de 512 píxeles?
+    LD      D, 0
+    JR      Z, @WIDTH_256
     INC     HL
     INC     HL
-    LD      A,(HL) 
-    ADD     A,E
-    LD      E,A
-    LD      D,0 
+    LD      A, (HL)
+    ADD     A, E
+    LD      E, A
+    LD      D, 0
     RL      D
-lut_WIDTH256:  
-    BIT 1,C
-    JR Z,lut_SCALE_1024_TO_VIEPORT_HEIGHT
-    ld a, d         ; Cargar parte alta en A
-    cpl             ; Invertir todos los bits de A (Complemento a 1)
-    ld d, a         ; Guardar de vuelta en D
-    ld a, e         ; Cargar parte baja en A
-    cpl             ; Invertir todos los bits de A
-    ld e, a         ; Guardar de vuelta en E
-    inc de          ; Sumar 1 al registro de 16 bits (Complemento a 2)
-    JR lut_SCALE_1024_TO_VIEPORT_HEIGHT
-lut_DE_IS_NEGATIVE:
-   ; --- COMPLEMENTO A DOS DE DE ---
-    ld a, d         ; Cargar parte alta en A
-    cpl             ; Invertir todos los bits de A (Complemento a 1)
-    ld d, a         ; Guardar de vuelta en D
-    ld a, e         ; Cargar parte baja en A
-    cpl             ; Invertir todos los bits de A
-    ld e, a         ; Guardar de vuelta en E
-    inc de          ; Sumar 1 al registro de 16 bits (Complemento a 2)
-    SET  1,C
-    JR  lut_SCALE_DE
-    
+@WIDTH_256:
+    BIT     1, C
+    JR      Z, @SCALE_Y
+    CALL    CPL_DE
+    JR      @SCALE_Y
 
-lut_SCALE_1024_TO_VIEPORT_HEIGHT:
-    POP     HL            ; HL es la coordenada y de nuevo
-    PUSH    DE                  
-    LD      BC, (VDU_GVXH); Carga el alto del view port
-	BIT 	7,H
-	JR      NZ,lut_HL_IS_NEGATIVE
-    RES     1,C
+@DE_IS_NEGATIVE:
+    CALL    CPL_DE
+    SET     1, C
+    JR      @SCALE_DE
 
-lut_SCALE_HL:
-	;tenemos que obtener el valor escalado de la tabla LUT
-    ;212 es 11010100 y 192 11000000
-    BIT     2,C ;resolucion 212?
-    JR      Z, lut_HEIGTH_192
-    LD      DE ,lut_scale_212
-    JR      lut_SCALE_HEIGHT
-lut_HEIGTH_192:
-    LD      DE,lut_scale_192
-lut_SCALE_HEIGHT:
-    ADD     HL ,DE
-    LD      A,(HL)
-    LD      L,A
-    LD      H,0
-    BIT 1,C
-    JR Z,lut_END_SCALE
-    ld a, h         ; Cargar parte alta en A
-    cpl             ; Invertir todos los bits de A (Complemento a 1)
-    ld h, a         ; Guardar de vuelta en D
-    ld a, l         ; Cargar parte baja en A
-    cpl             ; Invertir todos los bits de A
-    ld l, a         ; Guardar de vuelta en E
-    inc hl          ; Sumar 1 al registro de 16 bits (Complemento a 2)
-    JR lut_END_SCALE
-lut_HL_IS_NEGATIVE:
-    ; --- COMPLEMENTO A DOS DE DE ---
-    ld a, h         ; Cargar parte alta en A
-    cpl             ; Invertir todos los bits de A (Complemento a 1)
-    ld h, a         ; Guardar de vuelta en D
-    ld a, l         ; Cargar parte baja en A
-    cpl             ; Invertir todos los bits de A
-    ld l, a         ; Guardar de vuelta en E
-    inc hl          ; Sumar 1 al registro de 16 bits (Complemento a 2)
-    SET  1,C
-    JR  lut_SCALE_HL
-lut_END_SCALE:
-    POP     DE            ; carga X escalado 
+@SCALE_Y:
+    POP     HL                  ; Recuperar Y original
+    PUSH    DE                  ; Guardar X ya escalada
+    LD      BC, (VDU_GVXH)      ; Cargar alto físico
+    BIT     7, H
+    JR      NZ, @HL_IS_NEGATIVE
+    RES     1, C
+@SCALE_HL:
+    BIT     2, C                ; Distinguir alto 212 (bit 2 = 1) vs 192 (bit 2 = 0)
+    JR      Z, @HEIGHT_192
+    LD      DE, lut_scale_212
+    JR      @DO_SCALE_Y
+@HEIGHT_192:
+    LD      DE, lut_scale_192
+@DO_SCALE_Y:
+    ADD     HL, DE
+    LD      L, (HL)
+    LD      H, 0
+    BIT     1, C
+    JR      Z, @END_SCALE
+    CALL    CPL_HL
+    JR      @END_SCALE
+
+@HL_IS_NEGATIVE:
+    CALL    CPL_HL
+    SET     1, C
+    JR      @SCALE_HL
+
+@END_SCALE:
+    POP     DE
     POP     BC
     RET
 
+; ------------------------------------------------------------------------------
+; CALC_SCALE_GRAPHIC_POS: Escalado exacto mediante multiplicación/división FPP
+; Usado automáticamente cuando las coordenadas exceden el rango de las LUT.
+; ------------------------------------------------------------------------------
+CALC_SCALE_GRAPHIC_POS:
+    PUSH    BC
+    PUSH    HL
 
-; CALC_SCALE_GRAPHIC_POS:cALCULATES PIXEL COORDS
-;   	  Inputs: DE = horizontal position (LEFT=0..1279)
-;                 HL = vertical position (bottom=0..1023)
-; 	  Destroys: AF D,E,H,L
-;
-calc_SCALE_GRAPHIC_POS:
-    PUSH BC                         ;STACK AF,BC
-    PUSH HL                         ;STACK AF,BC,HL
+    ; Escalar eje X: (X * VDU_GVXW) / 1280
+    LD      HL, (VDU_GVXW)
+    BIT     7, D
+    JR      NZ, @DE_IS_NEGATIVE
+    EXX
+    LD      DE, 0000H
+    JR      @DE_READY
+@DE_IS_NEGATIVE:
+    EXX
+    LD      DE, 0FFFFH
+@DE_READY:
+    LD      HL, 0000H
+    LD      BC, 0
+    LD      A, 10               ; FPP: Multiplicación entera
+    CALL    FPP
 
-    ;ARITHMETIC & LOGICAL OPERATORS:
-    ;All take two arguments, in HLH"L'C & DED'E"B.
-    ; Output in HLH'L'C
-    ; Subrutina para escalar un valor rango 1280 al ancho del viewport.
-    ;
-
-    LD      HL, (VDU_GVXW); Carga el primer entero en el registro HL (graphic viewport X width)
-
-	BIT 	7,D
-	JR      NZ,calc_DE_IS_NEGATIVE
-	EXX
-	LD      DE, 0000H  
-	JR 		calc_DE_IS_POSITIVE ; Pone a cero DE (bits 31 al 16 del nº entero de 32 bits)
-                 ; Cambia a los registros alternos HL' tiene el ancho del viewport     
-                          ; DE' contiene la porsicion x
-calc_DE_IS_NEGATIVE:
-    EXX  
-	LD 		DE, 0FFFFH
-calc_DE_IS_POSITIVE:	
-	;si es negativo debería poner a  ffff los bytes altos!
-	;LD 		DE,FFFFh
-
-	LD      HL, 0000H         ; Pone a cero HL (bits 31 al 16 del nº entero de 32 bits)
-    LD      BC,0          ; exponente tiene que ser 0 en ambos numeros	
-    LD	    A,10
-    CALL    FPP		  ;MULTIPLY          ; HLH'L' contiene la multiplicacion
-
-calc_DIVIDE_BY_1280:
-    EXX     
+    EXX
     LD      DE, 1280
     EXX
-    LD      DE, 0         ; Pone a cero DE (bits 31 al 16 del nº entero de 32 bits)
-                          ; Divisor está en DED'É'
-    LD      BC,0          ; exponente tiene que ser 0 en ambos numeros
-    LD	    A,1
-    CALL    FPP		  ;IBDIV         ; after the mul and div the number is 16 bits
+    LD      DE, 0
+    LD      BC, 0
+    LD      A, 1                ; FPP: División entera
+    CALL    FPP
     EXX
-    LD      DE,HL         ; carga H'L' en DE temporalmente
-   
+    LD      D, H
+    LD      E, L
 
-calc_SCALE_1024_TO_VIEPORT_HEIGHT:
-    POP     HL            ; HL es la coordenada y de nuevo
-    PUSH    DE                  
-    LD      DE, (VDU_GVXH); Carga el alto del view port
-	BIT 	7,H
-	JR      NZ,calc_HL_IS_NEGATIVE
-	EXX
-	LD      HL, 0000H  
-	JR 		calc_HL_IS_POSITIVE ; Pone a cero DE (bits 31 al 16 del nº entero de 32 bits)
-calc_HL_IS_NEGATIVE:
+    ; Escalar eje Y: (Y * VDU_GVXH) / 1060
+    POP     HL
+    PUSH    DE
+    LD      DE, (VDU_GVXH)
+    BIT     7, H
+    JR      NZ, @HL_IS_NEGATIVE
     EXX
-	LD 		HL, 0FFFFH
-calc_HL_IS_POSITIVE:	
-    LD      DE,0
-    LD	    A,10
-    CALL    FPP		      ;MULTIPLY
+    LD      HL, 0000H
+    JR      @HL_READY
+@HL_IS_NEGATIVE:
+    EXX
+    LD      HL, 0FFFFH
+@HL_READY:
+    LD      DE, 0
+    LD      A, 10               ; FPP: Multiplicación entera
+    CALL    FPP
 
-calc_DIVIDE_BY_1024:
     EXX
-    LD      DE, 1060    ;usamos 1060 en lugar de 1024 para que sea multiplo de 5
+    LD      DE, 1060            ; Múltiplo de 5 coherente con la escala de 212 líneas
     EXX
-    LD      DE, 0         ; Divisor está en DED'É'
-    LD      BC,0          ;exponente tiene que ser 0 en ambos numeros
-    LD      A,1
-    CALL    FPP		      ;IBDIV  after the mul and div the number is 16 bits
+    LD      DE, 0
+    LD      BC, 0
+    LD      A, 1                ; FPP: División entera
+    CALL    FPP
     EXX
-    POP     DE            ; carga X escalado 
+    POP     DE
     POP     BC
     RET
 
-
-
-
-
-;****************************SCROLL VIEWPORT***********************
-WRITE_VDP:
-	LD A,L
-	DI
-	OUT (VDP_CTRL_PORT),A
-	LD A,H
-	OUT (VDP_CTRL_PORT),A
-	EI
-	RET
-
+; ------------------------------------------------------------------------------
+; VSCROLL: Avanza una línea el registro de scroll vertical por hardware (R#23)
+; ------------------------------------------------------------------------------
 VSCROLL:
+    LD      A, (SCROLL_Y_POS)
+    INC     A
+    LD      (SCROLL_Y_POS), A
+    LD      L, A
+    LD      H, 97H              ; R#23 con bit 7 activo
+    CALL    WRITE_VDP_REG
+    XOR     A
+    LD      (GRPACY), A
+    RET
 
-	LD A,(SCROLL_Y_POS)
-	ADD A,1
-	LD (SCROLL_Y_POS),A
-	LD  L,A
-	LD  H,97H  ;R23 CON BIT 7 A 1 PARA ESCRIBIR
-	CALL WRITE_VDP
-	LD A,0
-	LD (GRPACY), A
-	RET
-
-
-CLS: PUSH IX
-	PUSH IY
-    LD	IX,00C3H             ;address of BIOS routine
-	LD     IY,(EXPTBL-1)       ;BIOS slot in iy
-	XOR  A
-	CALL   CALSLT              ;interslot call
-	POP IY
-	POP IX
-	RET
-;
+; ------------------------------------------------------------------------------
+; CLS: Borra la pantalla activa invocando la rutina CLS de la BIOS
+; ------------------------------------------------------------------------------
+CLS:
+    PUSH    IX
+    PUSH    IY
+    LD      IX, CLS_BIOS
+    LD      IY, (EXPTBL - 1)
+    XOR     A
+    CALL    CALSLT
+    POP     IY
+    POP     IX
+    RET
