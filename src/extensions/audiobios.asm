@@ -436,20 +436,26 @@ SKIP_SCC_READ:
 ;          +6..+7: duration (0 = silencia, 1..254 = 1/20s, -1/FFFFh = infinita)
 ; Salida:  A = 0, Carry = 0 si OK; A = 0FFh, Carry = 1 si error SCC
 ; ------------------------------------------------------------------------------
+SND_IS_NOISE:   DB      0                       ; 0 = Tono normal, 1 = Ruido (Canal 0)
 FUNC_BBC_SOUND:
                 POP     AF                      ; Limpia el PUSH AF del despachador
                 PUSH    HL                      ; Guarda puntero original a SCRAP
 
-                ; 1. Leer canal estilo BBC (+0): 1..3 -> AY (0..2), 4..8 -> SCC (3..7)
+                ; 1. Leer canal estilo BBC (+0): 0 -> Ruido (en Canal C), 1..3 -> AY, 4..8 -> SCC
+                XOR     A
+                LD      (SND_IS_NOISE), A       ; Por defecto: modo tono
                 LD      A, (HL)
                 AND     0Fh                     ; Ignora nibbles altos de control (&10 flush)
-                OR      A
-                JP      Z, SOUND_IGNORE_CH0     ; Canal 0 = ruido en BBC (ignorar por ahora)
+                OR      A                       ; ¿Canal == 0?
+                JR      NZ, BBC_NOT_NOISE
+                LD      A, 1
+                LD      (SND_IS_NOISE), A       ; Activa flag de ruido
+                LD      A, 3                    ; Reutiliza slot interno 2 (Canal C)
+BBC_NOT_NOISE:
                 DEC     A                       ; Convierte 1..8 -> 0..7
                 CP      NUM_CHANS
                 JP      NC, SOUND_IGNORE_CH0    ; Fuera de rango (> 8)
                 LD      (SND_CH), A
-
                 ; Desactivar canal en la ISR (duracion = 0) ANTES de tocar tablas/hardware.
                 ; Asi TICK_CHANNELS_P1 ignora este canal aunque salte H.TIMI a mitad.
                 LD      C, A
@@ -602,6 +608,11 @@ SOUND_IGNORE_CH0:
 SOUND_TO_AY:
                 PUSH    HL                      ; Conserva HL (SCRAP)
 
+                ; ¿Es canal 0 (Ruido)?
+                LD      A, (SND_IS_NOISE)
+                OR      A
+                JR      NZ, SOUND_TO_AY_NOISE
+
                 ; Calcular periodo de 12 bits del AY a partir de DE
                 LD      HL, 0300h
                 LD      A, D
@@ -623,7 +634,7 @@ AY_CALC_OK:
                 LD      HL, 0020h               ; Limite minimo de periodo
 
 AY_PERIOD_READY:
-                ; Guardar estado actual de IFF2 antes de DI para no abrir IRQ por error
+                ; Guardar estado actual de IFF2 antes de tocar registros
                 LD      A, I
                 PUSH    AF                      ; P/V = IFF2 actual
 
@@ -646,10 +657,10 @@ AY_PERIOD_READY:
                 AND     0Fh
                 CALL    WRITE_AY_REG
 
-                ; Habilitar tono del canal en registro 7 (bit ch a 0; conserva resto)
+                ; Registro 7: activar TONO del canal (bit=0) y desactivar RUIDO (bit+3=1)
                 LD      C, 7
                 CALL    READ_AY_REG
-                LD      E, A
+                LD      E, A                    ; E = valor actual de R#7
                 LD      A, (SND_CH)
                 LD      B, A
                 INC     B
@@ -660,22 +671,58 @@ AY_SHIFT_TONE:
                 RLCA
                 JR      AY_SHIFT_TONE
 AY_TONE_BIT_OK:
+                LD      D, A                    ; D = mascara de tono (01h, 02h o 04h)
                 CPL
-                AND     E
+                AND     E                       ; Bit de tono a 0 (activa tono)
+                LD      E, A
+                LD      A, D
+                RLCA
+                RLCA
+                RLCA                            ; Mascara de ruido (08h, 10h o 20h)
+                OR      E                       ; Bit de ruido a 1 (limpia ruido en este canal)
                 AND     0BFh                    ; MSX obligatorio: Bit 6 = 0 (Port A entrada)
                 OR      80h                     ; MSX obligatorio: Bit 7 = 1 (Port B salida)
                 CALL    WRITE_AY_REG
+                JR      AY_COMMIT_AND_EXIT
 
+; --- Rama de Ruido (Canal 0 -> salida Canal C del AY) ---
+SOUND_TO_AY_NOISE:
+                LD      A, I
+                PUSH    AF                      ; P/V = IFF2 actual (misma pila que rama tono)
+
+                ; 1. Periodo de ruido -> Registro 6 (0 = agudo, 31 = grave)
+                LD      C, 6
+                LD      A, E                    ; Byte bajo de pitch (DE)
+                AND     1Fh                     ; 5 bits (0..31)
+                CALL    WRITE_AY_REG
+
+                ; 2. Volumen inicial en Canal C -> Registro 10
+                LD      C, 10
+                LD      A, (SND_VOL)
+                AND     0Fh
+                CALL    WRITE_AY_REG
+
+                ; 3. Registro 7: activar Ruido C (bit 5=0) y desactivar Tono C (bit 2=1)
+                LD      C, 7
+                CALL    READ_AY_REG
+                AND     0DFh                    ; Bit 5 = 0 (Activa Ruido C)
+                OR      04h                     ; Bit 2 = 1 (Desactiva Tono C)
+                AND     0BFh                    ; MSX obligatorio: Bit 6 = 0
+                OR      80h                     ; MSX obligatorio: Bit 7 = 1
+                CALL    WRITE_AY_REG
+
+AY_COMMIT_AND_EXIT:
                 ; Activar cuenta atras para la ISR cargando CH_DUR_LO / CH_DUR_HI
                 CALL    COMMIT_CHANNEL_DUR
 
-                ; Restaurar EI unicamente si IFF2 estaba activo al entrar
+                ; Restaurar pila y salir
                 POP     AF
                 JP      PO, AY_EXIT_NO_EI
 AY_EXIT_NO_EI:
                 POP     HL
                 XOR     A
                 RET
+
 
 ; --- Enrutamiento a Konami SCC (canales internos 3..7 -> SCC 0..4) ---
 SOUND_TO_SCC:
