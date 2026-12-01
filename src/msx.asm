@@ -298,31 +298,178 @@ BDOS0:	PUSH	BC
 	POP	BC
 	RET
 
+VDU_FUNC_PRESENCE   EQU 0
+VDU_DRV_STATE:      DEFB 0FFH       ; FFh = no comprobado, 0 = ausente, 1 = presente
+
 BDOS:	
 	PUSH	IX
 	PUSH	IY
-	LD A,C    ;Is Write a char to the console char is E
-	CP 6
-	JR Z, VDU_CMD ;VDU WRITE OR READ
-	CP 2
-	JR Z, VDU_CMD_W ;VDU WRITE
+	LD	A,C         ; Is Write a char to the console (char in E)
+	CP	6
+	JR	Z, VDU_CMD  ; VDU WRITE OR READ
+	CP	2
+	JR	Z, VDU_CMD_W ; VDU WRITE
 BDOS_CALL:
 	CALL	CPM
 	POP	IY
 	POP	IX
 	RET
 VDU_CMD:
-	LD A,E          
-	CP 0FFH         ; if the byte is FF it is requesting for a key input
-	JR Z, BDOS_CALL
+	LD	A,E
+	CP	0FFH        ; if the byte is FF it is requesting for a key input
+	JR	Z, BDOS_CALL
 VDU_CMD_W:
-	LD   D, VDU_DEVICE_ID
-	LD   L, E
-	LD   E,1 		; CMD 1 WRITE TO VDU
-	CALL EXTBIO  
+	LD	A, (VDU_DRV_STATE)
+	CP	0FFH
+	CALL	Z, DETECT_VDU_DRIVER
+	OR	A
+	JR	Z, FB_VDU_OUT       ; Sin driver grafico -> subsistema minimo texto
+	LD	D, VDU_DEVICE_ID
+	LD	L, E
+	LD	E, 1                ; CMD 1 WRITE TO VDU
+	CALL	EXTBIO
 	POP	IY
-	POP IX 
+	POP	IX
 	RET
+
+; ------------------------------------------------------------------------------
+; DETECT_VDU_DRIVER: Comprueba una sola vez via EXTBIO si grx.lib esta cargado
+; Salida:   A = 1 si presente, 0 si ausente (preserva BC, DE, HL)
+; ------------------------------------------------------------------------------
+DETECT_VDU_DRIVER:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	D, VDU_DEVICE_ID
+	LD	E, VDU_FUNC_PRESENCE
+	XOR	A
+	CALL	EXTBIO
+	CP	VDU_DEVICE_ID
+	LD	A, 0
+	JR	NZ, @NO_VDU_DRV
+	INC	A
+@NO_VDU_DRV:
+	LD	(VDU_DRV_STATE), A
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+
+; ==============================================================================
+; SUBSISTEMA MINIMO DE TEXTO SIN DRIVER GRAFICO (FALLBACK MSX-DOS CONSOLE)
+; ==============================================================================
+FB_VDU_MODE:        DEFB 0          ; Comando VDU multi-byte activo
+FB_VDU_ARGC:        DEFB 0          ; Bytes de parametros pendientes
+FB_TAB_X:           DEFB 0          ; Parametro X para VDU 31 (TAB)
+
+; Longitud de parametros para VDU 0..31 (permite ignorar comandos graficos sin basura)
+FB_ARGC_TBL:
+	DEFB	0, 0, 0, 0, 0, 0, 0, 0      ; VDU 0..7
+	DEFB	0, 0, 0, 0, 0, 0, 0, 0      ; VDU 8..15
+	DEFB	0, 1, 2, 5, 0, 0, 1, 9      ; VDU 16..23
+	DEFB	8, 5, 0, 0, 4, 4, 0, 2      ; VDU 24..31
+
+FB_VDU_OUT:
+	; 1. Si hay parametros pendientes de un comando multi-byte, consumirlos
+	LD	A, (FB_VDU_ARGC)
+	OR	A
+	JR	Z, @FB_NEW_BYTE
+	DEC	A
+	LD	(FB_VDU_ARGC), A
+	LD	B, A                ; B = bytes restantes tras este
+	LD	A, (FB_VDU_MODE)
+	CP	31                  ; Solo procesamos parametros de VDU 31 (TAB x,y)
+	JR	NZ, @FB_RET_ZERO
+	LD	A, B
+	OR	A
+	JR	NZ, @FB_SAVE_TABX
+	; Segundo byte de VDU 31 (Y): posicionar cursor via BIOS POSIT (1-based)
+	LD	A, (FB_TAB_X)
+	INC	A
+	LD	H, A                ; H = X + 1
+	LD	A, E
+	INC	A
+	LD	L, A                ; L = Y + 1
+	LD	IX, POSIT
+	LD	IY, (EXPTBL - 1)
+	CALL	CALSLT
+	JR	@FB_RET_ZERO
+@FB_SAVE_TABX:
+	LD	A, E
+	LD	(FB_TAB_X), A
+	JR	@FB_RET_ZERO
+
+@FB_NEW_BYTE:
+	LD	A, E
+	CP	127                 ; DEL (borrado destructivo)
+	JR	Z, @FB_DEL
+	CP	32                  ; Caracter imprimible (32..255)
+	JR	NC, @FB_PRINT_CHAR
+
+	; Comprobar si el codigo de control (0..31) requiere parametros
+	LD	(FB_VDU_MODE), A
+	LD	L, A
+	LD	H, 0
+	LD	DE, FB_ARGC_TBL
+	ADD	HL, DE
+	LD	A, (HL)
+	LD	(FB_VDU_ARGC), A
+	OR	A
+	JR	NZ, @FB_RET_ZERO    ; Esperar parametros (p.ej. PLOT, GCOL, MODE, TAB)
+
+	; Codigos de control de 1 byte relevantes para consola de texto MSX-DOS
+	LD	A, (FB_VDU_MODE)
+	CP	7                   ; BEL
+	JR	Z, @FB_SEND_A
+	CP	8                   ; Cursor izquierda -> 1Dh
+	JR	Z, @FB_LEFT
+	CP	9                   ; Cursor derecha -> 1Ch
+	JR	Z, @FB_RIGHT
+	CP	10                  ; LF
+	JR	Z, @FB_SEND_A
+	CP	11                  ; Cursor arriba -> 1Eh
+	JR	Z, @FB_UP
+	CP	12                  ; CLS -> 0Ch
+	JR	Z, @FB_SEND_A
+	CP	13                  ; CR
+	JR	Z, @FB_SEND_A
+	CP	30                  ; HOME -> 0Bh
+	JR	Z, @FB_HOME
+	JR	@FB_RET_ZERO        ; Resto (VDU 0..6, 14..16, 20..21, 26..27): ignorar
+
+@FB_LEFT:
+	LD	A, 1DH
+	JR	@FB_SEND_A
+@FB_RIGHT:
+	LD	A, 1CH
+	JR	@FB_SEND_A
+@FB_UP:
+	LD	A, 1EH
+	JR	@FB_SEND_A
+@FB_HOME:
+	LD	A, 0BH
+@FB_SEND_A:
+	LD	E, A
+@FB_PRINT_CHAR:
+	LD	C, 02H              ; BDOS Console Output (seguro para 00h..FFh)
+	CALL	CPM
+@FB_RET_ZERO:
+	XOR	A
+	POP	IY
+	POP	IX
+	RET
+
+@FB_DEL:
+	LD	E, 08H
+	LD	C, 02H
+	CALL	CPM
+	LD	E, ' '
+	LD	C, 02H
+	CALL	CPM
+	LD	E, 08H
+	LD	C, 02H
+	CALL	CPM
+	JR	@FB_RET_ZERO
 
 
 
