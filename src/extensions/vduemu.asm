@@ -1,7 +1,7 @@
 ; ==============================================================================
 ; TITULO:   EMULADOR DE MAQUINA DE ESTADOS VDU (BBC BASIC PARA MSX-DOS 2)
 ; AUTOR:    COPYRIGHT (C) J.MARI-AGUIRRE 2025-2042
-; VERSION:  1.6 (Bloque C - Paralelogramo, VDU 20 Paleta y Bloque LMMM)
+; VERSION:  2.4 (Sprites hardware MSX2 via VDU 23,27/28/29 estilo Acorn)
 ; ==============================================================================
 
 ; --- Punto de entrada público invocado desde EXTBIO (grxextbios.asm) ---
@@ -33,24 +33,58 @@
     EXTERN  VDU_GVEY
     EXTERN  VDU_ORG_X
     EXTERN  VDU_ORG_Y
+    EXTERN  VDU_TVOX
+    EXTERN  VDU_TVOY
+    EXTERN  VDU_TVEX
+    EXTERN  VDU_TVEY
+    EXTERN  VDU_TVXW
+    EXTERN  VDU_TVXH
     EXTERN  PALETTE
 
 ; --- Primitivas de bajo nivel exportadas por vdpsub.asm ---
     EXTERN  VDP_PLOT_POINT
     EXTERN  VDP_READ_POINT
     EXTERN  VDP_DRAW_LINE
+    EXTERN  VDP_DRAW_STYLED_LINE
+    EXTERN  VDP_RESET_DOT_PATTERN
+    EXTERN  VDP_SET_DOT_PATTERN
     EXTERN  VDP_FILL_RECT
     EXTERN  VDP_OUTLINE_RECT
     EXTERN  VDP_FILL_TRIANGLE
     EXTERN  VDP_OUTLINE_TRIANGLE
     EXTERN  VDP_FILL_HLINE
+    EXTERN  VDP_FLOOD_FILL
     EXTERN  VDP_CLEAR_VIEWPORT
+    EXTERN  VDP_CLEAR_TEXT_WIN
+    EXTERN  VDP_SCROLL_TEXT_WIN
+    EXTERN  VDP_CLEAR_CHAR_CELL
+    EXTERN  VDP_INIT_CURSOR
+    EXTERN  VDP_SET_CURSOR_POS
+    EXTERN  VDP_HIDE_CURSOR
+    EXTERN  VDP_SET_CURSOR_COLOR
+    EXTERN  VDP_SPR_SELECT
+    EXTERN  VDP_SPR_MODE
+    EXTERN  VDP_SPR_SET_PAT
+    EXTERN  VDP_SPR_SHOW
+    EXTERN  VDP_SPR_HIDE
+    EXTERN  VDP_SPR_MOVE_ABS
+    EXTERN  VDP_SPR_MOVE_REL
+    EXTERN  VDP_SPR_LOAD_PAT
+    EXTERN  VDP_SPR_LOAD_COL
+    EXTERN  VDP_RESET_UDGS
+    EXTERN  VDP_DEFINE_UDG
+    EXTERN  VDP_IS_UDG_DEFINED
+    EXTERN  VDP_DRAW_UDG
     EXTERN  VDP_OUTLINE_ELLIPSE
     EXTERN  VDP_FILL_ELLIPSE
     EXTERN  VDP_COPY_BLOCK
     EXTERN  RESET_DEFAULT_PALETTE
+    EXTERN  VDP_DRAW_ARC
+    EXTERN  VDP_FILL_SEGMENT
+    EXTERN  VDP_FILL_SECTOR
     EXTERN  SCALE_GRAPHIC_POS
     EXTERN  PCSR
+    EXTERN  SCALE_TEXT_POS
     EXTERN  VSCROLL
     EXTERN  CLS
     EXTERN  CPL_HL
@@ -79,6 +113,7 @@ EXPTBL              EQU 0FCC1H      ; Slot de la ROM BIOS principal
 CALSLT              EQU 001CH       ; Llamada inter-slot a la ROM BIOS
 CHGMOD              EQU 005FH       ; Cambiar modo de pantalla (A = modo)
 GRPPRT              EQU 008DH       ; Imprimir carácter sobre pantalla gráfica
+LOGOPR              EQU 0FB02H      ; Operación lógica de GRPPRT (8 = TIMP)
 
 CPM                 EQU 0005H       ; Entrada a funciones BDOS (MSX-DOS)
 BDOS_CONSOLE_OUTPUT EQU 02H         ; Función BDOS: salida por consola
@@ -109,6 +144,15 @@ GCOL_BG_ACTION:     DEFB 00H        ; Acción lógica de fondo (0..4)
 ; --- Coordenadas destino actuales durante la ejecución de VDU 25 (PLOT) ---
 PLOT_CUR_X:         DEFW 0000H
 PLOT_CUR_Y:         DEFW 0000H
+
+
+; --- Estado del cursor de texto y modo VDU 4 / VDU 5 ---
+VDU_VDU5_MODE:      DEFB 00H        ; 0 = VDU 4 (cursor texto), 1 = VDU 5 (cursor gráfico)
+TXT_CUR_X:          DEFB 00H        ; Columna actual del cursor de texto (absoluta)
+TXT_CUR_Y:          DEFB 00H        ; Fila actual del cursor de texto (absoluta)
+VDU_CUR_VISIBLE:    DEFB 01H        ; 1 = cursor visible (VDU 23,1,1), 0 = oculto
+VDU_DISABLED:       DEFB 00H        ; 1 = salida VDU deshabilitada (VDU 21..VDU 6)
+VDU_LITERAL:        DEFB 00H        ; 1 = imprimir siguiente byte literal (VDU 27)
 
 ; --- Variables temporales para VDU 24 (definición de ventana gráfica) ---
 WIN_X1:             DEFW 0000H
@@ -141,7 +185,7 @@ VDU_ARGC_LIST:
     DEFB 0          ; VDU 20 - Restaurar colores y paleta por defecto
     DEFB 0          ; VDU 21 - Deshabilitar salida VDU hasta recibir VDU 6
     DEFB 1          ; VDU 22 - Cambiar modo de pantalla (MODE n)
-    DEFB 1          ; VDU 23 - Redefinir caracteres / control de cursor
+    DEFB 9          ; VDU 23 - Redefinir caracteres / control de cursor (9 bytes)
     DEFB 8          ; VDU 24 - Definir ventana gráfica (4 palabras)
     DEFB 5          ; VDU 25 - Comando gráfico PLOT k, x, y (1 byte + 2 palabras)
     DEFB 0          ; VDU 26 - Restaurar ventanas de texto y gráficos por defecto
@@ -193,27 +237,27 @@ VDU_SUBR_LIST:
 PLOT_GROUP_TABLE:
     DEFW PLOT_GRP_LINE          ; 00 (000..007): Línea sólida (ambos extremos)
     DEFW PLOT_GRP_LINE          ; 01 (008..015): Línea sólida sin último punto
-    DEFW PLOT_GRP_LINE          ; 02 (016..023): Línea punteada (pendiente -> sólida)
+    DEFW PLOT_GRP_LINE          ; 02 (016..023): Línea punteada (ambos extremos)
     DEFW PLOT_GRP_LINE          ; 03 (024..031): Línea punteada sin último punto
     DEFW PLOT_GRP_LINE          ; 04 (032..039): Línea sólida sin primer punto
     DEFW PLOT_GRP_LINE          ; 05 (040..047): Línea sólida sin ambos extremos
     DEFW PLOT_GRP_LINE          ; 06 (048..055): Línea punteada sin primer punto
     DEFW PLOT_GRP_LINE          ; 07 (056..063): Línea punteada sin ambos extremos
     DEFW PLOT_GRP_POINT         ; 08 (064..071): Punto individual (PSET)
-    DEFW PLOT_GRP_HLINE         ; 09 (072..079): Relleno horizontal hasta no-fondo
+    DEFW PLOT_GRP_HLINE_NBG     ; 09 (072..079): Relleno horizontal hasta no-fondo
     DEFW PLOT_GRP_TRI_FILL      ; 10 (080..087): Triángulo relleno
-    DEFW PLOT_GRP_NOP           ; 11 (088..095): Relleno horizontal der. hasta fondo
+    DEFW PLOT_GRP_HLINE_RBG     ; 11 (088..095): Relleno horizontal der. hasta fondo
     DEFW PLOT_GRP_RECT_FILL     ; 12 (096..103): Rectángulo relleno
-    DEFW PLOT_GRP_NOP           ; 13 (104..111): Relleno horizontal hasta primer plano
+    DEFW PLOT_GRP_HLINE_FG      ; 13 (104..111): Relleno horizontal hasta primer plano
     DEFW PLOT_GRP_PARA_FILL     ; 14 (112..119): Paralelogramo relleno
-    DEFW PLOT_GRP_NOP           ; 15 (120..127): Relleno horizontal der. hasta no-FG
-    DEFW PLOT_GRP_NOP           ; 16 (128..135): Flood fill hasta no-fondo (129=POINT)
-    DEFW PLOT_GRP_NOP           ; 17 (136..143): Flood fill hasta primer plano
+    DEFW PLOT_GRP_HLINE_RNFG    ; 15 (120..127): Relleno horizontal der. hasta no-FG
+    DEFW PLOT_GRP_FLOOD_BG      ; 16 (128..135): Flood fill hasta no-fondo (129=POINT)
+    DEFW PLOT_GRP_FLOOD_FG      ; 17 (136..143): Flood fill hasta primer plano
     DEFW PLOT_GRP_CIRC_OUTLINE  ; 18 (144..151): Círculo hueco
     DEFW PLOT_GRP_CIRC_FILL     ; 19 (152..159): Círculo relleno
-    DEFW PLOT_GRP_NOP           ; 20 (160..167): Arco circular
-    DEFW PLOT_GRP_NOP           ; 21 (168..175): Segmento circular relleno
-    DEFW PLOT_GRP_NOP           ; 22 (176..183): Sector circular relleno
+    DEFW PLOT_GRP_ARC           ; 20 (160..167): Arco circular
+    DEFW PLOT_GRP_SEGMENT       ; 21 (168..175): Segmento circular relleno
+    DEFW PLOT_GRP_SECTOR        ; 22 (176..183): Sector circular relleno
     DEFW PLOT_GRP_BLOCK         ; 23 (184..191): Copia/movimiento de bloque
     DEFW PLOT_GRP_ELP_OUTLINE   ; 24 (192..199): Elipse hueca
     DEFW PLOT_GRP_ELP_FILL      ; 25 (200..207): Elipse rellena
@@ -235,11 +279,36 @@ PLOT_GROUP_TABLE:
 ; Salida:   A = Valor de retorno opcional (usado por lectura de píxel en POINT)
 ; ------------------------------------------------------------------------------
 VDU_CMD_W:
-    LD      A, (VDU_ARGC)       ; ¿Estamos esperando parámetros de un comando activo?
+    ; 1. Comprobar si la salida VDU está deshabilitada (VDU 21): solo VDU 6 reactiva
+    LD      A, (VDU_DISABLED)
+    OR      A
+    JR      Z, @VDU_ENABLED
+    LD      A, E
+    CP      6
+    RET     NZ
+    XOR     A
+    LD      (VDU_DISABLED), A
+    LD      (VDU_ARGC), A
+    RET
+
+@VDU_ENABLED:
+    ; 2. ¿Estamos esperando parámetros de un comando activo?
+    LD      A, (VDU_ARGC)
     OR      A
     JR      NZ, VDU_READ_PARAMS_MODE
 
+    ; 3. ¿El byte anterior fue VDU 27 (enviar siguiente carácter sin interpretar)?
+    LD      A, (VDU_LITERAL)
+    OR      A
+    JR      Z, @NOT_LITERAL
+    XOR     A
+    LD      (VDU_LITERAL), A
+    JP      GOSWRCH
+
+@NOT_LITERAL:
     LD      A, E
+    CP      127                 ; VDU 127 = DEL (borrado destructivo)
+    JP      Z, VDU127
     CP      32                  ; Si el código es >= 32, es un carácter imprimible
     JP      NC, GOSWRCH
 
@@ -312,16 +381,33 @@ VDU0:
 VDU1:
 VDU2:
 VDU3:
-VDU4:
-VDU5:
 VDU6:
     RET
+
+; ------------------------------------------------------------------------------
+; VDU 4: Escribir texto en el cursor de texto (modo normal)
+; ------------------------------------------------------------------------------
+VDU4:
+    XOR     A
+    LD      (VDU_VDU5_MODE), A
+    JP      UPDATE_TEXT_CURSOR
+
+; ------------------------------------------------------------------------------
+; VDU 5: Escribir texto en el cursor gráfico (modo gráfico)
+; ------------------------------------------------------------------------------
+VDU5:
+    LD      A, (SCRMOD)
+    CP      2
+    RET     C                   ; En modos de texto puro (0 y 1) ignorar VDU 5
+    LD      A, 1
+    LD      (VDU_VDU5_MODE), A
+    JP      VDP_HIDE_CURSOR
 
 VDU7:
     LD      E, BEL
     LD      C, BDOS_CONSOLE_OUTPUT
     LD      B, 0
-    JP      GOSWRCH
+    JP      CPM
 
 ; ------------------------------------------------------------------------------
 ; VDU 8: Mover cursor un carácter a la izquierda
@@ -330,20 +416,44 @@ VDU8:
     LD      A, (SCRMOD)
     CP      2
     JR      C, @TXT_MODE
+    LD      A, (VDU_VDU5_MODE)
+    OR      A
+    JR      NZ, @V5_LEFT
+
+    ; VDU 4 en modo gráfico: retroceder columna dentro del viewport de texto
+    LD      A, (TXT_CUR_X)
+    LD      HL, VDU_TVOX
+    CP      (HL)
+    JR      Z, @WRAP_UP_LEFT
+    DEC     A
+    LD      (TXT_CUR_X), A
+    JP      UPDATE_TEXT_CURSOR
+@WRAP_UP_LEFT:
+    LD      A, (VDU_TVEX)
+    LD      (TXT_CUR_X), A
+    LD      A, (TXT_CUR_Y)
+    LD      HL, VDU_TVOY
+    CP      (HL)
+    JP      Z, UPDATE_TEXT_CURSOR
+    DEC     A
+    LD      (TXT_CUR_Y), A
+    JP      UPDATE_TEXT_CURSOR
+
+@V5_LEFT:
     CALL    GET_CHAR_WIDTH
     LD      E, A
     LD      D, 0
     LD      HL, (GRPACX)
     OR      A
     SBC     HL, DE
-    RET     C                   ; No retroceder por debajo de X = 0
     LD      (GRPACX), HL
     RET
+
 @TXT_MODE:
     LD      E, CLF
     LD      C, BDOS_CONSOLE_OUTPUT
     LD      B, 0
-    JP      GOSWRCH
+    JP      CPM
 
 ; ------------------------------------------------------------------------------
 ; VDU 9: Mover cursor un carácter a la derecha
@@ -352,6 +462,24 @@ VDU9:
     LD      A, (SCRMOD)
     CP      2
     JR      C, @TXT_MODE
+    LD      A, (VDU_VDU5_MODE)
+    OR      A
+    JR      NZ, @V5_RIGHT
+
+    ; VDU 4 en modo gráfico: avanzar columna dentro del viewport de texto
+    LD      A, (TXT_CUR_X)
+    LD      HL, VDU_TVEX
+    CP      (HL)
+    JR      NC, @WRAP_NEXT_LINE
+    INC     A
+    LD      (TXT_CUR_X), A
+    JP      UPDATE_TEXT_CURSOR
+@WRAP_NEXT_LINE:
+    LD      A, (VDU_TVOX)
+    LD      (TXT_CUR_X), A
+    JP      VDU10
+
+@V5_RIGHT:
     CALL    GET_CHAR_WIDTH
     LD      E, A
     LD      D, 0
@@ -359,17 +487,48 @@ VDU9:
     ADD     HL, DE
     LD      (GRPACX), HL
     RET
+
 @TXT_MODE:
     LD      E, CRG
     LD      C, BDOS_CONSOLE_OUTPUT
     LD      B, 0
-    JP      GOSWRCH
+    JP      CPM
 
+; ------------------------------------------------------------------------------
+; VDU 10: Bajar cursor una línea (LF) con scroll de ventana en modo gráfico
+; ------------------------------------------------------------------------------
 VDU10:
+    LD      A, (SCRMOD)
+    CP      2
+    JR      C, @TXT_MODE
+    LD      A, (VDU_VDU5_MODE)
+    OR      A
+    JR      NZ, @V5_DOWN
+
+    ; VDU 4 en modo gráfico: bajar fila o hacer scroll del viewport de texto
+    LD      A, (TXT_CUR_Y)
+    LD      HL, VDU_TVEY
+    CP      (HL)
+    JR      NC, @DO_SCROLL
+    INC     A
+    LD      (TXT_CUR_Y), A
+    JP      UPDATE_TEXT_CURSOR
+@DO_SCROLL:
+    CALL    VDP_SCROLL_TEXT_WIN
+    JP      UPDATE_TEXT_CURSOR
+
+@V5_DOWN:
+    LD      HL, (GRPACY)
+    LD      DE, 8
+    ADD     HL, DE
+    LD      (GRPACY), HL
+    RET
+
+@TXT_MODE:
     LD      E, LF
     LD      C, BDOS_CONSOLE_OUTPUT
     LD      B, 0
-    JP      GOSWRCH
+    JP      CPM
 
 ; ------------------------------------------------------------------------------
 ; VDU 11: Subir cursor una línea (8 píxeles)
@@ -378,26 +537,81 @@ VDU11:
     LD      A, (SCRMOD)
     CP      2
     JR      C, @TXT_MODE
+    LD      A, (VDU_VDU5_MODE)
+    OR      A
+    JR      NZ, @V5_UP
+
+    ; VDU 4 en modo gráfico
+    LD      A, (TXT_CUR_Y)
+    LD      HL, VDU_TVOY
+    CP      (HL)
+    RET     Z
+    DEC     A
+    LD      (TXT_CUR_Y), A
+    JP      UPDATE_TEXT_CURSOR
+
+@V5_UP:
     LD      HL, (GRPACY)
     LD      DE, 8
     OR      A
     SBC     HL, DE
-    RET     C                   ; No subir por encima de Y = 0
     LD      (GRPACY), HL
     RET
+
 @TXT_MODE:
     LD      E, CUP
     LD      C, BDOS_CONSOLE_OUTPUT
     LD      B, 0
-    JP      GOSWRCH
+    JP      CPM
 
+; ------------------------------------------------------------------------------
+; VDU 12: Borrar ventana de texto (CLS) y llevar cursor a Home
+;   En modo VDU 5: borra la ventana gráfica (CLG) y lleva cursor a (GVOX, GVOY)
+; ------------------------------------------------------------------------------
 VDU12:
-    JP      CLS
+    LD      A, (SCRMOD)
+    CP      2
+    JR      C, @CLS_TEXT_BIOS
+    LD      A, (VDU_VDU5_MODE)
+    OR      A
+    JR      NZ, @CLS_VDU5
 
+    ; VDU 4 en modo gráfico: limpiar viewport de texto y hacer Home
+    CALL    VDP_CLEAR_TEXT_WIN
+    JP      VDU30
+
+@CLS_VDU5:
+    CALL    VDU16
+    JP      VDU30
+
+@CLS_TEXT_BIOS:
+    CALL    CLS
+    JP      VDU30
+
+; ------------------------------------------------------------------------------
+; VDU 13: Retorno de carro (CR) al borde izquierdo de la ventana activa
+; ------------------------------------------------------------------------------
 VDU13:
+    LD      A, (SCRMOD)
+    CP      2
+    JR      C, @TXT_MODE
+    LD      A, (VDU_VDU5_MODE)
+    OR      A
+    JR      NZ, @V5_CR
+
+    LD      A, (VDU_TVOX)
+    LD      (TXT_CUR_X), A
+    JP      UPDATE_TEXT_CURSOR
+
+@V5_CR:
+    LD      HL, (VDU_GVOX)
+    LD      (GRPACX), HL
+    RET
+
+@TXT_MODE:
     LD      E, CR
     LD      C, BDOS_CONSOLE_OUTPUT
-    JP      GOSWRCH
+    JP      CPM
 
 VDU14:
 VDU15:
@@ -456,6 +670,7 @@ VDU17:
 
     ; Bit 7 = 0 -> Actualizar solo primer plano (FORCLR)
     LD      (FORCLR), A
+    CALL    VDP_SET_CURSOR_COLOR
     JR      @UPDATE_VDP_R7
 
 @SET_BG:
@@ -628,6 +843,8 @@ VDU20:
     JP      SET_TEXT_COLORS
 
 VDU21:
+    LD      A, 1
+    LD      (VDU_DISABLED), A
     RET
 
 ; ------------------------------------------------------------------------------
@@ -724,12 +941,169 @@ VDU22:
     LD      (HL), 32
 
 @CALL_CHGMOD:
+    PUSH    AF
+    CALL    RESET_TEXT_WINDOW_FOR_MODE
+    POP     AF
     LD      IY, (EXPTBL - 1)
     LD      IX, CHGMOD
-    JP      CALSLT
+    CALL    CALSLT
+    LD      A, (BAKCLR)
+    LD      (GCOL_BG_COLOR), A
+    LD      A, 1
+    LD      (VDU_CUR_VISIBLE), A
+    CALL    VDP_RESET_UDGS
+    CALL    VDP_RESET_DOT_PATTERN
+    CALL    VDP_INIT_CURSOR
+    JP      UPDATE_TEXT_CURSOR
 
-VDU23:
+; Inicializa dimensiones máximas y viewport de texto según el modo en VDU_ARGV
+RESET_TEXT_WINDOW_FOR_MODE:
+    XOR     A
+    LD      (VDU_VDU5_MODE), A
+    LD      (VDU_TVOX), A
+    LD      (VDU_TVOY), A
+    LD      (TXT_CUR_X), A
+    LD      (TXT_CUR_Y), A
+    LD      A, (VDU_ARGV)       ; Modo solicitado en VDU 22
+    CP      0
+    JR      Z, @TW_40x24
+    CP      1
+    JR      Z, @TW_80x24
+    CP      2
+    JR      Z, @TW_32x24
+    CP      6
+    JR      Z, @TW_80x26
+    CP      7
+    JR      Z, @TW_80x26
+    ; Modos 4, 5, 8 (256 x 212): 32 x 26
+    LD      B, 32
+    LD      C, 26
+    JR      @STORE_TW
+@TW_40x24:
+    LD      B, 40
+    LD      C, 24
+    JR      @STORE_TW
+@TW_80x24:
+    LD      B, 80
+    LD      C, 24
+    JR      @STORE_TW
+@TW_32x24:
+    LD      B, 32
+    LD      C, 24
+    JR      @STORE_TW
+@TW_80x26:
+    LD      B, 80
+    LD      C, 26
+@STORE_TW:
+    LD      A, B
+    LD      (VDU_TVXW), A
+    DEC     A
+    LD      (VDU_TVEX), A
+    LD      A, C
+    LD      (VDU_TVXH), A
+    DEC     A
+    LD      (VDU_TVEY), A
     RET
+
+
+; ------------------------------------------------------------------------------
+; VDU 23: Comandos de control (subcomando 1 = mostrar/ocultar cursor de texto)
+;   VDU 23, 1, 0;0;0;0; -> Ocultar cursor
+;   VDU 23, 1, 1;0;0;0; -> Mostrar cursor
+;   Orden inverso en VDU_ARGV: +8 = subcomando, +7 = parámetro 1
+; ------------------------------------------------------------------------------
+VDU23:
+    LD      A, (VDU_ARGV + 8)
+    CP      1
+    JP      Z, @VDU23_CURSOR
+    CP      6
+    JP      Z, @VDU23_DOT_PAT
+    CP      27
+    JR      Z, @VDU23_SPRITE
+    CP      28
+    JR      Z, @VDU23_SPR_PAT
+    CP      29
+    JR      Z, @VDU23_SPR_COL
+    CP      224
+    RET     C                   ; Subcomandos 1, 6, 27..29 y UDGs 224..255
+    LD      HL, VDU_ARGV + 7    ; b1..b8 en orden inverso (+7..+0)
+    JP      VDP_DEFINE_UDG
+
+@VDU23_SPR_PAT:
+    LD      HL, VDU_ARGV + 7
+    JP      VDP_SPR_LOAD_PAT
+
+@VDU23_SPR_COL:
+    LD      HL, VDU_ARGV + 7
+    JP      VDP_SPR_LOAD_COL
+
+@VDU23_SPRITE:
+    LD      A, (VDU_ARGV + 7)   ; Subcomando sprite (4, 7, 10, 11, 12, 13, 14)
+    CP      4
+    JR      Z, @SPR_CMD_SEL
+    CP      7
+    JR      Z, @SPR_CMD_MODE
+    CP      10
+    JR      Z, @SPR_CMD_PAT
+    CP      11
+    JP      Z, VDP_SPR_SHOW
+    CP      12
+    JP      Z, VDP_SPR_HIDE
+    CP      13
+    JR      Z, @SPR_CMD_ABS
+    CP      14
+    JR      Z, @SPR_CMD_REL
+    RET
+
+@SPR_CMD_SEL:
+    LD      A, (VDU_ARGV + 6)
+    JP      VDP_SPR_SELECT
+
+@SPR_CMD_MODE:
+    LD      A, (VDU_ARGV + 6)
+    JP      VDP_SPR_MODE
+
+@SPR_CMD_PAT:
+    LD      A, (VDU_ARGV + 6)
+    JP      VDP_SPR_SET_PAT
+
+@SPR_CMD_ABS:
+    LD      A, (VDU_ARGV + 5)
+    LD      D, A
+    LD      A, (VDU_ARGV + 6)
+    LD      E, A                ; DE = X lógica
+    LD      A, (VDU_ARGV + 3)
+    LD      H, A
+    LD      A, (VDU_ARGV + 4)
+    LD      L, A                ; HL = Y lógica
+    CALL    LOGICAL_TO_SCREEN
+    JP      VDP_SPR_MOVE_ABS
+
+@SPR_CMD_REL:
+    LD      A, (VDU_ARGV + 5)
+    LD      D, A
+    LD      A, (VDU_ARGV + 6)
+    LD      E, A                ; DE = dx lógico
+    LD      A, (VDU_ARGV + 3)
+    LD      H, A
+    LD      A, (VDU_ARGV + 4)
+    LD      L, A                ; HL = dy lógico
+    CALL    SCALE_GRAPHIC_POS
+    CALL    CPL_HL              ; Invertir dy para eje Y de pantalla MSX
+    JP      VDP_SPR_MOVE_REL
+
+@VDU23_DOT_PAT:
+    LD      HL, VDU_ARGV + 7    ; b1..b8 en orden inverso (+7..+0)
+    JP      VDP_SET_DOT_PATTERN
+
+@VDU23_CURSOR:
+    LD      A, (VDU_ARGV + 7)
+    OR      A
+    JR      Z, @CUR_OFF
+    LD      A, 1
+@CUR_OFF:
+    LD      (VDU_CUR_VISIBLE), A
+    JP      UPDATE_TEXT_CURSOR
 
 ; ------------------------------------------------------------------------------
 ; VDU 24: Definir ventana gráfica (VDU 24, left; bottom; right; top;)
@@ -1006,7 +1380,7 @@ VDU25:
 PLOT_GRP_NOP:
     RET
 
-; --- Grupos 0..7 (0..63): Trazado de línea recortada ---
+; --- Grupos 0..7 (0..63): Trazado de línea sólida/punteada y extremos ---
 PLOT_GRP_LINE:
     LD      HL, (GRPACX)
     LD      (START_X), HL
@@ -1016,7 +1390,8 @@ PLOT_GRP_LINE:
     LD      (END_X), HL
     LD      HL, (PLOT_CUR_Y)
     LD      (END_Y), HL
-    JP      VDP_DRAW_LINE
+    LD      A, (VDU_ARGV + 4)   ; A = código PLOT k (bits 3..5 = estilo)
+    JP      VDP_DRAW_STYLED_LINE
 
 ; --- Grupo 8 (64..71): Punto individual ---
 PLOT_GRP_POINT:
@@ -1026,8 +1401,35 @@ PLOT_GRP_POINT:
     LD      (END_Y), HL
     JP      VDP_PLOT_POINT
 
-; --- Grupo 9 (72..79): Relleno horizontal hasta no-fondo ---
-PLOT_GRP_HLINE:
+; --- Grupos 9, 11, 13 y 15 (72..127): Rellenos horizontales vía SRCH ---
+; Grupo 9 (72..79): Izquierda y derecha hasta no-fondo (A = 01h, B = BG)
+PLOT_GRP_HLINE_NBG:
+    LD      A, (GCOL_BG_COLOR)
+    LD      B, A
+    LD      A, 01H
+    JR      PLOT_HLINE_EXEC
+
+; Grupo 11 (88..95): Solo derecha hasta fondo (A = 02h, B = BG)
+PLOT_GRP_HLINE_RBG:
+    LD      A, (GCOL_BG_COLOR)
+    LD      B, A
+    LD      A, 02H
+    JR      PLOT_HLINE_EXEC
+
+; Grupo 13 (104..111): Izquierda y derecha hasta primer plano (A = 00h, B = FG)
+PLOT_GRP_HLINE_FG:
+    LD      A, (GCOL_FG_COLOR)
+    LD      B, A
+    XOR     A
+    JR      PLOT_HLINE_EXEC
+
+; Grupo 15 (120..127): Solo derecha hasta no-primer plano (A = 03h, B = FG)
+PLOT_GRP_HLINE_RNFG:
+    LD      A, (GCOL_FG_COLOR)
+    LD      B, A
+    LD      A, 03H
+
+PLOT_HLINE_EXEC:
     LD      HL, (PLOT_CUR_X)
     LD      (START_X), HL
     LD      HL, (PLOT_CUR_Y)
@@ -1139,6 +1541,27 @@ PLOT_GRP_BLOCK:
     LD      (END_Y), HL
     JP      VDP_FILL_RECT
 
+
+; --- Grupo 16 (128..135): Flood fill hasta no-fondo (129 reservado a POINT) ---
+PLOT_GRP_FLOOD_BG:
+    LD      HL, (PLOT_CUR_X)
+    LD      (START_X), HL
+    LD      HL, (PLOT_CUR_Y)
+    LD      (START_Y), HL
+    LD      A, (GCOL_BG_COLOR)
+    LD      B, A
+    XOR     A                   ; Modo 0: rellenar sobre fondo
+    JP      VDP_FLOOD_FILL
+
+; --- Grupo 17 (136..143): Flood fill hasta primer plano (borde == COLOR) ---
+PLOT_GRP_FLOOD_FG:
+    LD      HL, (PLOT_CUR_X)
+    LD      (START_X), HL
+    LD      HL, (PLOT_CUR_Y)
+    LD      (START_Y), HL
+    LD      A, 1                ; Modo 1: rellenar hasta borde COLOR
+    JP      VDP_FLOOD_FILL
+
 ; --- Grupo 18 (144..151): Círculo hueco (centro = GRPACX/Y, borde = PLOT_CUR) ---
 PLOT_GRP_CIRC_OUTLINE:
     CALL    SETUP_CIRCLE_PARAMS
@@ -1216,6 +1639,22 @@ SETUP_CIRCLE_PARAMS:
     LD      (ELP_RX), HL
     RET
 
+
+; --- Grupo 20 (160..167): Arco circular hueco (P0=centro, P1=inicio, P2=fin) ---
+PLOT_GRP_ARC:
+    CALL    LOAD_TRIANGLE_VERTICES
+    JP      VDP_DRAW_ARC
+
+; --- Grupo 21 (168..175): Segmento circular relleno (P0=centro, P1=inicio, P2=fin) ---
+PLOT_GRP_SEGMENT:
+    CALL    LOAD_TRIANGLE_VERTICES
+    JP      VDP_FILL_SEGMENT
+
+; --- Grupo 22 (176..183): Sector circular relleno (P0=centro, P1=inicio, P2=fin) ---
+PLOT_GRP_SECTOR:
+    CALL    LOAD_TRIANGLE_VERTICES
+    JP      VDP_FILL_SECTOR
+
 ; --- Grupo 24 (192..199): Elipse hueca (P0=centro, P1=eje X, P2=eje Y) ---
 PLOT_GRP_ELP_OUTLINE:
     CALL    SETUP_ELLIPSE_PARAMS
@@ -1272,6 +1711,7 @@ PLOT_GRP_RECT_OUTLINE:
 ; VDU 26: Restaurar ventana gráfica, origen y cursor gráfico por defecto
 ; ------------------------------------------------------------------------------
 VDU26:
+    ; 1. Restaurar ventana gráfica, origen y cursor gráfico
     LD      HL, 0
     LD      (VDU_GVOX), HL
     LD      (VDU_GVOY), HL
@@ -1289,11 +1729,78 @@ VDU26:
     LD      (VDU_GVEY), HL
     LD      (GRPACY), HL        ; Cursor gráfico en (0, 0) lógico
     LD      (GYPOSH), HL
-    RET
+
+    CALL    VDP_RESET_DOT_PATTERN
+
+    ; 2. Restaurar ventana de texto y modo VDU 4
+    XOR     A
+    LD      (VDU_VDU5_MODE), A
+    LD      (VDU_TVOX), A
+    LD      (VDU_TVOY), A
+    LD      (TXT_CUR_X), A
+    LD      (TXT_CUR_Y), A
+
+    LD      A, (VDU_TVXW)
+    DEC     A
+    LD      (VDU_TVEX), A
+    LD      A, (VDU_TVXH)
+    DEC     A
+    LD      (VDU_TVEY), A
+
+    ; Actualizar sprite cursor en modo gráfico o cursor BIOS en modo texto
+    LD      A, (SCRMOD)
+    CP      2
+    JP      NC, UPDATE_TEXT_CURSOR
+    LD      DE, 0
+    LD      HL, 0
+    JP      PCSR
 
 VDU27:
-VDU28:
+    LD      A, 1
+    LD      (VDU_LITERAL), A
     RET
+
+; ------------------------------------------------------------------------------
+; VDU 28: Definir ventana de texto (VDU 28, left, bottom, right, top)
+;   Orden inverso en VDU_ARGV:
+;     +3 = left, +2 = bottom, +1 = right, +0 = top
+; ------------------------------------------------------------------------------
+VDU28:
+    LD      A, (VDU_ARGV + 3)
+    LD      B, A                ; B = left
+    LD      A, (VDU_ARGV + 1)
+    LD      C, A                ; C = right
+    LD      A, (VDU_ARGV + 0)
+    LD      D, A                ; D = top
+    LD      A, (VDU_ARGV + 2)
+    LD      E, A                ; E = bottom
+
+    ; Validar left <= right y right < VDU_TVXW
+    LD      A, C
+    CP      B
+    RET     C                   ; right < left -> inválida
+    LD      HL, VDU_TVXW
+    CP      (HL)
+    RET     NC                  ; right >= max_cols -> inválida
+
+    ; Validar top <= bottom y bottom < VDU_TVXH
+    LD      A, E
+    CP      D
+    RET     C                   ; bottom < top -> inválida
+    LD      HL, VDU_TVXH
+    CP      (HL)
+    RET     NC                  ; bottom >= max_rows -> inválida
+
+    ; Guardar nueva ventana de texto y llevar cursor a Home
+    LD      A, B
+    LD      (VDU_TVOX), A
+    LD      A, C
+    LD      (VDU_TVEX), A
+    LD      A, D
+    LD      (VDU_TVOY), A
+    LD      A, E
+    LD      (VDU_TVEY), A
+    JP      VDU30
 
 ; ------------------------------------------------------------------------------
 ; VDU 29: Establecer origen de coordenadas gráficas (ORIGIN x, y)
@@ -1312,49 +1819,276 @@ VDU29:
     LD      (VDU_ORG_Y), HL
     RET
 
+; ------------------------------------------------------------------------------
+; VDU 30: Llevar cursor a la esquina superior izquierda de la ventana activa
+; ------------------------------------------------------------------------------
 VDU30:
-    RET
-
-; ------------------------------------------------------------------------------
-; VDU 31: Posicionar cursor de texto en columna y fila (PRINT TAB(x, y))
-; ------------------------------------------------------------------------------
-VDU31:
-    LD      A, (VDU_ARGV + 0)
-    LD      H, 0
-    LD      L, A                ; HL = Fila (Y)
-    LD      A, (VDU_ARGV + 1)
-    LD      D, 0
-    LD      E, A                ; DE = Columna (X)
-    JP      PCSR
-
-VDU127:
-    RET
-
-
-; ==============================================================================
-; SALIDA DE CARACTERES EN MODO TEXTO Y GRAFICO
-; ==============================================================================
-
-; ------------------------------------------------------------------------------
-; GOSWRCH: Envía el carácter en E a la pantalla de texto (BDOS) o gráfica (BIOS)
-; ------------------------------------------------------------------------------
-GOSWRCH:
-    LD      A, E
-    EX      AF, AF'
     LD      A, (SCRMOD)
     CP      2
-    JR      C, @TEXT_MODE
+    JR      C, @HOME_TEXT_BIOS
+    LD      A, (VDU_VDU5_MODE)
+    OR      A
+    JR      NZ, @HOME_VDU5
 
-    EX      AF, AF'
+    LD      A, (VDU_TVOX)
+    LD      (TXT_CUR_X), A
+    LD      A, (VDU_TVOY)
+    LD      (TXT_CUR_Y), A
+    JP      UPDATE_TEXT_CURSOR
+
+@HOME_VDU5:
+    LD      HL, (VDU_GVOX)
+    LD      (GRPACX), HL
+    LD      HL, (VDU_GVOY)
+    LD      (GRPACY), HL
+    RET
+
+@HOME_TEXT_BIOS:
+    LD      A, (VDU_TVOX)
+    LD      (TXT_CUR_X), A
+    LD      E, A
+    LD      D, 0
+    LD      A, (VDU_TVOY)
+    LD      (TXT_CUR_Y), A
+    LD      L, A
+    LD      H, 0
+    JP      PCSR
+
+; ------------------------------------------------------------------------------
+; VDU 31: Posicionar cursor de texto relativo a la ventana (PRINT TAB(x, y))
+; ------------------------------------------------------------------------------
+VDU31:
+    LD      A, (VDU_TVOX)
+    LD      HL, VDU_ARGV + 1    ; x relativa
+    ADD     A, (HL)
+    LD      E, A                ; E = columna absoluta
+    LD      HL, VDU_TVEX
+    CP      (HL)
+    JR      Z, @X_OK_31
+    RET     NC                  ; Fuera por la derecha -> ignorar
+@X_OK_31:
+    LD      A, (VDU_TVOY)
+    LD      HL, VDU_ARGV + 0    ; y relativa
+    ADD     A, (HL)
+    LD      L, A                ; L = fila absoluta
+    LD      HL, VDU_TVEY
+    CP      (HL)
+    JR      Z, @Y_OK_31
+    RET     NC                  ; Fuera por abajo -> ignorar
+@Y_OK_31:
+    LD      (TXT_CUR_Y), A
+    LD      L, A
+    LD      A, E
+    LD      (TXT_CUR_X), A
+
+    ; Actualizar sprite cursor en modo gráfico o cursor BIOS en modo texto
+    LD      A, (SCRMOD)
+    CP      2
+    JP      NC, UPDATE_TEXT_CURSOR
+    LD      D, 0
+    LD      H, 0
+    JP      PCSR
+
+
+; ------------------------------------------------------------------------------
+; VDU 127: Borrado destructivo (DEL) - retrocede un carácter y borra la celda
+; ------------------------------------------------------------------------------
+VDU127:
+    LD      A, (SCRMOD)
+    CP      2
+    JR      C, @DEL_TEXT_MODE
+
+    LD      A, (VDU_VDU5_MODE)
+    OR      A
+    JR      NZ, @DEL_VDU5
+
+    ; VDU 4 en modo gráfico: retroceder cursor y borrar celda con BAKCLR
+    CALL    VDU8
+    LD      A, (TXT_CUR_X)
+    LD      L, A
+    LD      A, (TXT_CUR_Y)
+    LD      H, A
+    CALL    SCALE_TEXT_POS      ; D = X bajo (Carry = bit 8), E = Y
+    LD      H, 0
+    JR      NC, @DEL_X_OK
+    INC     H
+@DEL_X_OK:
+    LD      L, D                ; HL = X px
+    LD      D, 0                ; DE = Y px
+    EX      DE, HL              ; DE = X px, HL = Y px
+    JP      VDP_CLEAR_CHAR_CELL
+
+@DEL_VDU5:
+    ; VDU 5: retroceder GRPACX y limpiar celda con GCOL_BG_COLOR
+    CALL    VDU8
+    LD      A, (BAKCLR)
+    PUSH    AF
+    LD      A, (GCOL_BG_COLOR)
+    LD      (BAKCLR), A
+    LD      DE, (GRPACX)
+    LD      HL, (GRPACY)
+    CALL    VDP_CLEAR_CHAR_CELL
+    POP     AF
+    LD      (BAKCLR), A
+    RET
+
+@DEL_TEXT_MODE:
+    LD      E, 08H
+    LD      C, BDOS_CONSOLE_OUTPUT
+    CALL    CPM
+    LD      E, ' '
+    LD      C, BDOS_CONSOLE_OUTPUT
+    CALL    CPM
+    LD      E, 08H
+    LD      C, BDOS_CONSOLE_OUTPUT
+    JP      CPM
+
+
+; ==============================================================================
+; SALIDA DE CARACTERES EN MODO TEXTO Y GRAFICO (SOPORTE VDU 4 Y VDU 5)
+; ==============================================================================
+
+; ------------------------------------------------------------------------------
+; GOSWRCH: Envía el carácter imprimible en E a la pantalla activa
+;   - Modo texto (0, 1): salida BDOS estándar
+;   - Modo gráfico + VDU 5: dibuja directamente en (GRPACX, GRPACY)
+;   - Modo gráfico + VDU 4: dibuja en (TXT_CUR_X, TXT_CUR_Y) dentro del viewport
+;     de texto, preservando intacto el cursor gráfico (GRPACX, GRPACY).
+; ------------------------------------------------------------------------------
+GOSWRCH:
+    LD      A, (SCRMOD)
+    CP      2
+    JP      C, @TEXT_MODE
+
+    LD      A, (VDU_VDU5_MODE)
+    OR      A
+    JR      NZ, @PRINT_VDU5
+
+    ; --- MODO VDU 4 (Cursor de texto independiente y ventana VDU 28) ---
+    PUSH    DE                  ; Guardar carácter en E
+    LD      HL, (GRPACX)
+    PUSH    HL                  ; Preservar cursor gráfico X
+    LD      HL, (GRPACY)
+    PUSH    HL                  ; Preservar cursor gráfico Y
+
+    ; Calcular posición en píxeles de (TXT_CUR_X, TXT_CUR_Y)
+    LD      A, (TXT_CUR_X)
+    LD      L, A
+    LD      A, (TXT_CUR_Y)
+    LD      H, A
+    CALL    SCALE_TEXT_POS      ; D = X bajo (Carry = bit 8), E = Y
+    LD      H, 0
+    JR      NC, @X_LT_256
+    INC     H
+@X_LT_256:
+    LD      L, D                ; HL = X en píxeles
+    LD      D, 0                ; DE = Y en píxeles
+    LD      (GRPACX), HL
+    LD      (GRPACY), DE
+
+    ; Limpiar la celda de carácter con BAKCLR antes de pintar el glifo
+    PUSH    HL
+    PUSH    DE
+    EX      DE, HL              ; DE = X, HL = Y
+    CALL    VDP_CLEAR_CHAR_CELL
+    POP     DE
+    POP     HL
+
+    ; Recuperar carácter y dibujarlo (UDG si está definido, si no BIOS GRPPRT)
+    POP     BC                  ; GRPACY original
+    POP     HL                  ; GRPACX original
+    POP     DE                  ; Carácter original en E
+    PUSH    HL                  ; Re-apilar GRPACX original
+    PUSH    BC                  ; Re-apilar GRPACY original
+
+    LD      A, E
+    CALL    VDP_IS_UDG_DEFINED
+    JR      Z, @V4_BIOS_CHAR
+
+    ; Dibujar UDG 8x8 (o 6x8) en (GRPACX, GRPACY) con FORCLR
+    LD      A, (FORCLR)
+    LD      C, A
+    LD      A, E
+    LD      DE, (GRPACX)
+    LD      HL, (GRPACY)
+    CALL    VDP_DRAW_UDG
+    JR      @V4_RESTORE_CUR
+
+@V4_BIOS_CHAR:
+    LD      A, E
     LD      IX, GRPPRT
     LD      IY, (EXPTBL - 1)
     CALL    CALSLT
-    LD      A, (GRPACY)
-    CP      208
-    CALL    NC, VSCROLL
+
+@V4_RESTORE_CUR:
+    ; Restaurar cursor gráfico intacto
+    POP     HL
+    LD      (GRPACY), HL
+    POP     HL
+    LD      (GRPACX), HL
+
+    ; Avanzar cursor de texto (con wrap y scroll dentro de la ventana VDU 28)
+    JP      VDU9
+
+@PRINT_VDU5:
+    ; --- MODO VDU 5 (Texto transparente en cursor gráfico con color FG de GCOL) ---
+    LD      A, E
+    CALL    VDP_IS_UDG_DEFINED
+    JR      Z, @V5_BIOS_CHAR
+
+    ; Dibujar UDG transparente en (GRPACX, GRPACY) y avanzar cursor gráfico
+    LD      A, (GCOL_FG_COLOR)
+    LD      C, A
+    LD      A, E
+    LD      DE, (GRPACX)
+    LD      HL, (GRPACY)
+    CALL    VDP_DRAW_UDG
+    JP      VDU9                ; Avanzar GRPACX un carácter
+
+@V5_BIOS_CHAR:
+    LD      A, (FORCLR)
+    PUSH    AF
+    LD      A, (BAKCLR)
+    PUSH    AF
+    LD      A, (LOGOPR)
+    PUSH    AF
+    LD      A, (GCOL_FG_COLOR)
+    LD      (FORCLR), A         ; En VDU 5 se usa el color gráfico de primer plano
+    XOR     A
+    LD      (BAKCLR), A         ; Fondo = 0 para que TIMP lo omita (transparente)
+    LD      A, 8                ; TIMP: fondo transparente sobre gráficos
+    LD      (LOGOPR), A
+    LD      A, E
+    LD      IX, GRPPRT
+    LD      IY, (EXPTBL - 1)
+    CALL    CALSLT
+    POP     AF
+    LD      (LOGOPR), A
+    POP     AF
+    LD      (BAKCLR), A
+    POP     AF
+    LD      (FORCLR), A
     RET
 
 @TEXT_MODE:
-    EX      AF, AF'
-    LD      E, A
+    LD      C, BDOS_CONSOLE_OUTPUT
     JP      CPM
+
+; ------------------------------------------------------------------------------
+; UPDATE_TEXT_CURSOR: Sincroniza el sprite hardware del cursor con TXT_CUR_X/Y
+; ------------------------------------------------------------------------------
+UPDATE_TEXT_CURSOR:
+    LD      A, (SCRMOD)
+    CP      4
+    RET     C                   ; Solo modos gráficos MSX2 (4..8)
+    LD      A, (VDU_VDU5_MODE)
+    OR      A
+    JP      NZ, VDP_HIDE_CURSOR ; En VDU 5 el cursor de texto se oculta
+    LD      A, (VDU_CUR_VISIBLE)
+    OR      A
+    JP      Z, VDP_HIDE_CURSOR  ; Oculto por VDU 23,1,0
+    LD      A, (TXT_CUR_X)
+    LD      E, A
+    LD      A, (TXT_CUR_Y)
+    LD      L, A
+    JP      VDP_SET_CURSOR_POS

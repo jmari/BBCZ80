@@ -5,7 +5,7 @@ AS = $(DOCKER_RUN) z88dk-z80asm
 #version estatica vdudrv.asm se exluye 
 SRCS = dist.asm cmos.asm mapper.asm msx.asm execloop.asm main.asm exec.asm eval.asm asmb.asm  math.asm data.asm
 SRCSA = ./extensions/soundbios.asm mapper.asm 
-SRCSB = ./extensions/grxextbios.asm math.asm ./extensions/luttables.asm ./extensions/vdpsub.asm ./extensions/vduemu.asm 
+SRCSB = ./extensions/grxextbios.asm ./extensions/luttables.asm ./extensions/vdpsub.asm ./extensions/vduemu.asm 
 SRCSC = ./extensions/ld.asm mapper.asm 
 
 bbcbasic.com: $(SRCS)
