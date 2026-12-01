@@ -1,7 +1,7 @@
 ; ==============================================================================
 ; TITULO:   EMULADOR DE MAQUINA DE ESTADOS VDU (BBC BASIC PARA MSX-DOS 2)
 ; AUTOR:    COPYRIGHT (C) J.MARI-AGUIRRE 2025-2042
-; VERSION:  2.4 (Sprites hardware MSX2 via VDU 23,27/28/29 estilo Acorn)
+; VERSION:  2.5 (Tiles nativos SCREEN 2/4 + Sprites hardware MSX2)
 ; ==============================================================================
 
 ; --- Punto de entrada público invocado desde EXTBIO (grxextbios.asm) ---
@@ -71,6 +71,11 @@
     EXTERN  VDP_SPR_MOVE_REL
     EXTERN  VDP_SPR_LOAD_PAT
     EXTERN  VDP_SPR_LOAD_COL
+    EXTERN  VDP_TILE_INIT
+    EXTERN  VDP_TILE_CLEAR
+    EXTERN  VDP_TILE_PUT
+    EXTERN  VDP_TILE_DEF_PAT
+    EXTERN  VDP_TILE_DEF_COL
     EXTERN  VDP_RESET_UDGS
     EXTERN  VDP_DEFINE_UDG
     EXTERN  VDP_IS_UDG_DEFINED
@@ -514,7 +519,16 @@ VDU10:
     LD      (TXT_CUR_Y), A
     JP      UPDATE_TEXT_CURSOR
 @DO_SCROLL:
+    LD      A, (SCRMOD)
+    CP      2
+    JR      Z, @TILE_WRAP_Y
+    CP      4
+    JR      Z, @TILE_WRAP_Y
     CALL    VDP_SCROLL_TEXT_WIN
+    JP      UPDATE_TEXT_CURSOR
+@TILE_WRAP_Y:
+    LD      A, (VDU_TVOY)
+    LD      (TXT_CUR_Y), A
     JP      UPDATE_TEXT_CURSOR
 
 @V5_DOWN:
@@ -576,8 +590,16 @@ VDU12:
     OR      A
     JR      NZ, @CLS_VDU5
 
-    ; VDU 4 en modo gráfico: limpiar viewport de texto y hacer Home
+    ; VDU 4 en modo gráfico: Name Table en SCREEN 2/4 o LMMV en 5..8
+    LD      A, (SCRMOD)
+    CP      2
+    JR      Z, @CLS_TILE
+    CP      4
+    JR      Z, @CLS_TILE
     CALL    VDP_CLEAR_TEXT_WIN
+    JP      VDU30
+@CLS_TILE:
+    CALL    VDP_TILE_CLEAR
     JP      VDU30
 
 @CLS_VDU5:
@@ -951,6 +973,14 @@ VDU22:
     LD      (GCOL_BG_COLOR), A
     LD      A, 1
     LD      (VDU_CUR_VISIBLE), A
+    LD      A, (SCRMOD)
+    CP      2
+    JR      Z, @V22_CLR_TILE
+    CP      4
+    JR      NZ, @V22_NO_TILE
+@V22_CLR_TILE:
+    CALL    VDP_TILE_INIT
+@V22_NO_TILE:
     CALL    VDP_RESET_UDGS
     CALL    VDP_RESET_DOT_PATTERN
     CALL    VDP_INIT_CURSOR
@@ -970,6 +1000,8 @@ RESET_TEXT_WINDOW_FOR_MODE:
     CP      1
     JR      Z, @TW_80x24
     CP      2
+    JR      Z, @TW_32x24
+    CP      4
     JR      Z, @TW_32x24
     CP      6
     JR      Z, @TW_80x26
@@ -1024,10 +1056,38 @@ VDU23:
     JR      Z, @VDU23_SPR_PAT
     CP      29
     JR      Z, @VDU23_SPR_COL
+    CP      30
+    JR      Z, @VDU23_TILE_COL
+    CP      32
+    RET     C                   ; Subcomandos 1, 6, 27..30
+    ; En SCREEN 2 y 4: definir patron de tile 32..255 en los 3 bancos VRAM
+    LD      B, A
+    LD      A, (SCRMOD)
+    CP      2
+    JR      Z, @VDU23_TILE_PAT
+    CP      4
+    JR      Z, @VDU23_TILE_PAT
+    ; En modos bitmap (5..8): UDGs 224..255
+    LD      A, B
     CP      224
-    RET     C                   ; Subcomandos 1, 6, 27..29 y UDGs 224..255
+    RET     C
     LD      HL, VDU_ARGV + 7    ; b1..b8 en orden inverso (+7..+0)
     JP      VDP_DEFINE_UDG
+
+@VDU23_TILE_PAT:
+    LD      A, B
+    LD      HL, VDU_ARGV + 7
+    JP      VDP_TILE_DEF_PAT
+
+@VDU23_TILE_COL:
+    LD      A, (SCRMOD)
+    CP      2
+    JR      Z, @VDU23_TC_OK
+    CP      4
+    RET     NZ
+@VDU23_TC_OK:
+    LD      HL, VDU_ARGV + 7
+    JP      VDP_TILE_DEF_COL
 
 @VDU23_SPR_PAT:
     LD      HL, VDU_ARGV + 7
@@ -1964,6 +2024,22 @@ GOSWRCH:
     OR      A
     JR      NZ, @PRINT_VDU5
 
+    ; --- MODO VDU 4: En SCREEN 2/4 escribir directamente en Name Table (1800h) ---
+    LD      A, (SCRMOD)
+    CP      2
+    JR      Z, @V4_TILE_PUT
+    CP      4
+    JR      NZ, @V4_BITMAP
+@V4_TILE_PUT:
+    LD      A, E                ; Codigo de tile/caracter
+    LD      HL, TXT_CUR_X
+    LD      E, (HL)             ; E = columna
+    LD      HL, TXT_CUR_Y
+    LD      L, (HL)             ; L = fila
+    CALL    VDP_TILE_PUT
+    JP      VDU9
+
+@V4_BITMAP:
     ; --- MODO VDU 4 (Cursor de texto independiente y ventana VDU 28) ---
     PUSH    DE                  ; Guardar carácter en E
     LD      HL, (GRPACX)

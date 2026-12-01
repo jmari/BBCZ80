@@ -1,7 +1,7 @@
 ; ==============================================================================
 ; TITULO:   RUTINAS DE DIBUJO Y PRIMITIVAS VDP PARA MSX2
 ; AUTOR:    COPYRIGHT (C) J.MARI
-; VERSION:  2.4 (Sprites hardware MSX2 via VDU 23,27/28/29 estilo Acorn)
+; VERSION:  2.5 (Tiles nativos SCREEN 2/4 + Sprites hardware MSX2)
 ; NOTAS:    Parche para BBC BASIC Z80 sobre MSX-DOS 2
 ;           Basado en Acorn Computers Z80 Tube Version (C) R.T.Russell
 ; ==============================================================================
@@ -76,6 +76,11 @@
     PUBLIC  VDP_SPR_MOVE_REL
     PUBLIC  VDP_SPR_LOAD_PAT
     PUBLIC  VDP_SPR_LOAD_COL
+    PUBLIC  VDP_TILE_INIT
+    PUBLIC  VDP_TILE_CLEAR
+    PUBLIC  VDP_TILE_PUT
+    PUBLIC  VDP_TILE_DEF_PAT
+    PUBLIC  VDP_TILE_DEF_COL
     PUBLIC  VDP_RESET_UDGS
     PUBLIC  VDP_DEFINE_UDG
     PUBLIC  VDP_IS_UDG_DEFINED
@@ -143,12 +148,15 @@ CSRXTP              EQU 0FCB5H      ; Posición X del cursor de texto
 CSRYTP              EQU 0FCB6H      ; Posición Y del cursor de texto
 GRPACX              EQU 0FCB7H      ; Acumulador gráfico X (2 bytes)
 GRPACY              EQU 0FCB9H      ; Acumulador gráfico Y (2 bytes)
+CGPNT               EQU 0F91FH      ; Slot (1B) + dir (2B) de la fuente ROM
 PATBAS              EQU 0F926H      ; Base de tabla de patrones de sprites (VRAM)
 ATRBAS              EQU 0F928H      ; Base de tabla de atributos de sprites (VRAM)
 EXPTBL              EQU 0FCC1H      ; Slot de la ROM BIOS principal
 
 CALSLT              EQU 001CH       ; Llamada inter-slot (IX = dir, IY = slot)
 CLS_BIOS            EQU 00C3H       ; Borrado de pantalla por BIOS
+FILVRM              EQU 0056H       ; Rellenar VRAM (HL=dir, BC=len, A=dato)
+LDIRVM              EQU 005CH       ; Copiar ROM/RAM->VRAM (HL=src, DE=dst, BC=len)
 POSIT               EQU 00C6H       ; Posicionar cursor de texto (H = X, L = Y)
 
 ; ==============================================================================
@@ -220,6 +228,7 @@ DEFAULT_PALETTE:
 SPR_ACTIVE:         DEFB 00H        ; Sprite seleccionado actualmente (0..30)
 SPR_CUR_PAT:        DEFB 00H        ; Patrón activo para VDU 23, 28 (0..254)
 SPR_COL_ROW:        DEFB 00H        ; Offset de fila de color (0 u 8) para VDU 23, 29
+TILE_LAST_COD:      DEFB 32         ; Ultimo tile definido por VDU 23 (para VDU 23,30)
 SPR_X:              DEFS 31         ; Posición X en rejilla sprite (0..255)
 SPR_Y:              DEFS 31         ; Posición Y en pantalla (0..211)
 SPR_PAT:            DEFS 31         ; Número de patrón asignado (0..254)
@@ -1656,6 +1665,147 @@ VDP_SPR_LOAD_COL:
     LD      (SPR_COL_ROW), A
     RET
 
+
+
+; ==============================================================================
+; MOTOR DE TILES NATIVOS PARA SCREEN 2 Y SCREEN 4 (NAME TABLE 1800H + 3 BANCOS)
+; ==============================================================================
+
+; ------------------------------------------------------------------------------
+; VDP_TILE_INIT: Inicializa SCREEN 2/4 cargando la fuente ROM en los 3 bancos
+; de patrones (0000h, 0800h, 1000h), rellenando los 3 bancos de color (2000h)
+; con FORCLR/BAKCLR y limpiando la Name Table (1800h) con espacios.
+; ------------------------------------------------------------------------------
+VDP_TILE_INIT:
+    CALL    VDP_TILE_CLEAR
+
+    ; 1. Copiar fuente ROM (CGPNT+1, 2048 bytes) a los 3 bancos (0000h, 0800h, 1000h)
+    LD      DE, 0000H
+    LD      B, 3
+@TI_FONT_LP:
+    PUSH    BC
+    PUSH    DE
+    LD      HL, (CGPNT + 1)     ; Dirección de la fuente en ROM BIOS (Página 0)
+    LD      BC, 0800H           ; 256 caracteres x 8 bytes = 2048 bytes
+    LD      IX, LDIRVM
+    LD      IY, (EXPTBL - 1)
+    CALL    CALSLT
+    POP     HL
+    LD      DE, 0800H
+    ADD     HL, DE
+    EX      DE, HL              ; Siguiente banco (+2048 bytes)
+    POP     BC
+    DJNZ    @TI_FONT_LP
+
+    ; 2. Rellenar los 3 bancos de color (2000h..37FFh, 6144 bytes) con FORCLR/BAKCLR
+    LD      A, (FORCLR)
+    RLCA
+    RLCA
+    RLCA
+    RLCA
+    AND     0F0H
+    LD      E, A
+    LD      A, (BAKCLR)
+    AND     0FH
+    OR      E                   ; A = (FORCLR << 4) | BAKCLR
+    LD      HL, 2000H
+    LD      BC, 1800H           ; 3 * 2048 = 6144 bytes
+    LD      IX, FILVRM
+    LD      IY, (EXPTBL - 1)
+    JP      CALSLT
+
+; ------------------------------------------------------------------------------
+; VDP_TILE_CLEAR: Limpia la Name Table (1800h, 768 bytes = 32x24) con espacios
+; ------------------------------------------------------------------------------
+VDP_TILE_CLEAR:
+    CALL    WAIT_VDP_READY
+    LD      HL, 1800H
+    DI
+    CALL    VDP_SET_VRAM_WR
+    LD      BC, 768
+@TC_LP:
+    LD      A, ' '
+    OUT     (VDP_DATA_PORT), A
+    DEC     BC
+    LD      A, B
+    OR      C
+    JR      NZ, @TC_LP
+    EI
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_TILE_PUT: Escribe el tile A en Name Table (1800h + L*32 + E)
+; Entrada:  A = codigo de tile/caracter, E = col (0..31), L = fila (0..23)
+; ------------------------------------------------------------------------------
+VDP_TILE_PUT:
+    PUSH    AF
+    LD      H, 0
+    ADD     HL, HL              ; * 2
+    ADD     HL, HL              ; * 4
+    ADD     HL, HL              ; * 8
+    ADD     HL, HL              ; * 16
+    ADD     HL, HL              ; * 32
+    LD      D, 0
+    ADD     HL, DE
+    LD      DE, 1800H
+    ADD     HL, DE              ; HL = 1800h + fila*32 + col
+    CALL    WAIT_VDP_READY
+    DI
+    CALL    VDP_SET_VRAM_WR
+    POP     AF
+    OUT     (VDP_DATA_PORT), A
+    EI
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_TILE_DEF_PAT: Define patron 8x8 de tile A (32..255) en 3 bancos (0000h)
+; Entrada:  A = codigo de tile, HL = puntero a VDU_ARGV + 7 (b1..b8 inverso)
+; ------------------------------------------------------------------------------
+VDP_TILE_DEF_PAT:
+    LD      (TILE_LAST_COD), A
+    LD      DE, 0000H
+    JR      TILE_WRITE_3BANKS
+
+; ------------------------------------------------------------------------------
+; VDP_TILE_DEF_COL: Define 8 colores por fila del ultimo tile en 3 bancos (2000h)
+; Entrada:  HL = puntero a VDU_ARGV + 7 (c0..c7 inverso)
+; ------------------------------------------------------------------------------
+VDP_TILE_DEF_COL:
+    LD      A, (TILE_LAST_COD)
+    LD      DE, 2000H
+
+; Helper: escribe 8 bytes desde HL (orden inverso) en DE + A*8 en los 3 bancos
+TILE_WRITE_3BANKS:
+    PUSH    HL                  ; Guardar puntero a VDU_ARGV + 7
+    LD      L, A
+    LD      H, 0
+    ADD     HL, HL              ; * 2
+    ADD     HL, HL              ; * 4
+    ADD     HL, HL              ; * 8
+    ADD     HL, DE              ; HL = dir VRAM banco 0
+    POP     DE                  ; DE = puntero a VDU_ARGV + 7
+    LD      B, 3
+@T3B_BANK:
+    PUSH    BC
+    PUSH    HL                  ; Guardar dir VRAM banco actual
+    PUSH    DE                  ; Guardar puntero a VDU_ARGV + 7
+    CALL    WAIT_VDP_READY
+    DI
+    CALL    VDP_SET_VRAM_WR
+    LD      B, 8
+@T3B_BYTE:
+    LD      A, (DE)
+    OUT     (VDP_DATA_PORT), A
+    DEC     DE
+    DJNZ    @T3B_BYTE
+    EI
+    POP     DE                  ; Restaurar puntero a VDU_ARGV + 7
+    POP     HL                  ; Restaurar dir VRAM banco actual
+    LD      BC, 0800H
+    ADD     HL, BC              ; Siguiente banco (+2048 bytes)
+    POP     BC
+    DJNZ    @T3B_BANK
+    RET
 
 ; ==============================================================================
 ; CARACTERES REDEFINIBLES UDG (VDU 23, 224..255, b1..b8)

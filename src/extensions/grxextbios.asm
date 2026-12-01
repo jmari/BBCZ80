@@ -1,7 +1,7 @@
 ; ==============================================================================
 ; TITULO:   CONTROLADOR EXTBIO PARA DRIVER GRAFICO BBC VDU (MSX-DOS 2)
 ; AUTOR:    COPYRIGHT (C) J.MARI-AGUIRRE 2025-2042
-; VERSION:  2.4
+; VERSION:  2.5
 ; ==============================================================================
 
     EXTERN  VDU_CMD_W
@@ -17,7 +17,7 @@ DEVICE_ID:
 DEVICE_NAME:
     DEFM    "BBC VDU Driver", 0     ; < 16 bytes
 DEVICE_VERSION:
-    DEFW    0024H                   ; Versión 2.4
+    DEFW    0025H                   ; Versión 2.5
 
 EXEC_VDU_FUNCTION:
     PUSH    AF

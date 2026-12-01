@@ -37,6 +37,13 @@ VDU_DEVICE_ID EQU 150
  	POSIT		EQU  	00C6h		;Function: 	Moves the cursor
 									;Input: 	H = X-coordinate of the cursor, L for the Y-coordinate
 									;Output: 	None
+	WRTVDP		EQU		0047h		;Write VDP register (B=data, C=reg)
+	WRTVRM		EQU		004Dh		;Write VRAM byte (HL=addr, A=data)
+	FILVRM		EQU		0056h		;Fill VRAM (HL=addr, BC=len, A=data)
+	LDIRVM		EQU		005Ch		;Copy RAM->VRAM (HL=src, DE=dst, BC=len)
+	CHGMOD		EQU		005Fh		;Change screen mode (A=mode)
+	RG1SAV		EQU		0F3E0h		;RAM copy of VDP R#1
+	CGPNT		EQU		0F91Fh		;Slot (1B) + addr (2B) of ROM font
 ; --- MSX DOS SUBROUTINES
 	BDOS_GET_DATE    EQU 2AH 	;get date
 	BDOS_SET_DATE    EQU 2BH 	;set date
@@ -323,7 +330,7 @@ VDU_CMD_W:
 	CP	0FFH
 	CALL	Z, DETECT_VDU_DRIVER
 	OR	A
-	JR	Z, FB_VDU_OUT       ; Sin driver grafico -> subsistema minimo texto
+	JP	Z, FB_VDU_OUT       ; Sin driver grafico -> subsistema minimo texto
 	LD	D, VDU_DEVICE_ID
 	LD	L, E
 	LD	E, 1                ; CMD 1 WRITE TO VDU
@@ -356,13 +363,30 @@ DETECT_VDU_DRIVER:
 	RET
 
 ; ==============================================================================
-; SUBSISTEMA MINIMO DE TEXTO SIN DRIVER GRAFICO (FALLBACK MSX-DOS CONSOLE)
+; SUBSISTEMA MINIMO SIN DRIVER GRAFICO (TEXTO + TILES SCREEN 2/4 + SPRITES MSX1/2)
+; Coordenadas de sprites en pixeles fisicos MSX (0..255, 0..191 en S2 / 0..211 en S4)
 ; ==============================================================================
 FB_VDU_MODE:        DEFB 0          ; Comando VDU multi-byte activo
 FB_VDU_ARGC:        DEFB 0          ; Bytes de parametros pendientes
-FB_TAB_X:           DEFB 0          ; Parametro X para VDU 31 (TAB)
+FB_ARG_IDX:         DEFB 0          ; Indice de escritura en FB_ARGV (0..8)
+FB_ARGV:            DEFS 9          ; Buffer de parametros recibidos en orden directo
 
-; Longitud de parametros para VDU 0..31 (permite ignorar comandos graficos sin basura)
+; --- Estado de tiles y cursor en SCREEN 2 / SCREEN 4 ---
+FB_CUR_X:           DEFB 0          ; Columna actual (0..31)
+FB_CUR_Y:           DEFB 0          ; Fila actual (0..23)
+FB_LAST_TILE:       DEFB 32         ; Ultimo tile definido por VDU 23, cod (para VDU 23,30)
+
+; --- Estado de sprites (32 planos: 0..31) ---
+FB_SPR_ACT:         DEFB 0          ; Sprite activo (0..31)
+FB_SPR_CPAT:        DEFB 0          ; Patron activo para VDU 23, 28 (0..255)
+FB_SPR_CROW:        DEFB 0          ; Offset fila de color (0 u 8) en SCREEN 4
+FB_SPR_X:           DEFS 32         ; X fisica (0..255)
+FB_SPR_Y:           DEFS 32         ; Y fisica (0..191 en S2, 0..211 en S4)
+FB_SPR_PAT:         DEFS 32         ; Patron asignado (0..255)
+FB_SPR_COL:         DEFS 32         ; Color (Sprite Mode 1 en SCREEN 2)
+FB_SPR_VIS:         DEFS 32         ; Visibilidad (0=oculto, 1=visible)
+
+; Longitud de parametros para VDU 0..31
 FB_ARGC_TBL:
 	DEFB	0, 0, 0, 0, 0, 0, 0, 0      ; VDU 0..7
 	DEFB	0, 0, 0, 0, 0, 0, 0, 0      ; VDU 8..15
@@ -370,41 +394,40 @@ FB_ARGC_TBL:
 	DEFB	8, 5, 0, 0, 4, 4, 0, 2      ; VDU 24..31
 
 FB_VDU_OUT:
-	; 1. Si hay parametros pendientes de un comando multi-byte, consumirlos
+	; 1. Si hay parametros pendientes de un comando multi-byte, guardarlos en FB_ARGV
 	LD	A, (FB_VDU_ARGC)
 	OR	A
 	JR	Z, @FB_NEW_BYTE
 	DEC	A
 	LD	(FB_VDU_ARGC), A
-	LD	B, A                ; B = bytes restantes tras este
-	LD	A, (FB_VDU_MODE)
-	CP	31                  ; Solo procesamos parametros de VDU 31 (TAB x,y)
-	JR	NZ, @FB_RET_ZERO
-	LD	A, B
+	LD	A, (FB_ARG_IDX)
+	LD	C, A
+	INC	A
+	LD	(FB_ARG_IDX), A
+	LD	B, 0
+	LD	HL, FB_ARGV
+	ADD	HL, BC
+	LD	(HL), E
+	LD	A, (FB_VDU_ARGC)
 	OR	A
-	JR	NZ, @FB_SAVE_TABX
-	; Segundo byte de VDU 31 (Y): posicionar cursor via BIOS POSIT (1-based)
-	LD	A, (FB_TAB_X)
-	INC	A
-	LD	H, A                ; H = X + 1
-	LD	A, E
-	INC	A
-	LD	L, A                ; L = Y + 1
-	LD	IX, POSIT
-	LD	IY, (EXPTBL - 1)
-	CALL	CALSLT
-	JR	@FB_RET_ZERO
-@FB_SAVE_TABX:
-	LD	A, E
-	LD	(FB_TAB_X), A
-	JR	@FB_RET_ZERO
+	JP	NZ, @FB_RET_ZERO    ; Aun faltan parametros
+
+	; Todos los parametros recibidos -> despachar comando multi-byte
+	LD	A, (FB_VDU_MODE)
+	CP	22                  ; VDU 22, n (MODE)
+	JP	Z, @FB_VDU22
+	CP	23                  ; VDU 23, sub, b1..b8 (Tiles / Sprites)
+	JP	Z, @FB_VDU23
+	CP	31                  ; VDU 31, x, y (TAB)
+	JP	Z, @FB_VDU31
+	JP	@FB_RET_ZERO        ; Resto (GCOL, PLOT, etc.): ignorar limpiamente
 
 @FB_NEW_BYTE:
 	LD	A, E
-	CP	127                 ; DEL (borrado destructivo)
-	JR	Z, @FB_DEL
+	CP	127                 ; DEL
+	JP	Z, @FB_DEL
 	CP	32                  ; Caracter imprimible (32..255)
-	JR	NC, @FB_PRINT_CHAR
+	JP	NC, @FB_PRINT_CHAR
 
 	; Comprobar si el codigo de control (0..31) requiere parametros
 	LD	(FB_VDU_MODE), A
@@ -415,27 +438,53 @@ FB_VDU_OUT:
 	LD	A, (HL)
 	LD	(FB_VDU_ARGC), A
 	OR	A
-	JR	NZ, @FB_RET_ZERO    ; Esperar parametros (p.ej. PLOT, GCOL, MODE, TAB)
+	JR	Z, @FB_CTRL_1BYTE
+	XOR	A
+	LD	(FB_ARG_IDX), A     ; Reiniciar indice de FB_ARGV
+	JP	@FB_RET_ZERO
 
-	; Codigos de control de 1 byte relevantes para consola de texto MSX-DOS
+@FB_CTRL_1BYTE:
 	LD	A, (FB_VDU_MODE)
-	CP	7                   ; BEL
+	CP	12                  ; CLS
+	JP	Z, @FB_CLS
+	CP	30                  ; HOME
+	JP	Z, @FB_HOME
+	; En SCREEN 2/4 gestionar CR/LF/cursor sobre rejilla 32x24
+	CALL	FB_IS_TILE_MODE
+	JP	Z, @FB_TILE_CTRL
+	LD	A, (FB_VDU_MODE)
+	CP	7
 	JR	Z, @FB_SEND_A
-	CP	8                   ; Cursor izquierda -> 1Dh
+	CP	8
 	JR	Z, @FB_LEFT
-	CP	9                   ; Cursor derecha -> 1Ch
+	CP	9
 	JR	Z, @FB_RIGHT
-	CP	10                  ; LF
+	CP	10
 	JR	Z, @FB_SEND_A
-	CP	11                  ; Cursor arriba -> 1Eh
+	CP	11
 	JR	Z, @FB_UP
-	CP	12                  ; CLS -> 0Ch
+	CP	13
 	JR	Z, @FB_SEND_A
+	JP	@FB_RET_ZERO
+
+@FB_TILE_CTRL:
+	LD	A, (FB_VDU_MODE)
 	CP	13                  ; CR
-	JR	Z, @FB_SEND_A
-	CP	30                  ; HOME -> 0Bh
-	JR	Z, @FB_HOME
-	JR	@FB_RET_ZERO        ; Resto (VDU 0..6, 14..16, 20..21, 26..27): ignorar
+	JR	NZ, @FB_TC_LF
+	XOR	A
+	LD	(FB_CUR_X), A
+	JP	@FB_RET_ZERO
+@FB_TC_LF:
+	CP	10                  ; LF
+	JP	NZ, @FB_RET_ZERO
+	LD	A, (FB_CUR_Y)
+	INC	A
+	CP	24
+	JR	C, @FB_TC_YOK
+	XOR	A
+@FB_TC_YOK:
+	LD	(FB_CUR_Y), A
+	JP	@FB_RET_ZERO
 
 @FB_LEFT:
 	LD	A, 1DH
@@ -447,11 +496,20 @@ FB_VDU_OUT:
 	LD	A, 1EH
 	JR	@FB_SEND_A
 @FB_HOME:
+	CALL	FB_IS_TILE_MODE
+	JP	NZ, @FB_HOME_TXT
+	XOR	A
+	LD	(FB_CUR_X), A
+	LD	(FB_CUR_Y), A
+	JP	@FB_RET_ZERO
+@FB_HOME_TXT:
 	LD	A, 0BH
 @FB_SEND_A:
 	LD	E, A
 @FB_PRINT_CHAR:
-	LD	C, 02H              ; BDOS Console Output (seguro para 00h..FFh)
+	CALL	FB_IS_TILE_MODE
+	JP	Z, @FB_PUT_TILE
+	LD	C, 02H              ; BDOS Console Output
 	CALL	CPM
 @FB_RET_ZERO:
 	XOR	A
@@ -460,6 +518,8 @@ FB_VDU_OUT:
 	RET
 
 @FB_DEL:
+	CALL	FB_IS_TILE_MODE
+	JP	Z, @FB_RET_ZERO
 	LD	E, 08H
 	LD	C, 02H
 	CALL	CPM
@@ -469,11 +529,497 @@ FB_VDU_OUT:
 	LD	E, 08H
 	LD	C, 02H
 	CALL	CPM
-	JR	@FB_RET_ZERO
+	JP	@FB_RET_ZERO
 
+; --- CLS en modo texto o limpieza de Name Table (1800h) en SCREEN 2 / 4 ---
+@FB_CLS:
+	CALL	FB_IS_TILE_MODE
+	JP	NZ, @FB_CLS_TXT
+	LD	HL, 1800H
+	LD	BC, 768             ; 32 x 24 tiles
+	LD	A, ' '
+	LD	IX, FILVRM
+	LD	IY, (EXPTBL - 1)
+	CALL	CALSLT
+	XOR	A
+	LD	(FB_CUR_X), A
+	LD	(FB_CUR_Y), A
+	JP	@FB_RET_ZERO
+@FB_CLS_TXT:
+	LD	A, 0CH
+	JR	@FB_SEND_A
 
+; --- Escribir caracter/tile E en Name Table (1800h + Y*32 + X) ---
+@FB_PUT_TILE:
+	LD	A, (FB_CUR_Y)
+	LD	L, A
+	LD	H, 0
+	ADD	HL, HL              ; * 2
+	ADD	HL, HL              ; * 4
+	ADD	HL, HL              ; * 8
+	ADD	HL, HL              ; * 16
+	ADD	HL, HL              ; * 32
+	LD	A, (FB_CUR_X)
+	LD	C, A
+	LD	B, 0
+	ADD	HL, BC
+	LD	BC, 1800H
+	ADD	HL, BC              ; HL = 1800h + Y*32 + X
+	LD	A, E                ; Codigo del tile
+	LD	IX, WRTVRM
+	LD	IY, (EXPTBL - 1)
+	CALL	CALSLT
+	; Avanzar cursor (32 x 24)
+	LD	A, (FB_CUR_X)
+	INC	A
+	CP	32
+	JR	C, @FB_PT_XOK
+	XOR	A
+	LD	(FB_CUR_X), A
+	LD	A, (FB_CUR_Y)
+	INC	A
+	CP	24
+	JR	C, @FB_PT_YOK
+	XOR	A
+@FB_PT_YOK:
+	LD	(FB_CUR_Y), A
+	JP	@FB_RET_ZERO
+@FB_PT_XOK:
+	LD	(FB_CUR_X), A
+	JP	@FB_RET_ZERO
 
+; --- VDU 31, x, y (TAB) ---
+@FB_VDU31:
+	CALL	FB_IS_TILE_MODE
+	JR	Z, @FB_TAB_TILE
+	LD	A, (FB_ARGV + 0)
+	INC	A
+	LD	H, A
+	LD	A, (FB_ARGV + 1)
+	INC	A
+	LD	L, A
+	LD	IX, POSIT
+	LD	IY, (EXPTBL - 1)
+	CALL	CALSLT
+	JP	@FB_RET_ZERO
+@FB_TAB_TILE:
+	LD	A, (FB_ARGV + 0)
+	AND	1FH                 ; 0..31
+	LD	(FB_CUR_X), A
+	LD	A, (FB_ARGV + 1)
+	CP	24
+	JR	C, @FB_TY_OK
+	LD	A, 23
+@FB_TY_OK:
+	LD	(FB_CUR_Y), A
+	JP	@FB_RET_ZERO
 
+; --- VDU 22, n (MODE 0, 1, 2 y 4 en subsistema minimo) ---
+@FB_VDU22:
+	LD	A, (FB_ARGV + 0)
+	CP	0
+	JR	Z, @FB_M0
+	CP	1
+	JR	Z, @FB_M1
+	CP	2
+	JR	Z, @FB_M24
+	CP	4
+	JR	Z, @FB_M24
+	JP	@FB_RET_ZERO        ; Otros modos requieren grx.lib
+@FB_M0:
+	LD	A, 40
+	LD	(LINL40), A
+	XOR	A
+	JR	@FB_CHGMOD
+@FB_M1:
+	LD	A, 80
+	LD	(LINL40), A
+	XOR	A
+	JR	@FB_CHGMOD
+@FB_M24:
+	; SCREEN 2 (MSX1) o SCREEN 4 (MSX2)
+@FB_CHGMOD:
+	LD	IX, CHGMOD
+	LD	IY, (EXPTBL - 1)
+	CALL	CALSLT
+	XOR	A
+	LD	(FB_CUR_X), A
+	LD	(FB_CUR_Y), A
+	CALL	FB_IS_TILE_MODE
+	JR	NZ, @FB_CHG_DONE
+	; Limpiar Name Table (CHGMOD 2/4 la llena con 0..255 x 3)
+	LD	HL, 1800H
+	LD	BC, 768
+	LD	A, ' '
+	LD	IX, FILVRM
+	LD	IY, (EXPTBL - 1)
+	CALL	CALSLT
+	; Cargar fuente ROM (CGPNT+1) en los 3 bancos de patrones y rellenar colores
+	CALL	FB_INIT_TILE_FONT
+	CALL	FB_INIT_SPRITES
+@FB_CHG_DONE:
+	JP	@FB_RET_ZERO
+
+; --- VDU 23, sub, b1..b8 (Tiles SCREEN 2/4 y Sprites MSX1/MSX2) ---
+@FB_VDU23:
+	CALL	FB_IS_TILE_MODE
+	JP	NZ, @FB_RET_ZERO    ; Solo activo en SCREEN 2 / SCREEN 4
+	LD	A, (FB_ARGV + 0)
+	CP	27
+	JP	Z, @FB_SPR_CMD
+	CP	28
+	JP	Z, @FB_SPR_LPAT
+	CP	29
+	JP	Z, @FB_SPR_LCOL
+	CP	30
+	JP	Z, @FB_TILE_COL
+	CP	32
+	JP	C, @FB_RET_ZERO
+	; sub >= 32: definir patron de tile 8x8 en los 3 bancos (0000h, 0800h, 1000h)
+	LD	(FB_LAST_TILE), A
+	LD	DE, 0000H
+	CALL	FB_WRITE_TILE_3BANKS
+	JP	@FB_RET_ZERO
+
+@FB_TILE_COL:
+	; VDU 23, 30, c0..c7: color de 8 filas para FB_LAST_TILE en 2000h, 2800h, 3000h
+	LD	A, (FB_LAST_TILE)
+	LD	DE, 2000H
+	CALL	FB_WRITE_TILE_3BANKS
+	JP	@FB_RET_ZERO
+
+@FB_SPR_LPAT:
+	; VDU 23, 28, b1..b8: subir 8 bytes a 3800h + FB_SPR_CPAT * 8 y auto-incrementar
+	LD	A, (FB_SPR_CPAT)
+	LD	L, A
+	LD	H, 0
+	ADD	HL, HL
+	ADD	HL, HL
+	ADD	HL, HL
+	LD	DE, 3800H
+	ADD	HL, DE
+	EX	DE, HL              ; DE = destino VRAM
+	LD	HL, FB_ARGV + 1     ; HL = 8 bytes de patron
+	LD	B, 8
+	CALL	FB_COPY_TO_VRAM
+	LD	A, (FB_SPR_CPAT)
+	INC	A
+	LD	(FB_SPR_CPAT), A
+	JP	@FB_RET_ZERO
+
+@FB_SPR_LCOL:
+	; VDU 23, 29, c0..c7: Mode 1 (S2) guarda color en SAT; Mode 2 (S4) sube 8 filas a 1C00h
+	LD	A, (SCRMOD)
+	CP	4
+	JR	Z, @FB_SCOL_M2
+	; SCREEN 2 (Sprite Mode 1): 1 color por sprite en FB_SPR_COL[n]
+	LD	A, (FB_SPR_ACT)
+	LD	E, A
+	LD	D, 0
+	LD	HL, FB_SPR_COL
+	ADD	HL, DE
+	LD	A, (FB_ARGV + 1)
+	LD	(HL), A
+	CALL	FB_SYNC_SPR_SAT
+	JP	@FB_RET_ZERO
+@FB_SCOL_M2:
+	; SCREEN 4 (Sprite Mode 2): SCT en 1C00h + n*16 + FB_SPR_CROW
+	LD	A, (FB_SPR_ACT)
+	LD	L, A
+	LD	H, 0
+	ADD	HL, HL
+	ADD	HL, HL
+	ADD	HL, HL
+	ADD	HL, HL              ; n * 16
+	LD	A, (FB_SPR_CROW)
+	LD	E, A
+	LD	D, 0
+	ADD	HL, DE
+	LD	DE, 1C00H
+	ADD	HL, DE
+	EX	DE, HL              ; DE = destino VRAM en SCT
+	LD	HL, FB_ARGV + 1
+	LD	B, 8
+	CALL	FB_COPY_TO_VRAM
+	LD	A, (FB_SPR_CROW)
+	XOR	08H
+	LD	(FB_SPR_CROW), A
+	JP	@FB_RET_ZERO
+
+@FB_SPR_CMD:
+	LD	A, (FB_ARGV + 1)    ; Subcomando sprite (4, 7, 10, 11, 12, 13, 14)
+	CP	4
+	JP	Z, @FB_SC_SEL
+	CP	7
+	JP	Z, @FB_SC_MODE
+	CP	10
+	JP	Z, @FB_SC_PAT
+	CP	11
+	JP	Z, @FB_SC_SHOW
+	CP	12
+	JP	Z, @FB_SC_HIDE
+	CP	13
+	JP	Z, @FB_SC_ABS
+	CP	14
+	JR	Z, @FB_SC_REL
+	JP	@FB_RET_ZERO
+
+@FB_SC_SEL:
+	LD	A, (FB_ARGV + 2)
+	AND	1FH                 ; 0..31
+	LD	(FB_SPR_ACT), A
+	XOR	A
+	LD	(FB_SPR_CROW), A
+	JP	@FB_RET_ZERO
+
+@FB_SC_MODE:
+	LD	A, (FB_ARGV + 2)
+	AND	03H
+	LD	B, A
+	LD	A, (RG1SAV)
+	AND	0FCH
+	OR	B
+	LD	B, A                ; B = nuevo R#1
+	LD	C, 1                ; C = registro 1
+	LD	IX, WRTVDP
+	LD	IY, (EXPTBL - 1)
+	CALL	CALSLT
+	JP	@FB_RET_ZERO
+
+@FB_SC_PAT:
+	LD	A, (FB_ARGV + 2)
+	LD	(FB_SPR_CPAT), A
+	LD	C, A
+	LD	A, (FB_SPR_ACT)
+	LD	E, A
+	LD	D, 0
+	LD	HL, FB_SPR_PAT
+	ADD	HL, DE
+	LD	(HL), C
+	CALL	FB_SYNC_SPR_SAT
+	JP	@FB_RET_ZERO
+
+@FB_SC_SHOW:
+	LD	C, 1
+	JR	@FB_SC_VIS
+@FB_SC_HIDE:
+	LD	C, 0
+@FB_SC_VIS:
+	LD	A, (FB_SPR_ACT)
+	LD	E, A
+	LD	D, 0
+	LD	HL, FB_SPR_VIS
+	ADD	HL, DE
+	LD	(HL), C
+	CALL	FB_SYNC_SPR_SAT
+	JP	@FB_RET_ZERO
+
+@FB_SC_ABS:
+	; Pixeles fisicos directos: X = FB_ARGV[2], Y = FB_ARGV[4]
+	LD	A, (FB_SPR_ACT)
+	LD	E, A
+	LD	D, 0
+	LD	HL, FB_SPR_X
+	ADD	HL, DE
+	LD	A, (FB_ARGV + 2)
+	LD	(HL), A
+	LD	HL, FB_SPR_Y
+	ADD	HL, DE
+	LD	A, (FB_ARGV + 4)
+	LD	(HL), A
+	CALL	FB_SYNC_SPR_SAT
+	JP	@FB_RET_ZERO
+
+@FB_SC_REL:
+	; Desplazamiento relativo fisico (8 bits con signo): dx = ARGV[2], dy = ARGV[4]
+	LD	A, (FB_SPR_ACT)
+	LD	E, A
+	LD	D, 0
+	LD	HL, FB_SPR_X
+	ADD	HL, DE
+	LD	A, (FB_ARGV + 2)
+	ADD	A, (HL)
+	LD	(HL), A
+	LD	HL, FB_SPR_Y
+	ADD	HL, DE
+	LD	A, (FB_ARGV + 4)
+	ADD	A, (HL)
+	LD	(HL), A
+	CALL	FB_SYNC_SPR_SAT
+	JP	@FB_RET_ZERO
+
+; ------------------------------------------------------------------------------
+; Helpers del subsistema minimo de Tiles y Sprites
+; ------------------------------------------------------------------------------
+
+; FB_IS_TILE_MODE: Devuelve Zero = 1 (Z) si SCRMOD es 2 o 4
+FB_IS_TILE_MODE:
+	LD	A, (SCRMOD)
+	CP	2
+	RET	Z
+	CP	4
+	RET
+
+; FB_WRITE_TILE_3BANKS: Copia 8 bytes de FB_ARGV+1 a DE + A*8 en los 3 bancos (+800h)
+FB_WRITE_TILE_3BANKS:
+	LD	L, A
+	LD	H, 0
+	ADD	HL, HL
+	ADD	HL, HL
+	ADD	HL, HL              ; A * 8
+	ADD	HL, DE              ; HL = dir banco 0
+	LD	B, 3
+@FB_B3_LP:
+	PUSH	BC
+	PUSH	HL
+	EX	DE, HL              ; DE = destino VRAM
+	LD	HL, FB_ARGV + 1     ; HL = origen RAM
+	LD	B, 8
+	CALL	FB_COPY_TO_VRAM
+	POP	HL
+	LD	DE, 0800H
+	ADD	HL, DE              ; Siguiente banco (+2048 bytes)
+	POP	BC
+	DJNZ	@FB_B3_LP
+	RET
+
+; FB_INIT_TILE_FONT: Copia la fuente ROM (2048B) a los 3 bancos (0000h/0800h/1000h)
+; y rellena los 3 bancos de color (2000h..37FFh) con (FORCLR << 4) | BAKCLR.
+FB_INIT_TILE_FONT:
+	LD	DE, 0000H
+	LD	B, 3
+@FB_TF_LP:
+	PUSH	BC
+	PUSH	DE
+	LD	HL, (CGPNT + 1)     ; Direccion de la fuente en ROM BIOS (Pagina 0)
+	LD	BC, 0800H
+	LD	IX, LDIRVM
+	LD	IY, (EXPTBL - 1)
+	CALL	CALSLT
+	POP	HL
+	LD	DE, 0800H
+	ADD	HL, DE
+	EX	DE, HL
+	POP	BC
+	DJNZ	@FB_TF_LP
+	LD	A, (FORCLR)
+	RLCA
+	RLCA
+	RLCA
+	RLCA
+	AND	0F0H
+	LD	E, A
+	LD	A, (BAKCLR)
+	AND	0FH
+	OR	E
+	LD	HL, 2000H
+	LD	BC, 1800H           ; 3 * 2048 = 6144 bytes
+	LD	IX, FILVRM
+	LD	IY, (EXPTBL - 1)
+	JP	CALSLT
+
+; FB_INIT_SPRITES: Limpia estado RAM y oculta los 32 sprites en SAT
+FB_INIT_SPRITES:
+	XOR	A
+	LD	(FB_SPR_ACT), A
+	LD	(FB_SPR_CPAT), A
+	LD	(FB_SPR_CROW), A
+	LD	HL, FB_SPR_X
+	LD	DE, FB_SPR_X + 1
+	LD	BC, 32 * 5 - 1
+	LD	(HL), A
+	LDIR
+	; Ocultar los 32 sprites en SAT (Y=192 en S2, Y=212 en S4 para no cortar planos)
+	LD	B, 32
+	XOR	A
+@FB_IS_LP:
+	PUSH	BC
+	PUSH	AF
+	LD	(FB_SPR_ACT), A
+	CALL	FB_SYNC_SPR_SAT
+	POP	AF
+	INC	A
+	POP	BC
+	DJNZ	@FB_IS_LP
+	XOR	A
+	LD	(FB_SPR_ACT), A
+	RET
+
+; FB_SYNC_SPR_SAT: Actualiza los 4 bytes en SAT del sprite activo (FB_SPR_ACT)
+;   SCREEN 2 (Mode 1): SAT en 1B00h, Y oculto = 192 (< 208)
+;   SCREEN 4 (Mode 2): SAT en 1E00h, Y oculto = 212 (< 216)
+FB_SYNC_SPR_SAT:
+	LD	A, (FB_SPR_ACT)
+	LD	E, A
+	LD	D, 0
+	LD	HL, FB_SPR_VIS
+	ADD	HL, DE
+	LD	A, (HL)
+	OR	A
+	JR	NZ, @FB_SV_ON
+	; Oculto: Y = 212 en SCREEN 4, Y = 192 en SCREEN 2
+	LD	A, (SCRMOD)
+	CP	4
+	LD	A, 212
+	JR	Z, @FB_SV_YOK
+	LD	A, 192
+	JR	@FB_SV_YOK
+@FB_SV_ON:
+	LD	HL, FB_SPR_Y
+	ADD	HL, DE
+	LD	A, (HL)
+	DEC	A                   ; VDP dibuja el sprite en Y + 1
+@FB_SV_YOK:
+	LD	(SCRAP + 0), A      ; Byte 0: Y
+	LD	HL, FB_SPR_X
+	ADD	HL, DE
+	LD	A, (HL)
+	LD	(SCRAP + 1), A      ; Byte 1: X
+	LD	HL, FB_SPR_PAT
+	ADD	HL, DE
+	LD	A, (HL)
+	LD	(SCRAP + 2), A      ; Byte 2: Patron
+	LD	HL, FB_SPR_COL
+	ADD	HL, DE
+	LD	A, (HL)
+	LD	(SCRAP + 3), A      ; Byte 3: Color (Mode 1) / Reservado (Mode 2)
+
+	; Calcular direccion SAT: 1B00h (S2) o 1E00h (S4) + n*4
+	LD	L, E
+	LD	H, 0
+	ADD	HL, HL
+	ADD	HL, HL
+	LD	A, (SCRMOD)
+	CP	4
+	LD	DE, 1E00H
+	JR	Z, @FB_SAT_OK
+	LD	DE, 1B00H
+@FB_SAT_OK:
+	ADD	HL, DE
+	EX	DE, HL              ; DE = destino VRAM en SAT
+	LD	HL, SCRAP           ; HL = 4 bytes en RAM
+	LD	B, 4
+	JP	FB_COPY_TO_VRAM
+
+; FB_COPY_TO_VRAM: Copia B bytes de RAM (HL, seguro en Pagina 0) a VRAM (DE)
+; usando WRTVRM via CALSLT para evitar que LDIRVM lea ROM en Pagina 0.
+FB_COPY_TO_VRAM:
+@FB_CV_LP:
+	LD	A, (HL)
+	INC	HL
+	PUSH	BC
+	PUSH	HL
+	PUSH	DE
+	EX	DE, HL              ; HL = direccion VRAM destino
+	LD	IX, WRTVRM
+	LD	IY, (EXPTBL - 1)
+	CALL	CALSLT
+	POP	DE
+	INC	DE
+	POP	HL
+	POP	BC
+	DJNZ	@FB_CV_LP
+	RET
 
 ;-----------------MINIMUN ROUTINES FOR OUTPUT CHARS WITHOUT GRX.BIN-------
 
