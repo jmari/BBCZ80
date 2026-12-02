@@ -74,7 +74,7 @@ VDU_DEVICE_ID EQU 150
 
 ;
 	;PUBLIC	OSCALL      implemented in cmos.asm
-	EXTERN	CLRSCN      ;implemented in dist.asm
+	PUBLIC	CLRSCN      ;implemented in dist.asm
 	;PUBLIC	PUTCSR      implemented in dist.asm
 	;PUBLIC	GETCSR      implemented in dist.asm
 	;PUBLIC	PUTIME      implemented in dist.asm
@@ -1284,6 +1284,13 @@ PUTIMS:	LD	A,E		;Length
 	LD	(HL),A
 	LD	A,15
 	JP	OSWORD
+
+
+
+
+CLRSCN:
+    LD      A, 12
+    JP      WRITE_VDU
 
 ;--------------------------------------VDU OPERATIONS--------------------------------------
 ;

@@ -1775,6 +1775,8 @@ VDP_TILE_DEF_COL:
     LD      DE, 2000H
 
 ; Helper: escribe 8 bytes desde HL (orden inverso) en DE + A*8 en los 3 bancos
+; Entrada: A = código de tile (32..255), DE = base VRAM (0000H patrones / 2000H color),
+;          HL = puntero a VDU_ARGV + 7 (8 bytes en orden inverso)
 TILE_WRITE_3BANKS:
     PUSH    HL                  ; Guardar puntero a VDU_ARGV + 7
     LD      L, A
@@ -1782,13 +1784,15 @@ TILE_WRITE_3BANKS:
     ADD     HL, HL              ; * 2
     ADD     HL, HL              ; * 4
     ADD     HL, HL              ; * 8
-    ADD     HL, DE              ; HL = dir VRAM banco 0
+    ADD     HL, DE              ; HL = dir VRAM banco 0 (DE + code*8)
     POP     DE                  ; DE = puntero a VDU_ARGV + 7
+
     LD      B, 3
 @T3B_BANK:
-    PUSH    BC
-    PUSH    HL                  ; Guardar dir VRAM banco actual
+    PUSH    BC                  ; Guardar contador de bancos
     PUSH    DE                  ; Guardar puntero a VDU_ARGV + 7
+    PUSH    HL                  ; Guardar dir VRAM banco actual
+
     CALL    WAIT_VDP_READY
     DI
     CALL    VDP_SET_VRAM_WR
@@ -1799,11 +1803,12 @@ TILE_WRITE_3BANKS:
     DEC     DE
     DJNZ    @T3B_BYTE
     EI
-    POP     DE                  ; Restaurar puntero a VDU_ARGV + 7
-    POP     HL                  ; Restaurar dir VRAM banco actual
+
+    POP     HL                  ; Recuperar dir VRAM banco actual
     LD      BC, 0800H
-    ADD     HL, BC              ; Siguiente banco (+2048 bytes)
-    POP     BC
+    ADD     HL, BC              ; Avanzar al siguiente banco (+2048 bytes)
+    POP     DE                  ; Restaurar puntero a VDU_ARGV + 7
+    POP     BC                  ; Restaurar contador de bancos
     DJNZ    @T3B_BANK
     RET
 

@@ -16,7 +16,6 @@
 ;R.T.RUSSELL, 11-03-1984, 03-05-1989, 12-05-2024
 ;
 ;
-	PUBLIC	CLRSCN
 	PUBLIC	PUTCSR
 	PUBLIC	GETCSR
 	PUBLIC	PUTIME
@@ -42,7 +41,7 @@
 ;features via this table:
 ;
 	JP	INIT
-CLRSCN:	JP	CLS		    ;CLEAR SCREEN
+
 PUTCSR:	JP	PCSR		;SET CURSOR POSN.
 GETCSR:	JP	GCSR		;READ CURSOR POSN.
 PUTIME:	JP	PTIME		;SET ELAPSED TIME
@@ -162,38 +161,11 @@ WAIT:	PUSH	HL
 	JR	C,WAIT	
 INKEY1:	POP	BC
 	RET
-;
-;CLS	- Clear screen.
-;	  (Customise to suit your VDU)
-; 	  Destroys: A,D,E,H,L,F
-;
-CLS: PUSH IX
-	PUSH IY
-    LD	IX,00C3H             ;address of BIOS routine
-	LD     IY,(EXPTBL-1)       ;BIOS slot in iy
-	XOR  A
-	CALL   CALSLT              ;interslot call
-	POP IY
-	POP IX
-	RET
-;
-;PCSR	- Move cursor to specified position.
-;   	  Inputs: DE = horizontal position (LHS=0)
-;                 HL = vertical position (TOP=0)
-; 	  Destroys: A,D,E,H,L,F
-;
 
 
-PCSR_OLD: 
-	PUSH IX
-	PUSH IY
-    LD  H, E       ; Cargar en C la coordenada X (columna)
-    LD	IX,00C6H             ;address of BIOS routine
-	LD     IY,(EXPTBL-1)       ;BIOS slot in iy
-	CALL   CALSLT              ;interslot call
-	POP IY
-	POP IX
-	RET
+
+
+
 ;
 ;GCSR	- Return cursor coordinates.
 ;   	  Outputs:  DE = X coordinate (POS)
