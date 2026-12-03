@@ -21,6 +21,11 @@
     PUBLIC  EXEC_REMOTE
     PUBLIC  BACK_FROM_ENDPRO
     PUBLIC START_OF_P2 
+    PUBLIC  FIND_REMOTE_PROC
+    PUBLIC  RPROCHK
+    PUBLIC  RFNCHK
+    PUBLIC  ENDPR_REM
+    PUBLIC  FNEND_REM
 
 
     EXTERN ALLOCATE_SEGMENT         ;MAPPER.ASM
@@ -71,6 +76,11 @@
     EXTERN  USER
 	EXTERN	GETDEF
     EXTERN  PROCADDR
+    EXTERN  STAVAR          ; DATA.ASM
+    EXTERN  RANGE           ; MAIN.ASM
+    EXTERN  CREATE          ; MAIN.ASM
+    EXTERN  SEARCH_TOK      ; EXEC.ASM
+    EXTERN  FNEND3          ; EXEC.ASM
 
 
 
@@ -380,4 +390,216 @@ BRAKET:	CALL	NXT
 	CP	')'
 	JR NZ,BRAKET
   
-    JP      XEQ    
+    JP      XEQ
+; =============================================================================
+; PASO 1 Y 2: LLAMADA A PROC Y FN REMOTOS SIN PARAMETROS EN PAGINA 2
+;             MARCOS DE PILA: RPROCHK (ENDPROC) Y RFNCHK (FNEND / =)
+; =============================================================================
+TDEF            EQU 0DDH
+TFN_TOK         EQU 0A4H
+REM_NAME_BUF:   DEFS 32             ; Copia del token (TPROC/TFN) + nombre + CR
+REM_CALLER_SEG: DEFB 0              ; Segmento del llamador
+REM_CALLER_IY:  DEFW 0              ; Puntero de retorno en el llamador
+REM_IS_FN:      DEFB 0              ; 0 = PROC remoto, 1 = FN remota
+
+; Etiquetas marcador en pila para ENDPRO y FNEND
+RPROCHK         EQU $
+RFNCHK          EQU $ + 1
+
+; -----------------------------------------------------------------------------
+; SAVE_CTX_CUR / LOAD_CTX_CUR:
+; Guarda/restaura STAVAR..USER sin tocar ACCS ni BUFFER.
+; Si el segmento activo es MAIN_SEGMENT usa CONTEXT_COPY; si es libreria usa P2.
+; -----------------------------------------------------------------------------
+SAVE_CTX_CUR:
+    CALL    GET_CURRENT_SEGMENT_P2
+    LD      HL, MAIN_SEGMENT
+    CP      (HL)
+    LD      DE, CONTEXT_COPY
+    JR      Z, @SC_COPY
+    LD      DE, START_OF_P2 + (STAVAR - ACCS)
+@SC_COPY:
+    LD      HL, STAVAR
+    LD      BC, USER - STAVAR
+    LDIR
+    RET
+
+LOAD_CTX_CUR:
+    CALL    GET_CURRENT_SEGMENT_P2
+    LD      HL, MAIN_SEGMENT
+    CP      (HL)
+    LD      HL, CONTEXT_COPY
+    JR      Z, @LC_COPY
+    LD      HL, START_OF_P2 + (STAVAR - ACCS)
+@LC_COPY:
+    LD      DE, STAVAR
+    LD      BC, USER - STAVAR
+    LDIR
+    RET
+
+; -----------------------------------------------------------------------------
+; FIND_REMOTE_PROC:
+; Entrada desde PROC3: IY apunta al token TPROC o TFN en el llamador.
+; Pila: [SP+0] = PROCHK o FNCHK, [SP+2] = AF (de PROC: o FN:)
+; -----------------------------------------------------------------------------
+FIND_REMOTE_PROC:
+    LD      A, (TOTAL_SEGMENTS)
+    OR      A
+    JP      Z, @REM_NOT_FOUND_FAST
+
+    ; 1. Registrar si es FN (1) o PROC (0) y copiar token + nombre a REM_NAME_BUF
+    LD      DE, REM_NAME_BUF
+    LD      A, (IY)                 ; Token TPROC (0F2h) o TFN (0A4h)
+    LD      (DE), A
+    CP      TFN_TOK
+    LD      A, 0
+    JR      NZ, @STORE_IS_FN
+    INC     A
+@STORE_IS_FN:
+    LD      (REM_IS_FN), A
+    INC     DE
+    INC     IY
+@COPY_NAME:
+    CALL    RANGE                   ; Caracter valido de nombre (incluye $, %, etc.)?
+    JR      C, @NAME_DONE
+    CP      '('                     ; Detener si hubiera '('
+    JR      Z, @NAME_DONE
+    LD      (DE), A
+    INC     DE
+    INC     IY
+    JR      @COPY_NAME
+@NAME_DONE:
+    LD      A, CR
+    LD      (DE), A                 ; Terminador para GETDEF
+
+    ; 2. Guardar estado del llamador
+    LD      (REM_CALLER_IY), IY
+    CALL    GET_CURRENT_SEGMENT_P2
+    LD      (REM_CALLER_SEG), A
+    CALL    SAVE_CTX_CUR
+
+    ; 3. Recorrer RESERVED_SEGMENTS desde el mas reciente (TOTAL_SEGMENTS-1 .. 0)
+    LD      A, (TOTAL_SEGMENTS)
+    LD      B, A
+    LD      E, A
+    DEC     E
+    LD      D, 0
+    LD      HL, RESERVED_SEGMENTS
+    ADD     HL, DE                  ; Apunta al ultimo segmento instalado
+@SCAN_SEGS:
+    PUSH    BC
+    PUSH    HL
+    LD      A, (HL)                 ; Segmento candidato
+    LD      C, A
+    LD      A, (REM_CALLER_SEG)
+    CP      C
+    JR      Z, @NEXT_SEG            ; Saltar el propio segmento llamador
+
+    LD      A, C
+    CALL    SELECT_SEGMENT_P2
+    CALL    LOAD_CTX_CUR
+
+    ; 3a. Buscar primero en la cache (PROPTR o FNPTR) del segmento candidato
+    LD      IY, REM_NAME_BUF
+    CALL    GETDEF
+    JR      Z, @FOUND_REMOTE
+
+    ; 3b. Si no estaba en cache, escanear DEF desde (PAGE) con SEARCH_TOK original
+    LD      HL, (PAGE)
+@RPROC2:
+    LD      A, TDEF
+    CALL    SEARCH_TOK
+    JR      C, @RPROC_END_SCAN
+    PUSH    HL
+    POP     IY
+    INC     IY                      ; Saltar TDEF
+    CALL    NXT
+    CALL    GETDEF
+    PUSH    IY
+    POP     DE
+    JR      C, @RPROC6
+    CALL    NZ, CREATE
+    PUSH    IY
+    POP     DE
+    LD      (HL), E
+    INC     HL
+    LD      (HL), D
+@RPROC6:
+    EX      DE, HL
+    LD      A, CR
+    LD      B, A
+    CPIR
+    JR      @RPROC2
+
+@RPROC_END_SCAN:
+    LD      IY, REM_NAME_BUF
+    CALL    GETDEF
+    JR      Z, @FOUND_REMOTE
+
+    ; No encontrado aqui: guardar cache actualizada del candidato y seguir
+    CALL    SAVE_CTX_CUR
+@NEXT_SEG:
+    POP     HL
+    DEC     HL                      ; Siguiente segmento anterior
+    POP     BC
+    DJNZ    @SCAN_SEGS
+
+    ; 4. No existe en ningun segmento -> restaurar llamador y error 29
+    LD      A, (REM_CALLER_SEG)
+    CALL    SELECT_SEGMENT_P2
+    CALL    LOAD_CTX_CUR
+    LD      IY, (REM_CALLER_IY)
+@REM_NOT_FOUND_FAST:
+    LD      A, 29
+    JP      ERROR                   ; "No such FN/PROC"
+
+; 5. Encontrado en el segmento actualmente mapeado en Pagina 2
+@FOUND_REMOTE:
+    POP     BC                      ; Descartar HL de @SCAN_SEGS
+    POP     BC                      ; Descartar contador B de @SCAN_SEGS
+
+    LD      E, (HL)                 ; DE = direccion del cuerpo de DEF PROC / DEF FN
+    INC     HL
+    LD      D, (HL)
+
+    ; Reemplazar marco local (PROCHK/FNCHK + AF) por marco remoto (RPROCHK/RFNCHK)
+    POP     BC                      ; Descartar PROCHK o FNCHK
+    POP     AF                      ; Descartar AF de PROC: o FN:
+
+    LD      HL, (REM_CALLER_IY)
+    PUSH    HL                      ; [SP+4]: IY de retorno en el llamador
+    LD      A, (REM_CALLER_SEG)
+    PUSH    AF                      ; [SP+2]: Segmento del llamador
+    LD      A, (REM_IS_FN)
+    OR      A
+    LD      HL, RPROCHK
+    JR      Z, @PUSH_REM_CHK
+    LD      HL, RFNCHK
+@PUSH_REM_CHK:
+    PUSH    HL                      ; [SP+0]: Marcador RPROCHK o RFNCHK
+
+    PUSH    DE
+    POP     IY                      ; IY = inicio del DEF PROC / DEF FN remoto
+    JP      XEQ
+
+; -----------------------------------------------------------------------------
+; ENDPR_REM: Retorno desde ENDPRO al encontrar RPROCHK en la pila
+; -----------------------------------------------------------------------------
+ENDPR_REM:
+    CALL    SAVE_CTX_CUR            ; Guardar estado del segmento libreria
+    POP     AF                      ; Recuperar segmento del llamador
+    CALL    SELECT_SEGMENT_P2
+    CALL    LOAD_CTX_CUR            ; Restaurar contexto del llamador
+    POP     IY                      ; Restaurar IY tras el nombre del PROC
+    JP      XEQ
+
+; -----------------------------------------------------------------------------
+; FNEND_REM: Retorno desde FNEND (=) al encontrar RFNCHK en la pila
+; Preserva A'B'C'D'E' (resultado numerico o longitud) y ACCS (resultado string)
+; -----------------------------------------------------------------------------
+FNEND_REM:
+    CALL    SAVE_CTX_CUR            ; Guardar estado del segmento libreria
+    POP     AF                      ; Recuperar segmento del llamador
+    CALL    SELECT_SEGMENT_P2
+    CALL    LOAD_CTX_CUR            ; Restaurar contexto del llamador
+    JP      FNEND3                  ; Pop IY, desempaqueta resultado y RET a EXPR

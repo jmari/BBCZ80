@@ -40,6 +40,13 @@
 	PUBLIC	MODIFS
 	;-----------------------------------------------------------
 	PUBLIC	DSRCH    ;WE USE THESE FUNCTION IN INSTALL.ASM MODULE
+	PUBLIC	SEARCH_TOK
+	PUBLIC	FNEND3
+	EXTERN	FIND_REMOTE_PROC
+	EXTERN	RPROCHK
+	EXTERN	RFNCHK
+	EXTERN	ENDPR_REM
+	EXTERN	FNEND_REM
 	PUBLIC 	CR
 	PUBLIC 	TLAST
 	PUBLIC 	TCMD
@@ -215,6 +222,7 @@ TGOTO	EQU	0E5H
 TLOCAL	EQU	0EAH
 TNEXT	EQU	0EDH
 TON	EQU	0EEH
+TFN	EQU	0A4H
 TPROC	EQU	0F2H
 TREM	EQU	0F4H
 TREPEAT	EQU	0F5H
@@ -505,6 +513,10 @@ FNEND2:	POP	BC
 	XOR	A
 	SBC	HL,BC
 	JR	Z,FNEND3
+	LD	HL,RFNCHK
+	XOR	A
+	SBC	HL,BC
+	JP	Z,FNEND_REM
 	PUSH	BC
 	CALL	RESLOC
 	JR	NZ,FNEND2
@@ -1126,10 +1138,16 @@ PROC6:  EX      DE,HL       ; Salta el resto de la línea para seguir buscando e
         CPIR                ; Busca el final de línea (CR)
         JR      PROC2       ; Bucle de búsqueda
 
-PROC3:  POP     IY          ; Si llegamos aquí y no estaba -> Error
+PROC3:  POP     IY          ; Si llegamos aquí y no estaba -> buscar en Pagina 2
         CALL    GETDEF
+        JR      Z,PROC4     ; Encontrado durante el escaneo local
+        LD      A,(IY)
+        CP      TPROC
+        JP      Z,FIND_REMOTE_PROC
+        CP      TFN
+        JP      Z,FIND_REMOTE_PROC
         LD      A,29
-        JR      NZ,ERROR3   ; "No such FN/PROC"
+        JR      ERROR3      ; "No such FN/PROC"
 
 ; --- PREPARACIÓN PARA LA EJECUCIÓN ---
 PROC4:  LD      E,(HL)      ; HL tenía la dirección en la tabla, ahora DE tiene
@@ -1228,7 +1246,15 @@ LOCAL:	CP	TERROR
 	OR	A
 	SBC	HL,BC
 	JR	Z,LOCAL1
+	LD	HL,RFNCHK
+	OR	A
+	SBC	HL,BC
+	JR	Z,LOCAL1
 	LD	HL,PROCHK
+	OR	A
+	SBC	HL,BC
+	JR	Z,LOCAL1
+	LD	HL,RPROCHK
 	OR	A
 	SBC	HL,BC
 	JR	Z,LOCAL1
@@ -1276,10 +1302,14 @@ LOCAL4:	LD	(IX+0),1	;FLAG LOCAL ARRAY
 ;ENDPROC
 ;
 ENDPRO:	POP	BC
-	LD	HL,PROCHK	;PROC MARKER
+	LD	HL,PROCHK	;PROC MARKER (local)
 	XOR	A
 	SBC	HL,BC
 	JR	Z,ENDPR1
+	LD	HL,RPROCHK	;PROC MARKER (remoto en Pagina 2)
+	XOR	A
+	SBC	HL,BC
+	JP	Z,ENDPR_REM
 	PUSH	BC		;PUT BACK
 	CALL	RESLOC
 	JR	NZ,ENDPRO
@@ -2991,7 +3021,8 @@ XTRAC1:	LD	A,(IY)
 	JR	XTRAC1
 ;
 DSRCH:	LD	A,TDATA
-SEARCH:	LD	B,0
+SEARCH:
+SEARCH_TOK:	LD	B,0
 SRCH1:	LD	C,(HL)
 	INC	C
 	DEC	C
