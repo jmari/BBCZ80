@@ -46,7 +46,6 @@
     EXTERN  CLEAR   ; MAIN.ASM
     EXTERN  PBCDL   ; MAIN.ASM
     EXTERN  OUTCHR  ; MAIN.ASM
-    EXTERN  GETVAR
     EXTERN  OSCLI   ; CMOS.ASM
     ;----VARS
     EXTERN  DATPTR  ; DATA.ASM
@@ -89,6 +88,9 @@
     EXTERN  EXPR            ; EVAL.ASM
     EXTERN  PUSHS           ; EVAL.ASM
     EXTERN  BRAKET          ; EVAL.ASM
+    EXTERN  CHECK           ; EXEC.ASM
+    EXTERN  FREE            ; DATA.ASM
+    EXTERN  GETVAR          ; MAIN.ASM
 
 
 
@@ -107,6 +109,7 @@ RESERVED_SEGMENTS:  DEFS 249,0      ; Reserve ten segments, asumming 256 segment
                                     ; msxdos has almost 6 ram segments reserved and VDU ext has one
 CURRENT_SEG:        DEFB 0
 DEFPROC_SEG:        DEFB 0
+IN_INSTALL:         DEFB 0      ; >0 mientras hay un INSTALL en curso
 
 ; Register the segment as reserved by us
 ; inputs: A, segment number
@@ -216,6 +219,8 @@ INSTALL:
     CALL REG_SEGMENT
     ;ENTRADA: A = Número de segmento (0-255)
 SWAP_SEGMENT:
+    LD      HL, IN_INSTALL
+    INC     (HL)                ; Marca que estamos ejecutando un INSTALL activo
     CALL SELECT_SEGMENT_P2  
     CALL COPY_ACTIVE_CONTEXT_TO_P2
     ; --- PARTE 2: Limpieza de Pila y Carga ---  
@@ -330,8 +335,22 @@ NEWLIN:	LD	A,(IY+0)	;A=LINE LENGTH
 	CALL	OSCLI
 	JP	XEQ
 SWAP_CONTEXT:
-    JP RESTORE_HIMEM   
+    LD      A, (IN_INSTALL)
+    OR      A
+    JP      NZ, RESTORE_HIMEM   ; Retorno normal de INSTALL (restaura pila y sigue llamador)
+
+    ; Retorno limpio tras depurar (o ejecutar END) dentro de un PROC/FN remoto en P2
+    CALL    SAVE_CTX_CUR        ; Guarda el contexto/ediciones de la libreria en su segmento P2
+    LD      A, (MAIN_SEGMENT)
+    CALL    SELECT_SEGMENT_P2   ; Mapea el segmento principal en Pagina 2
+    CALL    LOAD_CTX_CUR        ; Restaura STAVAR..USER del principal desde CONTEXT_COPY
+    LD      E, 0
+    CALL    OSSHUT              ; Cierra archivos abiertos
+    JP      WARM                ; Vuelve limpio al prompt '>' del programa principal
+
 BACK_TO_P2:
+    LD      HL, IN_INSTALL
+    DEC     (HL)                ; Finaliza el INSTALL activo
     CALL COPY_ACTIVE_CONTEXT_TO_BUFFER   ;EN BUFFER ESTA EL CONTEXTO ACTIVO
     CALL COPY_P2_TO_ACTIVE_CONTEXT       ;EN P2 ESTABA EL CONTEXTO ANTERIOR, LO CARGAMOS DE NUEVO
     CALL COPY_BUFFER_TO_P2
@@ -399,24 +418,30 @@ OLD_BRAKET:	CALL	NXT
 	JR NZ,OLD_BRAKET
   
     JP      XEQ
-
 ; =============================================================================
-; PASO 1, 2 Y 3: LLAMADA A PROC Y FN REMOTOS EN PAGINA 2 CON PASO DE PARAMETROS
-;                MARCOS DE PILA: RPROCHK (ENDPROC) Y RFNCHK (FNEND / =)
+; LLAMADAS REMOTAS A PROC Y FN EN PAGINA 2 CON PASO DE PARAMETROS REENTRANTE
+; SOPORTA ANIDAMIENTO EN ARGUMENTOS (EJ: FN1(FN2(X), FN3$(A$))) USANDO LA PILA
+; MARCOS DE PILA: RPROCHK (ENDPROC) Y RFNCHK (FNEND / =)
 ; =============================================================================
 TDEF            EQU 0DDH
 TFN_TOK         EQU 0A4H
+REM_MAX_PARAMS  EQU 32              ; Maximo de parametros formales por PROC/FN
+
+; Variables de trabajo (solo se usan en fases sin llamadas reentrantes a EXPR)
 REM_NAME_BUF:   DEFS 32             ; Copia del token (TPROC/TFN) + nombre + CR
-REM_CALLER_SEG: DEFB 0              ; Segmento del llamador
-REM_CALLER_IY:  DEFW 0              ; Puntero de retorno en el llamador
+REM_CALLER_SEG: DEFB 0              ; Segmento del llamador (temporal en Fase 0)
+REM_DEST_SEG:   DEFB 0              ; Segmento destino (temporal en Fase 2)
+REM_CALLER_IY:  DEFW 0              ; Puntero de texto en el llamador
 REM_IS_FN:      DEFB 0              ; 0 = PROC remoto, 1 = FN remota
-REM_ARGC:       DEFB 0              ; Numero de argumentos evaluados en el llamador
+REM_HAS_ARGS:   DEFB 0              ; 0 = sin '(', 1 = con '('
+REM_ARGC:       DEFB 0              ; Numero de argumentos evaluados en la pila
 REM_ERR_CODE:   DEFB 0              ; Codigo de error para restaurar llamador
-REM_FORMAL_IY:  DEFW 0              ; Puntero a '(' de parametros formales en destino
-REM_BODY_IY:    DEFW 0              ; Puntero al cuerpo tras ')' en destino
-REM_ARG_PTR:    DEFW 0              ; Puntero de escritura/lectura en REM_ARG_BUF
-REM_ARG_BUF:    DEFS 512            ; Buffer de transferencia de argumentos (valor)
-REM_ARG_BUF_END EQU $
+REM_TMP_TYPE:   DEFB 0              ; Tipo formal temporal al desapilar string
+REM_RET_SLOT:   DEFW 0              ; Direccion del slot CALLER_RET_IY en pila
+REM_FORMAL_IY:  DEFW 0              ; Puntero a '(' de parametros formales
+REM_BODY_IY:    DEFW 0              ; Puntero al cuerpo del DEF tras ')'
+REM_FORMAL_PTR: DEFW 0              ; Cursor de recorrido inverso en REM_FORMALS
+REM_FORMALS:    DEFS REM_MAX_PARAMS * 3 ; Tabla [VARPTR_LO, VARPTR_HI, TYPE]
 
 ; Etiquetas marcador en pila para ENDPRO y FNEND
 RPROCHK         EQU $
@@ -465,8 +490,7 @@ FIND_REMOTE_PROC:
     JP      Z, ERROR
 
     ; 1. Registrar si es FN (1) o PROC (0) y copiar token + nombre a REM_NAME_BUF
-    ;    Replica exactamente CREATE/LOCATE: incluye '(' si va pegado al nombre,
-    ;    dejando IY apuntando a ese '(' para evaluar los argumentos en Fase 1.
+    ;    Replica CREATE/LOCATE: incluye '(' si va pegado al nombre, dejando IY en '('
     LD      DE, REM_NAME_BUF
     LD      A, (IY)                 ; Token TPROC (0F2h) o TFN (0A4h)
     LD      (DE), A
@@ -500,88 +524,21 @@ FIND_REMOTE_PROC:
     LD      A, CR
     LD      (DE), A                 ; Terminador para GETDEF
 
-    ; 2. FASE 1 (EN EL LLAMADOR): Evaluar argumentos si hay '(' tras el nombre
-    XOR     A
-    LD      (REM_ARGC), A
+    ; 2. Comprobar si la llamada lleva '(' y guardar estado actual del llamador
     CALL    NXT
+    LD      (REM_CALLER_IY), IY     ; Apunta a '(' o al primer token tras el nombre
     CP      '('
-    JR      NZ, @ARGS_EVALUATED
+    LD      A, 0
+    JR      NZ, @STORE_HAS_ARGS
+    INC     A
+@STORE_HAS_ARGS:
+    LD      (REM_HAS_ARGS), A
 
-    LD      HL, REM_ARG_BUF
-    LD      (REM_ARG_PTR), HL
-
-@EVAL_ARG_LP:
-    INC     IY                      ; Saltar '(' o ','
-    ; Comprobar espacio minimo de 260 bytes libres en REM_ARG_BUF
-    LD      HL, (REM_ARG_PTR)
-    LD      DE, REM_ARG_BUF_END - 260
-    OR      A
-    SBC     HL, DE
-    LD      A, 19                   ; "String too long" / sin espacio de args
-    JP      NC, ERROR
-
-    CALL    EXPR                    ; Evaluar argumento en contexto del llamador
-    EX      AF, AF'
-    JP      M, @PACK_STR_ARG
-
-    ; Argumento numerico: guardar [00h, C (exp), L', H', L, H]
-    PUSH    HL                      ; MSW (H, L)
-    EXX
-    PUSH    HL                      ; LSW (H', L')
-    EXX
-    LD      HL, (REM_ARG_PTR)
-    LD      (HL), 0                 ; Tag 0 = numerico
-    INC     HL
-    LD      (HL), C                 ; Exponente (0 = entero 32b)
-    INC     HL
-    POP     DE                      ; LSW
-    LD      (HL), E
-    INC     HL
-    LD      (HL), D
-    INC     HL
-    POP     DE                      ; MSW
-    LD      (HL), E
-    INC     HL
-    LD      (HL), D
-    INC     HL
-    LD      (REM_ARG_PTR), HL
-    JR      @PACK_ARG_NEXT
-
-@PACK_STR_ARG:
-    ; Argumento string: guardar [81h, E (longitud), bytes desde ACCS...]
-    LD      HL, (REM_ARG_PTR)
-    LD      (HL), 81H               ; Tag 81h = string
-    INC     HL
-    LD      (HL), E                 ; Longitud (0..255)
-    INC     HL
-    LD      A, E
-    OR      A
-    JR      Z, @STR_PACK_DONE
-    LD      C, A
-    LD      B, 0
-    EX      DE, HL                  ; DE = destino en REM_ARG_BUF
-    LD      HL, ACCS                ; HL = origen en ACCS
-    LDIR
-    EX      DE, HL                  ; HL = nuevo REM_ARG_PTR
-@STR_PACK_DONE:
-    LD      (REM_ARG_PTR), HL
-
-@PACK_ARG_NEXT:
-    LD      HL, REM_ARGC
-    INC     (HL)
-    CALL    NXT
-    CP      ','
-    JR      Z, @EVAL_ARG_LP
-    CALL    BRAKET                  ; Comprueba ')' en eval.asm y avanza IY tras ')'
-
-@ARGS_EVALUATED:
-    ; 3. Guardar estado del llamador (IY ya apunta justo tras el nombre o tras ')')
-    LD      (REM_CALLER_IY), IY
     CALL    GET_CURRENT_SEGMENT_P2
     LD      (REM_CALLER_SEG), A
     CALL    SAVE_CTX_CUR
 
-    ; 4. Recorrer RESERVED_SEGMENTS desde el mas reciente (TOTAL_SEGMENTS-1 .. 0)
+    ; 3. Recorrer RESERVED_SEGMENTS desde el mas reciente (TOTAL_SEGMENTS-1 .. 0)
     LD      A, (TOTAL_SEGMENTS)
     LD      B, A
     LD      E, A
@@ -602,12 +559,12 @@ FIND_REMOTE_PROC:
     CALL    SELECT_SEGMENT_P2
     CALL    LOAD_CTX_CUR
 
-    ; 4a. Buscar primero en la cache (PROPTR o FNPTR) del segmento candidato
+    ; 3a. Buscar primero en la cache (PROPTR o FNPTR) del segmento candidato
     LD      IY, REM_NAME_BUF
     CALL    GETDEF
     JR      Z, @FOUND_REMOTE
 
-    ; 4b. Si no estaba en cache, escanear DEF desde (PAGE) con SEARCH_TOK original
+    ; 3b. Si no estaba en cache, escanear DEF desde (PAGE) con SEARCH_TOK original
     LD      HL, (PAGE)
 @RPROC2:
     LD      A, TDEF
@@ -647,11 +604,11 @@ FIND_REMOTE_PROC:
     POP     BC
     DJNZ    @SCAN_SEGS
 
-    ; 5. No existe en ningun segmento -> restaurar llamador y error 29
+    ; 4. No existe en ningun segmento -> restaurar llamador y error 29
     LD      A, 29
     JP      @RESTORE_AND_ERROR      ; "No such FN/PROC"
 
-; 6. Encontrado en el segmento actualmente mapeado en Pagina 2
+; 5. Encontrado en el segmento actualmente mapeado en Pagina 2 (DEST_SEG)
 @FOUND_REMOTE:
     POP     BC                      ; Descartar HL de @SCAN_SEGS
     POP     BC                      ; Descartar contador B de @SCAN_SEGS
@@ -669,7 +626,7 @@ FIND_REMOTE_PROC:
     CALL    NXT                     ; Mirar si DEF PROC/FN tiene '('
 
     LD      B, A                    ; B = primer caracter no-espacio en DEF
-    LD      A, (REM_ARGC)
+    LD      A, (REM_HAS_ARGS)
     OR      A
     JR      NZ, @HAS_REMOTE_ARGS
 
@@ -679,118 +636,6 @@ FIND_REMOTE_PROC:
     LD      A, 31                   ; "Bad arguments"
     JP      Z, @RESTORE_AND_ERROR
 
-    CALL    @PUSH_REMOTE_FRAME
-    JP      XEQ
-
-@HAS_REMOTE_ARGS:
-    ; --- Caso con parametros: DEF debe empezar por '(' ---
-    LD      A, B
-    CP      '('
-    LD      A, 31                   ; "Bad arguments"
-    JP      NZ, @RESTORE_AND_ERROR
-
-    ; Apilar marco remoto ANTES de SAVLOC para que RESLOC restaure locales antes
-    CALL    @PUSH_REMOTE_FRAME
-
-    ; Guardar IY = '(' en RAM (sin tocar la pila que usa SAVLOC)
-    LD      (REM_FORMAL_IY), IY
-    EX      AF, AF'
-    XOR     A                       ; Contador RETURN = 0
-    EX      AF, AF'
-    CALL    SAVLOC                  ; Salva locales del destino sobre RPROCHK/RFNCHK
-    CALL    BRAKET                  ; Comprueba ')' en eval.asm y avanza IY al cuerpo
-    LD      (REM_BODY_IY), IY       ; Guardar inicio del cuerpo del DEF PROC/FN
-    LD      IY, (REM_FORMAL_IY)     ; Volver a '(' para asignar argumentos
-
-    ; FASE 2 (EN EL DESTINO): Asignar valores de REM_ARG_BUF a los formales
-    LD      HL, REM_ARG_BUF
-    LD      (REM_ARG_PTR), HL
-    LD      A, (REM_ARGC)
-    LD      B, A
-
-@BIND_ARG_LP:
-    PUSH    BC                      ; Guardar contador de argumentos restantes
-    INC     IY                      ; Saltar '(' o ','
-    CALL    NXT
-    CALL    GETVAR                  ; Busca parametro formal (ya creado por SAVLOC)
-    JP      C, @BIND_ERR_BADARGS_1
-    JP      NZ, @BIND_ERR_BADARGS_1
-    BIT     6, A                    ; Arrays no soportados en llamada remota
-    JP      NZ, @BIND_ERR_BADARGS_1
-
-    LD      D, A                    ; D = tipo de variable formal (1, 4, 5 o 129)
-    PUSH    IX                      ; Guardar VARPTR del parametro formal
-
-    LD      HL, (REM_ARG_PTR)
-    LD      A, (HL)                 ; Tag: 0 = numerico, 81h = string
-    INC     HL
-    OR      A
-    JR      NZ, @BIND_STR_VAL
-
-    ; --- Asignar numero ---
-    BIT     7, D                    ; Formal debe ser numerico (bit 7 = 0)
-    JP      NZ, @BIND_ERR_MISMAT
-    PUSH    DE                      ; Guardar D = tipo formal (en byte alto)
-    LD      C, (HL)                 ; C = Exponente
-    INC     HL
-    LD      E, (HL)                 ; LSW bajo
-    INC     HL
-    LD      D, (HL)                 ; LSW alto
-    INC     HL
-    PUSH    DE                      ; Apilar LSW para H'L'
-    LD      E, (HL)                 ; MSW bajo
-    INC     HL
-    LD      D, (HL)                 ; MSW alto
-    INC     HL
-    LD      (REM_ARG_PTR), HL       ; Guardar puntero avanzado ANTES de alterar HL
-    EX      DE, HL                  ; HL = MSW
-    EXX
-    POP     HL                      ; H'L' = LSW
-    EXX
-    POP     AF                      ; A = D (tipo formal)
-    POP     IX                      ; Recuperar VARPTR formal
-    CALL    STOREN                  ; Almacena (convierte float->int si A=1 o 4)
-    JR      @BIND_NEXT_PARAM
-
-@BIND_STR_VAL:
-    ; --- Asignar string ---
-    BIT     7, D                    ; Formal debe ser string (bit 7 = 1)
-    JP      Z, @BIND_ERR_MISMAT
-    LD      E, (HL)                 ; Longitud del string
-    INC     HL
-    PUSH    DE                      ; Guardar D = tipo formal, E = longitud
-    LD      A, E
-    OR      A
-    JR      Z, @BIND_STR_COPIED
-    LD      C, A
-    LD      B, 0
-    LD      DE, ACCS
-    LDIR                            ; Copiar string a ACCS (HL avanza al sig. arg)
-@BIND_STR_COPIED:
-    LD      (REM_ARG_PTR), HL
-    POP     DE                      ; D = tipo formal (129), E = longitud
-    POP     IX                      ; Recuperar VARPTR formal
-    LD      A, D
-    CALL    STACCS                  ; Almacena string en variable formal
-
-@BIND_NEXT_PARAM:
-    POP     BC                      ; Recuperar contador de argumentos
-    CALL    NXT
-    DEC     B
-    JR      Z, @BIND_CHECK_CLOSE
-    CP      ','
-    JP      NZ, @BIND_ERR_BADARGS_0
-    JP      @BIND_ARG_LP
-
-@BIND_CHECK_CLOSE:
-    CP      ')'                     ; Debe cerrar ')' exactamente tras el ultimo arg
-    JP      NZ, @BIND_ERR_BADARGS_0
-    LD      IY, (REM_BODY_IY)       ; Recuperar puntero al cuerpo del DEF PROC/FN
-    JP      XEQ
-
-; --- Helpers de marco remoto y limpieza segura ante errores de argumentos ---
-@PUSH_REMOTE_FRAME:
-    POP     DE                      ; Direccion de retorno de este helper
     LD      HL, (REM_CALLER_IY)
     PUSH    HL                      ; [SP+4]: IY de retorno en el llamador
     LD      A, (REM_CALLER_SEG)
@@ -798,35 +643,351 @@ FIND_REMOTE_PROC:
     LD      A, (REM_IS_FN)
     OR      A
     LD      HL, RPROCHK
-    JR      Z, @PRF_PUSH
+    JR      Z, @NOARG_PUSH_CHK
     LD      HL, RFNCHK
-@PRF_PUSH:
+@NOARG_PUSH_CHK:
     PUSH    HL                      ; [SP+0]: Marcador RPROCHK o RFNCHK
-    EX      DE, HL
-    JP      (HL)
+    JP      XEQ
 
+; =============================================================================
+; LLAMADA REMOTA CON PARAMETROS (100% REENTRANTE EN PILA Z80)
+;   A) En DEST_SEG: apilar marco remoto + SAVLOC + descriptor reentrante en pila
+;   B) En CALLER_SEG: evaluar expresiones con EXPR apilando valores en pila Z80
+;   C) En DEST_SEG: parchear IY de retorno y desapilar valores a los formales
+; =============================================================================
+@HAS_REMOTE_ARGS:
+    ; DEF debe empezar por '('
+    LD      A, B
+    CP      '('
+    LD      A, 31                   ; "Bad arguments"
+    JP      NZ, @RESTORE_AND_ERROR
+
+    ; A1. Apilar marco remoto con placeholder para CALLER_RET_IY (se parchea tras Fase B)
+    LD      HL, 0
+    PUSH    HL                      ; Slot [CALLER_RET_IY]
+    ADD     HL, SP                  ; HL = direccion exacta del slot en la pila
+    LD      (REM_RET_SLOT), HL
+    LD      A, (REM_CALLER_SEG)
+    PUSH    AF                      ; Slot [CALLER_SEG]
+    LD      A, (REM_IS_FN)
+    OR      A
+    LD      HL, RPROCHK
+    JR      Z, @ARG_PUSH_CHK
+    LD      HL, RFNCHK
+@ARG_PUSH_CHK:
+    PUSH    HL                      ; Slot [RPROCHK / RFNCHK]
+
+    ; A2. Guardar valores previos de los formales en DEST_SEG con SAVLOC
+    LD      (REM_FORMAL_IY), IY     ; Guardar puntero al '(' de formales
+    EX      AF, AF'
+    XOR     A                       ; Contador RETURN = 0
+    EX      AF, AF'
+    CALL    SAVLOC                  ; Apila LOCCHK directamente sobre RPROCHK/RFNCHK
+    CALL    NXT
+    CP      ')'
+    JR      Z, @DEF_BRAKET_OK
+    ; Error de sintaxis en el DEF remoto: parchear IY y restaurar llamador
+    LD      A, 27                   ; "Missing )"
+    LD      (REM_ERR_CODE), A
+    LD      HL, (REM_RET_SLOT)
+    LD      DE, (REM_CALLER_IY)
+    LD      (HL), E
+    INC     HL
+    LD      (HL), D
+    JP      @UNWIND_LOCALS
+@DEF_BRAKET_OK:
+    INC     IY                      ; Saltar ')' del DEF -> inicio del cuerpo
+    LD      (REM_BODY_IY), IY
+
+    ; Guardar contexto actualizado de DEST_SEG (SAVLOC pudo crear variables en DYNVAR)
+    CALL    SAVE_CTX_CUR
+
+    ; A3. Apilar descriptor reentrante + centinela 0FFh (sobrevive a llamadas anidadas)
+    LD      HL, (REM_RET_SLOT)
+    PUSH    HL                      ; +6: Direccion del slot CALLER_RET_IY
+    LD      HL, (REM_BODY_IY)
+    PUSH    HL                      ; +4: Inicio del cuerpo del DEF
+    LD      HL, (REM_FORMAL_IY)
+    PUSH    HL                      ; +2: Inicio de formales '('
+    CALL    GET_CURRENT_SEGMENT_P2
+    PUSH    AF                      ; +0: DEST_SEG (en byte alto A)
+    LD      A, 0FFH
+    PUSH    AF                      ; Centinela fin de argumentos (byte alto = 0FFh)
+
+    ; B. FASE DE EVALUACION EN EL LLAMADOR (reentrante: ninguna var estatica viva)
+    LD      A, (REM_CALLER_SEG)
+    CALL    SELECT_SEGMENT_P2
+    CALL    LOAD_CTX_CUR
+    LD      IY, (REM_CALLER_IY)     ; IY apunta al '(' en el llamador
+
+@EVAL_ARG_LP:
+    INC     IY                      ; Saltar '(' o ','
+    CALL    EXPR                    ; Evalua argumento en el llamador (puede anidar FN!)
+    EX      AF, AF'
+    JP      M, @PUSH_STR_ARG
+
+    ; --- Apilar argumento numerico: LSW (H'L'), MSW (HL), BC (B=0, C=exp) ---
+    EXX
+    PUSH    HL                      ; LSW
+    EXX
+    PUSH    HL                      ; MSW
+    LD      B, 0                    ; Tag 00h = numerico
+    PUSH    BC                      ; [SP+0] = exp (C), [SP+1] = 00h (B)
+    CALL    CHECK                   ; Verificar margen de pila
+    JR      @EVAL_ARG_NEXT
+
+@PUSH_STR_ARG:
+    ; --- Apilar argumento string: bytes desde ACCS + [B=81h, C=longitud] ---
+    LD      C, E                    ; C = longitud (0..255)
+    LD      B, 0
+    LD      HL, 0
+    OR      A
+    SBC     HL, BC                  ; HL = -longitud
+    ADD     HL, SP                  ; HL = nuevo SP propuesto
+    EX      DE, HL                  ; DE = nuevo SP propuesto
+    LD      HL, (FREE)
+    INC     H                       ; Margen de 256 bytes sobre FREE
+    OR      A
+    SBC     HL, DE                  ; Carry = 1 si FREE + 256 < nuevo SP
+    LD      A, 0                    ; "No room"
+    JP      NC, ERROR
+
+    EX      DE, HL                  ; HL = nuevo SP propuesto
+    LD      SP, HL                  ; Reservar C bytes en la pila
+    LD      A, C                    ; A = longitud (preservado por LDIR)
+    OR      A
+    JR      Z, @PUSH_STR_TAG
+    EX      DE, HL                  ; DE = destino en la pila (SP)
+    LD      HL, ACCS                ; HL = origen en ACCS
+    LDIR                            ; Copiar string a la pila (BC ya = longitud)
+@PUSH_STR_TAG:
+    LD      C, A                    ; C = longitud
+    LD      B, 81H                  ; Tag 81h = string
+    PUSH    BC                      ; [SP+0] = longitud, [SP+1] = 81h
+
+@EVAL_ARG_NEXT:
+    CALL    NXT
+    CP      ','
+    JP      Z, @EVAL_ARG_LP
+    CALL    BRAKET                  ; Comprueba ')' en eval.asm y avanza IY tras ')'
+
+    ; C. FASE DE ENLACE EN DEST_SEG (ya no habra mas llamadas a EXPR)
+    LD      (REM_CALLER_IY), IY     ; Guardar direccion definitiva tras ')'
+    CALL    SAVE_CTX_CUR            ; Guardar contexto del llamador
+
+    ; C1. Recorrer argumentos en pila hasta el centinela 0FFh para leer el descriptor
+    LD      HL, 0
+    ADD     HL, SP
+    LD      E, 0                    ; E = contador de argumentos evaluados
+@WALK_ARGS:
+    LD      C, (HL)                 ; C = exp (num) o len (str)
+    INC     HL
+    LD      A, (HL)                 ; A = tag (00h num, 81h str, 0FFh fin)
+    INC     HL
+    CP      0FFH
+    JR      Z, @WALK_DONE
+    INC     E                       ; Contar 1 argumento
+    BIT     7, A
+    JR      NZ, @WALK_STR
+    INC     HL                      ; Saltar 4 bytes (MSW + LSW)
+    INC     HL
+    INC     HL
+    INC     HL
+    JR      @WALK_ARGS
+@WALK_STR:
+    LD      B, 0
+    ADD     HL, BC                  ; Saltar longitud bytes del string
+    JR      @WALK_ARGS
+
+@WALK_DONE:
+    LD      A, E
+    LD      (REM_ARGC), A
+
+    ; Leer descriptor reentrante bajo el centinela:
+    ;   +0: F, +1: DEST_SEG, +2..3: FORMAL_IY, +4..5: BODY_IY, +6..7: RET_SLOT
+    INC     HL                      ; +1: DEST_SEG
+    LD      A, (HL)
+    LD      (REM_DEST_SEG), A
+    INC     HL                      ; +2: FORMAL_IY
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)
+    LD      (REM_FORMAL_IY), DE
+    INC     HL                      ; +4: BODY_IY
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)
+    LD      (REM_BODY_IY), DE
+    INC     HL                      ; +6: RET_SLOT
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)
+
+    ; Parchear REM_CALLER_IY en el slot del marco remoto (en pila)
+    EX      DE, HL                  ; HL = direccion del slot RET_IY
+    LD      DE, (REM_CALLER_IY)
+    LD      (HL), E
+    INC     HL
+    LD      (HL), D
+
+    ; C2. Cambiar Pagina 2 a DEST_SEG y cargar su contexto
+    LD      A, (REM_DEST_SEG)
+    CALL    SELECT_SEGMENT_P2
+    CALL    LOAD_CTX_CUR
+
+    ; C3. Recoger tabla de parametros formales [VARPTR_LO, VARPTR_HI, TYPE] en REM_FORMALS
+    LD      IY, (REM_FORMAL_IY)
+    LD      HL, REM_FORMALS
+    LD      B, 0                    ; B = numero de parametros formales
+@COLLECT_FORMALS:
+    INC     IY                      ; Saltar '(' o ','
+    CALL    NXT
+    PUSH    BC
+    PUSH    HL
+    CALL    GETVAR                  ; Busca parametro formal (ya creado por SAVLOC)
+    POP     DE                      ; DE = puntero actual en REM_FORMALS
+    POP     BC                      ; B = contador formales
+    JP      C, @BIND_ERR_BADARGS
+    JP      NZ, @BIND_ERR_BADARGS
+    BIT     6, A                    ; Arrays no soportados en llamada remota
+    JP      NZ, @BIND_ERR_BADARGS
+    LD      C, A                    ; C = tipo formal (1, 4, 5 o 129)
+    LD      A, B
+    CP      REM_MAX_PARAMS
+    JP      NC, @BIND_ERR_BADARGS
+    EX      DE, HL                  ; HL = puntero en REM_FORMALS
+    PUSH    IX
+    POP     DE                      ; DE = VARPTR del parametro formal
+    LD      (HL), E
+    INC     HL
+    LD      (HL), D
+    INC     HL
+    LD      (HL), C                 ; TYPE
+    INC     HL
+    INC     B
+    CALL    NXT
+    CP      ','
+    JR      Z, @COLLECT_FORMALS
+    CP      ')'
+    JP      NZ, @BIND_ERR_BADARGS
+
+    ; Verificar que coincide exactamente el numero de argumentos y formales
+    LD      A, (REM_ARGC)
+    CP      B
+    JP      NZ, @BIND_ERR_BADARGS
+
+    ; C4. Desapilar argumentos (del ultimo al primero) y asignarlos a REM_FORMALS en inverso
+    LD      (REM_FORMAL_PTR), HL    ; HL apunta justo tras el ultimo formal
+@UNSTACK_ARGS:
+    POP     BC                      ; B = tag (00h num, 81h str, 0FFh fin), C = exp/len
+    LD      A, B
+    CP      0FFH
+    JP      Z, @UNSTACK_DONE
+
+    ; Retroceder REM_FORMAL_PTR 3 bytes -> IX = VARPTR, D = TYPE formal
+    LD      HL, (REM_FORMAL_PTR)
+    DEC     HL
+    LD      D, (HL)                 ; D = tipo formal
+    DEC     HL
+    LD      A, (HL)                 ; VARPTR_HI
+    DEC     HL
+    LD      E, (HL)                 ; VARPTR_LO
+    LD      (REM_FORMAL_PTR), HL
+    LD      H, A
+    LD      L, E
+    PUSH    HL
+    POP     IX                      ; IX = VARPTR formal
+
+    BIT     7, B
+    JR      NZ, @UNSTACK_STR
+
+    ; --- Desapilar y asignar numero ---
+    POP     HL                      ; MSW (H, L)
+    EXX
+    POP     HL                      ; LSW (H', L')
+    EXX
+    BIT     7, D                    ; Formal debe ser numerico (bit 7 = 0)
+    JP      NZ, @BIND_ERR_MISMAT
+    LD      A, D                    ; A = tipo formal (1, 4 o 5); C = exponente
+    CALL    STOREN                  ; Almacena (convierte float->int si A=1 o 4)
+    JP      @UNSTACK_ARGS
+
+@UNSTACK_STR:
+    ; --- Desapilar y asignar string ---
+    LD      A, D
+    LD      (REM_TMP_TYPE), A       ; Guardar tipo formal antes de mover SP
+    LD      A, C                    ; A = longitud (0..255)
+    OR      A
+    JR      Z, @UNSTACK_STR_EMPTY
+    LD      B, 0                    ; BC = longitud
+    LD      HL, 0
+    ADD     HL, SP                  ; HL = bytes del string en pila
+    LD      DE, ACCS
+    LDIR                            ; Copiar a ACCS; HL = SP + longitud (preserva A)
+    LD      SP, HL                  ; Liberar bytes de la pila
+@UNSTACK_STR_EMPTY:
+    LD      E, A                    ; E = longitud para STACCS
+    LD      A, (REM_TMP_TYPE)       ; A = tipo formal
+    BIT     7, A                    ; Formal debe ser string (bit 7 = 1)
+    JP      Z, @BIND_ERR_MISMAT
+    CALL    STACCS                  ; Almacena ACCS en variable formal
+    JP      @UNSTACK_ARGS
+
+@UNSTACK_DONE:
+    ; Descartar el descriptor reentrante (4 words) y entrar al cuerpo del DEF
+    POP     BC                      ; DEST_SEG
+    POP     BC                      ; FORMAL_IY
+    POP     IY                      ; IY = BODY_IY
+    POP     BC                      ; RET_SLOT
+    ; SP apunta ahora exactamente al primer LOCCHK de SAVLOC!
+    JP      XEQ
+
+; --- Helpers de limpieza segura ante errores de argumentos o DEF ---
 @BIND_ERR_MISMAT:
     LD      A, 6                    ; "Type mismatch"
-    POP     IX                      ; Descartar IX apilado
-    POP     BC                      ; Descartar BC apilado
     JR      @BIND_UNWIND
-@BIND_ERR_BADARGS_1:
-    LD      A, 31                   ; "Bad arguments"
-    POP     BC                      ; Descartar BC apilado
-    JR      @BIND_UNWIND
-@BIND_ERR_BADARGS_0:
+@BIND_ERR_BADARGS:
     LD      A, 31                   ; "Bad arguments"
 @BIND_UNWIND:
     LD      (REM_ERR_CODE), A
+    ; 1. Vaciar cualquier argumento pendiente en la pila hasta el centinela 0FFh
+@DRAIN_ARGS:
+    POP     BC
+    LD      A, B
+    CP      0FFH
+    JR      Z, @DRAIN_DONE
+    BIT     7, B
+    JR      NZ, @DRAIN_STR
+    POP     HL                      ; Descartar MSW
+    POP     HL                      ; Descartar LSW
+    JR      @DRAIN_ARGS
+@DRAIN_STR:
+    LD      A, C
+    OR      A
+    JR      Z, @DRAIN_ARGS
+    LD      B, 0
+    LD      HL, 0
+    ADD     HL, SP
+    ADD     HL, BC
+    LD      SP, HL
+    JR      @DRAIN_ARGS
+@DRAIN_DONE:
+    ; 2. Descartar descriptor reentrante (4 words)
+    POP     BC
+    POP     BC
+    POP     BC
+    POP     BC
+    ; 3. Desenrollar locales de SAVLOC en DEST_SEG y restaurar llamador
 @UNWIND_LOCALS:
     XOR     A
-    CALL    RESLOC                  ; Restaurar locales ya apiladas por SAVLOC
+    CALL    RESLOC
     JR      NZ, @UNWIND_LOCALS
+    CALL    SAVE_CTX_CUR
     POP     BC                      ; Descartar RPROCHK / RFNCHK
-    POP     AF                      ; Recuperar segmento del llamador
+    POP     AF                      ; Recuperar CALLER_SEG
     CALL    SELECT_SEGMENT_P2
     CALL    LOAD_CTX_CUR
-    POP     IY                      ; Recuperar IY del llamador
+    POP     IY                      ; Recuperar CALLER_RET_IY
     LD      A, (REM_ERR_CODE)
     JP      ERROR
 
