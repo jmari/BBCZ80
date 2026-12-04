@@ -1,9 +1,9 @@
 ;	TITLE	BBC BASIC (C) R.T.RUSSELL 1984-2024
 ;
-;PATCH FOR BBC BASIC TO CP/M 2.2 & 3.0
-;*    PLAIN VANILLA CP/M VERSION     *
+;PATCH FOR BBC BASIC TO MSX-DOS 2 / NEXTOR
+;*   NATIVE MSX-DOS 2 FILE HANDLES & SUBDIRECTORIES   *
 ;(C) COPYRIGHT R.T.RUSSELL, 25-12-1986
-;VERSION 5.0, 25-05-2024
+;VERSION 5.0, 25-05-2024 / MSX-DOS 2 PORT
 ;
 	PUBLIC	OSINIT
 	PUBLIC	OSRDCH
@@ -42,668 +42,835 @@
 	EXTERN	AUTONO
 	EXTERN	USER
 	EXTERN	VERMSG
-	EXTERN  KEY_TAB_END
-	EXTERN  BDOS0
-	EXTERN  START_OF_P2
+	EXTERN	KEY_TAB_END
+	EXTERN	BDOS0
+	EXTERN	START_OF_P2
 ;
+; --- MSX-DOS 2 / Nextor BDOS Function Numbers ---
+CPM		EQU	0005H
+DSKBUF		EQU	0080H
+BSLASH		EQU	5CH		; Backslash (5Ch evita escape en z80asm)
 ;
-;OSSAVE - Save an area of memory to a file.
+DOS_SELDSK	EQU	0EH		; Select default drive (E=0..7)
+DOS_CURDRV	EQU	19H		; Get current drive (A=0..7)
+DOS_FFIRST	EQU	40H		; Find first entry (DE=path, B=attr, IX=FIB)
+DOS_FNEXT	EQU	41H		; Find next entry (IX=FIB)
+DOS_OPEN	EQU	43H		; Open file handle (DE=path, A=mode -> B=handle)
+DOS_CREATE	EQU	44H		; Create file/dir (DE=path, A=mode, B=attr -> B=handle)
+DOS_CLOSE	EQU	45H		; Close file handle (B=handle)
+DOS_READ	EQU	48H		; Read from handle (B=handle, DE=buf, HL=len -> HL=read)
+DOS_WRITE	EQU	49H		; Write to handle (B=handle, DE=buf, HL=len -> HL=written)
+DOS_SEEK	EQU	4AH		; Move file pointer (B=handle, A=method, DE:HL=off -> DE:HL)
+DOS_DELETE	EQU	4DH		; Delete file or empty dir (DE=path)
+DOS_RENAME	EQU	4EH		; Rename file or dir (DE=old path, HL=new name)
+DOS_GETCD	EQU	59H		; Get current directory (B=drive, DE=buf)
+DOS_CHDIR	EQU	5AH		; Change current directory (DE=path)
+DOS_FLUSH	EQU	5FH		; Flush disk buffers (B=drive, D=0)
+DOS_EXPLAIN	EQU	66H		; Explain error code (B=err, DE=buf)
+;
+; --- MSX-DOS 2 Error Codes ---
+ERR_EOF		EQU	0C7H		; .EOF
+ERR_RDONLY	EQU	0D3H		; .RDONLY
+ERR_DKFUL	EQU	0D4H		; .DKFUL
+ERR_DRFUL	EQU	0D6H		; .DRFUL
+ERR_NOFIL	EQU	0D7H		; .NOFIL
+;
+; =============================================================================
+; DOS2_CALL / DOS2_CALL_IX:
+; Llamada directa a BDOS (0005h) preservando IY (y IX en DOS2_CALL).
+; No pasa por msx.asm::BDOS porque BDOS machaca A (necesario en _OPEN/_SEEK).
+; =============================================================================
+DOS2_CALL:
+	PUSH	IX
+	PUSH	IY
+	EX	AF,AF'
+	PUSH	AF
+	EX	AF,AF'
+	EXX
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	EXX
+	CALL	CPM
+	EXX
+	POP	HL
+	POP	DE
+	POP	BC
+	EXX
+	EX	AF,AF'
+	POP	AF
+	EX	AF,AF'
+	POP	IY
+	POP	IX
+	RET
+;
+DOS2_CALL_IX:
+	PUSH	IY
+	EX	AF,AF'
+	PUSH	AF
+	EX	AF,AF'
+	EXX
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	EXX
+	CALL	CPM
+	EXX
+	POP	HL
+	POP	DE
+	POP	BC
+	EXX
+	EX	AF,AF'
+	POP	AF
+	EX	AF,AF'
+	POP	IY
+	RET
+;
+; =============================================================================
+; DOSERR - Traduce codigo de error MSX-DOS 2 / Nextor via _EXPLAIN (66h)
+;          y lanza EXTERR con el mensaje exacto del sistema operativo.
+;   Inputs: A = codigo de error DOS2 (!= 0)
+; =============================================================================
+DOSERR:
+	PUSH	AF
+	LD	B,A
+	LD	DE,ERRMSG
+	LD	C,DOS_EXPLAIN
+	CALL	DOS2_CALL
+	POP	AF
+	CP	ERR_NOFIL
+	JR	NZ,@DE_DKFUL
+	LD	A,214			; BBC BASIC ERR 214: File not found
+	JR	@DE_THROW
+@DE_DKFUL:
+	CP	ERR_DKFUL
+	JR	NZ,@DE_DRFUL
+	LD	A,198			; BBC BASIC ERR 198: Disk full
+	JR	@DE_THROW
+@DE_DRFUL:
+	CP	ERR_DRFUL
+	JR	NZ,@DE_THROW
+	LD	A,190			; BBC BASIC ERR 190: Directory full
+@DE_THROW:
+	LD	HL,ERRMSG
+	PUSH	HL
+	JP	EXTERR
+;
+; =============================================================================
+; OSSAVE / STSAVE (*SAVE) - Guardar bloque de memoria en disco (precision 1 byte)
 ;   Inputs: HL addresses filename (term CR)
 ;           DE = start address of data to save
 ;           BC = length of data to save (bytes)
 ; Destroys: A,B,C,D,E,H,L,F
+; =============================================================================
+STSAVE:
+	CALL	MKPATH_BBC		; *SAVE file start end  |  *SAVE file start +len
+	CALL	SAVLOD
+	LD	B,H
+	LD	C,L
+	JR	OSSAVE_GO
 ;
-STSAVE:	CALL	SAVLOD		;*SAVE
-	JP	C,HUH		;"Bad command"
-	PUSH	HL
-	JR	OSS1
+OSSAVE:
+	PUSH	DE
+	PUSH	BC
+	CALL	MKPATH_BBC
+	POP	BC
+	POP	DE
+OSSAVE_GO:
+	PUSH	DE			; Guardar direccion origen
+	PUSH	BC			; Guardar longitud
+	LD	DE,PATHBUF
+	XOR	A			; Modo 0: R/W
+	LD	B,0			; Atributos 0: archivo normal (sobrescribe)
+	LD	C,DOS_CREATE
+	CALL	DOS2_CALL
+	OR	A
+	JR	Z,@OSS_CREATED
+	POP	BC
+	POP	DE
+	JP	DOSERR
+@OSS_CREATED:
+	POP	HL			; HL = longitud en bytes
+	POP	DE			; DE = direccion origen
+	LD	A,H
+	OR	L
+	JR	Z,@OSS_CLOSE		; 0 bytes -> cerrar directamente
+	PUSH	BC			; Guardar B = handle
+	LD	C,DOS_WRITE
+	CALL	DOS2_CALL
+	POP	BC			; Recuperar B = handle
+	OR	A
+	JR	Z,@OSS_CLOSE
+	PUSH	AF			; Error en escritura -> cerrar antes de lanzar DOSERR
+	LD	C,DOS_CLOSE
+	CALL	DOS2_CALL
+	POP	AF
+	JP	DOSERR
+@OSS_CLOSE:
+	LD	C,DOS_CLOSE
+	CALL	DOS2_CALL
+	OR	A
+	RET	Z
+	JP	DOSERR
 ;
-OSSAVE:	PUSH	BC		;SAVE
-	CALL	SETUP0
-OSS1:	EX	DE,HL
-	CALL	CREATE
-	JR	NZ,SAVE
-DIRFUL:	LD	A,190
-	CALL	EXTERR
-	DEFM	"Directory full"
-	DEFB	0
-SAVE:	CALL	WRITE
-	ADD	HL,BC
-	EX	(SP),HL
-	SBC	HL,BC
-	EX	(SP),HL
-	JR	Z,SAVE1
-	JR	NC,SAVE
-SAVE1:	POP	BC
-CLOSE:	LD	A,16
-	CALL	BDOS1
-	INC	A
-	RET	NZ
-	LD	A,200
-	CALL	EXTERR
-	DEFM	"Close error"
-	DEFB	0
-;
-;OSSHUT - Close disk file(s).
-;   Inputs: E = file channel
-;           If E=0 all files are closed (except SPOOL)
+; =============================================================================
+; OSLOAD / STLOAD (*LOAD) - Cargar archivo en bloque directo desde MSX-DOS 2
+;   Inputs: HL addresses filename (term CR)
+;           DE = address at which to load
+;           BC = maximum allowed size (bytes)
+;  Outputs: Carry set = OK; Carry reset = no room for file
 ; Destroys: A,B,C,D,E,H,L,F
+; =============================================================================
+STLOAD:
+	CALL	MKPATH_BBC		; *LOAD file addr  |  *LOAD file start end/+len
+	CALL	HEX			; DE = direccion de carga
+	CP	CR
+	JR	NZ,@STL_2ARG
+	; Un solo argumento (*LOAD file addr): tope = FFFFh - addr
+	LD	HL,0FFFFH
+	OR	A
+	SBC	HL,DE
+	LD	B,H
+	LD	C,L
+	JR	@STL_DO
+@STL_2ARG:
+	CALL	SAVLOD2			; DE = start, HL = max length
+	LD	B,H
+	LD	C,L
+@STL_DO:
+	CALL	OSLOAD_GO
+	RET	C
+	XOR	A
+	CALL	EXTERR
+	DEFM	"No room"
+	DEFB	0
 ;
-OSSHUT:	LD	A,E
+OSLOAD:
+	PUSH	DE
+	PUSH	BC
+	CALL	MKPATH_BBC
+	POP	BC
+	POP	DE
+OSLOAD_GO:
+	PUSH	DE			; [SP+2] = direccion de carga
+	PUSH	BC			; [SP+0] = tamano maximo permitido
+	LD	DE,PATHBUF
+	LD	A,1			; Solo lectura (permite cargar archivos R/O)
+	LD	C,DOS_OPEN
+	CALL	DOS2_CALL
+	OR	A
+	JR	Z,@OSL_OPENED
+	POP	BC
+	POP	DE
+	JP	DOSERR
+@OSL_OPENED:
+	LD	A,B
+	LD	(TMP_HANDLE),A		; Guardar handle
+	; Obtener tamano exacto con _SEEK(A=2, 0)
+	LD	A,2
+	LD	DE,0
+	LD	HL,0
+	LD	C,DOS_SEEK
+	CALL	DOS2_CALL
+	OR	A
+	JP	NZ,@OSL_ERR
+	; Si tamano >= 64 KB (DE != 0) -> No room
+	LD	A,D
+	OR	E
+	JP	NZ,@OSL_NOROOM
+	; Comprobar file_size (HL) <= max_size (en [SP+0])
+	EX	DE,HL			; DE = file_size
+	POP	HL			; HL = max_size
+	OR	A
+	SBC	HL,DE			; Carry si max_size < file_size
+	JP	C,@OSL_NOROOM_1
+	; Volver al inicio del archivo (pos 0)
+	PUSH	DE			; Guardar file_size
+	LD	A,(TMP_HANDLE)
+	LD	B,A
+	XOR	A			; Metodo 0: desde inicio
+	LD	DE,0
+	LD	HL,0
+	LD	C,DOS_SEEK
+	CALL	DOS2_CALL
+	POP	HL			; HL = file_size
+	POP	DE			; DE = load_addr
+	OR	A
+	JR	NZ,@OSL_ERR_0
+	; Si tamano == 0, cerrar y salir OK
+	LD	A,H
+	OR	L
+	JR	Z,@OSL_DONE
+	LD	A,(TMP_HANDLE)
+	LD	B,A
+	LD	C,DOS_READ
+	CALL	DOS2_CALL
+	OR	A
+	JR	Z,@OSL_DONE
+	CP	ERR_EOF
+	JR	NZ,@OSL_ERR_0
+@OSL_DONE:
+	LD	A,(TMP_HANDLE)
+	LD	B,A
+	LD	C,DOS_CLOSE
+	CALL	DOS2_CALL
+	OR	A
+	JP	NZ,DOSERR
+	SCF				; Carry = 1 -> OK
+	RET
+;
+@OSL_NOROOM:
+	POP	BC			; Descartar max_size
+@OSL_NOROOM_1:
+	POP	DE			; Descartar load_addr
+	LD	A,(TMP_HANDLE)
+	LD	B,A
+	LD	C,DOS_CLOSE
+	CALL	DOS2_CALL
+	OR	A			; Carry = 0 -> No room
+	RET
+;
+@OSL_ERR:
+	POP	BC
+	POP	DE
+@OSL_ERR_0:
+	PUSH	AF
+	LD	A,(TMP_HANDLE)
+	LD	B,A
+	LD	C,DOS_CLOSE
+	CALL	DOS2_CALL
+	POP	AF
+	JP	DOSERR
+;
+OSCALL:	RET
+;
+; =============================================================================
+; OSSHUT - Cerrar canales de disco (E=0 cierra canales 1..7, no SPOOL/EXEC)
+;   Inputs: E = file channel (0 = todos 1..7, 1..7 = canal especifico)
+; Destroys: A,B,C,D,E,H,L,F
+; =============================================================================
+OSSHUT:
+	LD	A,E
 	OR	A
 	JR	NZ,SHUTIT
-SHUT0:	INC	E
-	BIT	3,E
+SHUT0:
+	INC	E
+	BIT	3,E			; E = 1..7 (parar al llegar a 8)
 	RET	NZ
 	PUSH	DE
 	CALL	SHUT1
 	POP	DE
 	JR	SHUT0
 ;
-SHUTIT:	CALL	FIND1
+SHUTIT:
+	CALL	FINDH_CHK		; Valida canal 1..8 y busca handle en HANDLES
 	JR	NZ,SHUT2
 	JP	CHANER
 ;
-SESHUT:	LD	HL,FLAGS
-	RES	0,(HL)		;STOP EXEC
-	RES	1,(HL)		;STOP SPOOL
-	LD	E,8		;SPOOL/EXEC CHANNEL
-SHUT1:	CALL	FIND1
-	RET	Z
-SHUT2:	XOR	A
-	LD	(HL),A
-	DEC	HL
-	LD	(HL),A
-	LD	HL,37
-	ADD	HL,DE
-	BIT	7,(HL)
-	INC	HL
-	CALL	NZ,WRITE
-	LD	HL,FCBSIZ
-	ADD	HL,DE
-	LD	BC,(FREE)
-	SBC	HL,BC
-	JR	NZ,CLOSE
-	LD	(FREE),DE	;RELEASE SPACE
-	JR	CLOSE
-;
-;TYPE - *TYPE command.
-;Types file to console output.
-;
-TYPE:	SCF			;*TYPE
-	CALL	OSOPEN
-	OR	A
-	JR	Z,NOTFND
-	LD	E,A
-TYPE1:	LD	A,(FLAGS)	;TEST
-	BIT	7,A		;FOR
-	JR	NZ,TYPESC	;ESCape
-	CALL	OSBGET
-	CALL	OSWRCH		;N.B. CALLS "TEST"
-	JR	NC,TYPE1
-	JR	OSSHUT
-;
-TYPESC:	CALL	OSSHUT		;CLOSE!
-	JP	ABORT
-;
-;OSLOAD - Load an area of memory from a file.
-;   Inputs: HL addresses filename (term CR)
-;           DE = address at which to load
-;           BC = maximum allowed size (bytes)
-;  Outputs: Carry reset indicates no room for file.
-; Destroys: A,B,C,D,E,H,L,F
-;
-STLOAD:	CALL	SAVLOD		;*LOAD
-	PUSH	HL
-	JR	OSL1
-;
-OSLOAD:	PUSH	BC		;LOAD
-	CALL	SETUP0
-OSL1:	EX	DE,HL
-	CALL	OPEN
-	JR	NZ,LOAD0
-NOTFND:	LD	A,214
-	CALL	EXTERR
-	DEFM	"File not found"
-	DEFB	0
-LOAD:	CALL	READ
-	JR	NZ,LOAD1
-	CALL	INCSEC
-	ADD	HL,BC
-LOAD0:	EX	(SP),HL
-	SBC	HL,BC
-	EX	(SP),HL
-	JR	NC,LOAD
-LOAD1:	POP	BC
-	PUSH	AF
-	CALL	CLOSE
-	POP	AF
-	CCF
-OSCALL:	RET
-;
-;OSOPEN - Open a file for reading or writing.
-;   Inputs: HL addresses filename (term CR)
-;           Carry set for OPENIN, cleared for OPENOUT.
-;  Outputs: A = file channel (=0 if cannot open)
-;           DE = file FCB
-; Destroys: A,B,C,D,E,H,L,F
-;
-OPENIT:	PUSH	AF		;SAVE CARRY
-	CALL	SETUP0
-	POP	AF
-	CALL	NC,CREATE
-	CALL	C,OPEN
+SESHUT:
+	LD	HL,FLAGS
+	RES	0,(HL)			; STOP EXEC
+	RES	1,(HL)			; STOP SPOOL
+	LD	E,8			; SPOOL/EXEC CHANNEL (HANDLES[0])
+SHUT1:
+	CALL	FINDH_CHK
+	RET	Z			; Ya cerrado
+SHUT2:
+	LD	(HL),0FFH		; Marcar canal como libre
+	LD	C,DOS_CLOSE
+	CALL	DOS2_CALL		; B = handle MSX-DOS 2
 	RET
 ;
-OSOPEN:	CALL	OPENIT
-	RET	Z		;ERROR
-	LD	B,7		;MAX. NUMBER OF FILES
-	LD	HL,TABLE+15
-OPEN1:	LD	A,(HL)
-	DEC	HL
-	OR	(HL)
-	JR	Z,OPEN2		;FREE CHANNEL
-	DEC	HL
-	DJNZ	OPEN1
+; =============================================================================
+; TYPE - *TYPE command (soporta subdirectorios y rutas)
+; =============================================================================
+TYPE:
+	SCF
+	CALL	OSOPEN
+	OR	A
+	JR	NZ,@TYPE_OK
+	LD	A,ERR_NOFIL
+	JP	DOSERR
+@TYPE_OK:
+	LD	E,A
+TYPE1:
+	LD	A,(FLAGS)
+	BIT	7,A			; ESCape?
+	JR	NZ,TYPESC
+	CALL	OSBGET
+	JP	C,OSSHUT		; EOF exacto -> cerrar canal
+	CALL	OSWRCH
+	JR	TYPE1
+;
+TYPESC:
+	CALL	OSSHUT
+	JP	ABORT
+;
+; =============================================================================
+; OSOPEN - Abrir archivo con handles nativos MSX-DOS 2 (sin tocar FREE!)
+;   Inputs: HL addresses filename (term CR)
+;           Carry set = OPENIN/OPENUP, Carry clear = OPENOUT
+;  Outputs: A = file channel (1..7, o 0 si no se pudo abrir)
+;           DE = direccion del slot en HANDLES
+; Destroys: A,B,C,D,E,H,L,F
+; =============================================================================
+OPENIT:
+	PUSH	AF			; Guardar Carry (modo)
+	CALL	MKPATH_BBC
+	POP	AF
+	LD	DE,PATHBUF
+	JR	C,@OPEN_IN
+	; OPENOUT: crear/sobrescribir archivo R/W
+	XOR	A
+	LD	B,0
+	LD	C,DOS_CREATE
+	CALL	DOS2_CALL
+	JR	@OPEN_CHK
+@OPEN_IN:
+	; OPENIN/OPENUP: intentar primero R/W (A=0); si R/O reintentar solo lectura (A=1)
+	XOR	A
+	LD	C,DOS_OPEN
+	CALL	DOS2_CALL
+	OR	A
+	JR	Z,@OPEN_OK
+	CP	ERR_RDONLY
+	JR	NZ,@OPEN_FAIL
+	LD	DE,PATHBUF
+	LD	A,1
+	LD	C,DOS_OPEN
+	CALL	DOS2_CALL
+@OPEN_CHK:
+	OR	A
+	JR	NZ,@OPEN_FAIL
+@OPEN_OK:
+	LD	A,B			; B = handle MSX-DOS 2 (0..63)
+	OR	1			; Asegurar NZ (exito); handle real sigue en B
+	RET
+@OPEN_FAIL:
+	XOR	A			; A = 0, Z = 1 (error de apertura)
+	RET
+;
+OSOPEN:
+	CALL	OPENIT
+	RET	Z			; Devuelve A = 0 si no se pudo abrir
+	LD	C,B			; C = handle MSX-DOS 2
+	; Buscar canal libre en HANDLES[1..7]
+	LD	HL,HANDLES+1
+	LD	B,1
+@OPEN_SCAN:
+	LD	A,(HL)
+	CP	0FFH
+	JR	Z,@OPEN_ALLOC
+	INC	HL
+	INC	B
+	LD	A,B
+	CP	8
+	JR	C,@OPEN_SCAN
+	; Sin canales libres -> cerrar handle DOS2 y lanzar Error 192
+	LD	B,C
+	LD	C,DOS_CLOSE
+	CALL	DOS2_CALL
 	LD	A,192
 	CALL	EXTERR
 	DEFM	"Too many open files"
 	DEFB	0
+@OPEN_ALLOC:
+	LD	(HL),C			; Guardar handle en HANDLES[canal]
+	EX	DE,HL			; DE = direccion del slot
+	LD	A,B			; A = numero de canal (1..7)
+	RET
 ;
-OPEN2:	LD	DE,(FREE)	;FREE SPACE POINTER
-	LD	(HL),E
-	INC	HL
-	LD	(HL),D
-	LD	A,B		;CHANNEL (1-7)
-	LD	HL,FCBSIZ
-	ADD	HL,DE		;RESERVE SPACE
-	LD	(FREE),HL
-OPEN3:	LD	HL,FCB		;ENTRY FROM SPOOL/EXEC
-	PUSH	DE
-	LD	BC,36
-	LDIR			;COPY FCB
-	EX	DE,HL
-	INC	HL
-	LD	(HL),C		;CLEAR PTR
-	INC	HL
-	POP	DE
-	LD	B,A
-	CALL	RDF		;READ OR FILL
-	LD	A,B
-	JP	CHECK
-;
-;OSBPUT - Write a byte to a random disk file.
-;   Inputs: E = file channel
-;           A = byte to write
+; =============================================================================
+; OSBPUT - Escribir 1 byte en canal abierto
+;   Inputs: E = file channel, A = byte to write
 ; Destroys: A,B,C,F
-;
-OSBPUT:	PUSH	DE
-	PUSH	HL
-	LD	B,A
-	CALL	FIND
-	LD	A,B
-	LD	B,0
-	DEC	HL
-	LD	(HL),B		;CLEAR EOF
-	INC	HL
-	LD	C,(HL)
-	RES	7,C
-	SET	7,(HL)
-	INC	(HL)
-	INC	HL
-	PUSH	HL
-	ADD	HL,BC
-	LD	(HL),A
-	POP	HL
-	CALL	Z,WRRDF		;WRITE THEN READ/FILL
-	POP	HL
-	POP	DE
-	RET
-;
-;OSBGET - Read a byte from a random disk file.
-;   Inputs: E = file channel
-;  Outputs: A = byte read
-;           Carry set if LAST BYTE of file
-; Destroys: A,B,C,F
-;
-OSBGET:	PUSH	DE
-	PUSH	HL
-	CALL	FIND
-	LD	C,(HL)
-	RES	7,C
-	INC	(HL)
-	INC	HL
-	PUSH	HL
-	LD	B,0
-	ADD	HL,BC
-	LD	B,(HL)
-	POP	HL
-	CALL	PE,INCRDF	;INC SECTOR THEN READ
-	CALL	Z,WRRDF		;WRITE THEN READ/FILL
-	LD	A,B
-	POP	HL
-	POP	DE
-	RET
-;
-;OSSTAT - Read file status.
-;   Inputs: E = file channel
-;  Outputs: Z flag set - EOF
-;           (If Z then A=0)
-;           DE = address of file block.
-; Destroys: A,D,E,H,L,F
-;
-OSSTAT:	CALL	FIND
-	DEC	HL
-	LD	A,(HL)
-	INC	A
-	RET
-;
-;GETEXT - Find file size.
-;   Inputs: E = file channel
-;  Outputs: DEHL = file size (0-&800000)
-; Destroys: A,B,C,D,E,H,L,F
-;
-GETEXT:	CALL	FIND
-	EX	DE,HL
-	LD	DE,FCB
-	LD	BC,36
+; =============================================================================
+OSBPUT:
 	PUSH	DE
-	LDIR			;COPY FCB
-	EX	DE,HL
-	EX	(SP),HL
-	EX	DE,HL
-	LD	A,35
-	CALL	BDOS1		;COMPUTE SIZE
+	PUSH	HL
+	LD	(IOBYTE),A
+	CALL	FINDH			; B = handle MSX-DOS 2
+	LD	DE,IOBYTE
+	LD	HL,1
+	LD	C,DOS_WRITE
+	CALL	DOS2_CALL
 	POP	HL
+	POP	DE
+	OR	A
+	RET	Z
+	JP	DOSERR
+;
+; =============================================================================
+; OSBGET - Leer 1 byte de canal abierto
+;   Inputs: E = file channel
+;  Outputs: A = byte leido (0 si EOF), Carry set si EOF
+; Destroys: A,B,C,F
+; =============================================================================
+OSBGET:
+	PUSH	DE
+	PUSH	HL
+	CALL	FINDH			; B = handle MSX-DOS 2
+	LD	DE,IOBYTE
+	LD	HL,1
+	LD	C,DOS_READ
+	CALL	DOS2_CALL
+	CP	ERR_EOF
+	JR	Z,@BGET_EOF
+	OR	A
+	JR	Z,@BGET_CHK
+	POP	HL
+	POP	DE
+	JP	DOSERR
+@BGET_CHK:
+	LD	A,H
+	OR	L
+	JR	Z,@BGET_EOF
+	LD	A,(IOBYTE)
+	OR	A			; Carry = 0 (byte valido)
+	POP	HL
+	POP	DE
+	RET
+@BGET_EOF:
+	XOR	A			; A = 0
+	SCF				; Carry = 1 (EOF)
+	POP	HL
+	POP	DE
+	RET
+;
+; =============================================================================
+; OSSTAT - Comprobar EOF# de un canal (precision exacta de 1 byte)
+;   Inputs: E = file channel
+;  Outputs: Z flag set si PTR# >= EXT# (A=0), NZ si quedan bytes (A=1)
+; Destroys: A,D,E,H,L,F  (preserva BC)
+; =============================================================================
+OSSTAT:
+	PUSH	BC
+	CALL	FINDH			; B = handle
+	LD	A,B
+	LD	(TMP_HANDLE),A		; Guardar handle (BDOS puede alterar B)
+	; 1. Obtener posicion actual (cur)
+	LD	A,1
+	LD	DE,0
+	LD	HL,0
+	LD	C,DOS_SEEK
+	CALL	DOS2_CALL
+	PUSH	DE			; cur_hi
+	PUSH	HL			; cur_lo
+	; 2. Obtener tamano total (ext)
+	LD	A,(TMP_HANDLE)
+	LD	B,A
+	LD	A,2
+	LD	DE,0
+	LD	HL,0
+	LD	C,DOS_SEEK
+	CALL	DOS2_CALL
+	LD	(TMP_EXT_LO),HL
+	LD	(TMP_EXT_HI),DE
+	; 3. Restaurar posicion a cur
+	POP	HL
+	POP	DE
+	PUSH	DE
+	PUSH	HL
+	LD	A,(TMP_HANDLE)
+	LD	B,A
 	XOR	A
-	JR	GETPT1
-;
-;GETPTR - Return file pointer.
-;   Inputs: E = file channel
-;  Outputs: DEHL = pointer (0-&7FFFFF)
-; Destroys: A,B,C,D,E,H,L,F
-;
-GETPTR:	CALL	FIND
-	LD	A,(HL)
-	ADD	A,A
-	DEC	HL
-GETPT1:	DEC	HL
-	LD	D,(HL)
-	DEC	HL
-	LD	E,(HL)
-	DEC	HL
-	LD	H,(HL)
-	LD	L,A
-	SRL	D
-	RR	E
-	RR	H
-	RR	L
-	RET
-;
-;PUTPTR - Update file pointer.
-;   Inputs: A = file channel
-;           DEHL = new pointer (0-&7FFFFF)
-; Destroys: A,B,C,D,E,H,L,F
-;
-PUTPTR:	LD	D,L
-	ADD	HL,HL
-	RL	E
-	LD	B,E
-	LD	C,H
-	LD	E,A		;CHANNEL
-	PUSH	DE
-	CALL	FIND
-	POP	AF
-	AND	7FH
-	BIT	7,(HL)		;PENDING WRITE?
-	JR	Z,PUTPT1
-	OR	80H
-PUTPT1:	LD	(HL),A
-	PUSH	DE
-	PUSH	HL
-	DEC	HL
-	DEC	HL
-	DEC	HL
-	LD	D,(HL)
-	DEC	HL
-	LD	E,(HL)
-	EX	DE,HL
+	LD	C,DOS_SEEK
+	CALL	DOS2_CALL
+	; 4. Comparar cur (pila) vs ext (TMP_EXT): Carry=0 => cur >= ext (EOF)
+	POP	HL			; cur_lo
+	POP	DE			; cur_hi
+	LD	BC,(TMP_EXT_LO)
 	OR	A
 	SBC	HL,BC
+	EX	DE,HL
+	LD	BC,(TMP_EXT_HI)
+	SBC	HL,BC
+	POP	BC
+	LD	A,0
+	JR	NC,@STAT_EOF
+	INC	A			; A = 1 -> NZ (no es EOF)
+@STAT_EOF:
+	OR	A			; A = 0 -> Z (EOF)
+	RET
+;
+; =============================================================================
+; GETEXT - Tamano exacto del archivo en bytes (EXT#ch)
+;   Inputs: E = file channel
+;  Outputs: DEHL = file size (32-bit)
+; Destroys: A,B,C,D,E,H,L,F
+; =============================================================================
+GETEXT:
+	CALL	FINDH			; B = handle
+	LD	A,B
+	LD	(TMP_HANDLE),A		; Guardar handle (BDOS puede alterar B)
+	LD	A,1
+	LD	DE,0
+	LD	HL,0
+	LD	C,DOS_SEEK
+	CALL	DOS2_CALL		; DE:HL = pos actual
+	PUSH	DE
+	PUSH	HL
+	LD	A,(TMP_HANDLE)
+	LD	B,A
+	LD	A,2
+	LD	DE,0
+	LD	HL,0
+	LD	C,DOS_SEEK
+	CALL	DOS2_CALL		; DE:HL = tamano exacto
+	LD	(TMP_EXT_LO),HL
+	LD	(TMP_EXT_HI),DE
 	POP	HL
 	POP	DE
-	RET	Z
-	INC	HL
-	OR	A
-	CALL	M,WRITE
-	PUSH	HL
-	DEC	HL
-	DEC	HL
-	DEC	HL
-	LD	(HL),0
-	DEC	HL
-	LD	(HL),B
-	DEC	HL
-	LD	(HL),C		;NEW RECORD NO.
-	POP	HL
-	JR	RDF
-;
-;WRRDF - Write, read; if EOF fill with zeroes.
-;RDF - Read; if EOF fill with zeroes.
-;   Inputs: DE address FCB.
-;           HL addresses data buffer.
-;  Outputs: A=0, Z-flag set.
-;           Carry set if fill done (EOF)
-; Destroys: A,H,L,F
-;
-WRRDF:	CALL	WRITE
-RDF:	CALL	READ
-	DEC	HL
-	RES	7,(HL)
-	DEC	HL
-	LD	(HL),A		;CLEAR EOF FLAG
-	RET	Z
-	LD	(HL),-1		;SET EOF FLAG
-	INC	HL
-	INC	HL
-	PUSH	BC
+	LD	A,(TMP_HANDLE)
+	LD	B,A
 	XOR	A
-	LD	B,128
-FILL:	LD	(HL),A
-	INC	HL
-	DJNZ	FILL
-	POP	BC
-	SCF
+	LD	C,DOS_SEEK
+	CALL	DOS2_CALL		; Restaurar pos actual
+	LD	HL,(TMP_EXT_LO)
+	LD	DE,(TMP_EXT_HI)
 	RET
 ;
-;INCRDF - Increment record, read; if EOF fill.
-;   Inputs: DE addresses FCB.
-;           HL addresses data buffer.
-;  Outputs: A=1, Z-flag reset.
-;           Carry set if fill done (EOF)
-; Destroys: A,H,L,F
+; =============================================================================
+; GETPTR - Posicion exacta del puntero de archivo en bytes (PTR#ch)
+;   Inputs: E = file channel
+;  Outputs: DEHL = pointer (32-bit)
+; Destroys: A,B,C,D,E,H,L,F
+; =============================================================================
+GETPTR:
+	CALL	FINDH			; B = handle
+	LD	A,1
+	LD	DE,0
+	LD	HL,0
+	LD	C,DOS_SEEK
+	JP	DOS2_CALL
 ;
-INCRDF:	CALL	INCSEC
-	CALL	RDF
-	INC	A
-	RET
-;
-;READ - Read a record from a disk file.
-;   Inputs: DE addresses FCB.
-;           HL = address to store data.
-;  Outputs: A<>0 & Z-flag reset indicates EOF.
-;           Carry = 0
-; Destroys: A,F
-;
-;BDOS1 - CP/M BDOS call.
-;   Inputs: A = function number
-;          DE = parameter
-;  Outputs: AF = result (carry=0)
-; Destroys: A,F
-;
-READ:	CALL	SETDMA
-	LD	A,33
-BDOS1:	CALL	BDOS0
-	JR	NZ,CPMERR
-	OR	A
-	RET
-CPMERR:	LD	A,255
-	CALL	EXTERR
-	DEFM	"CP/M Error"
-	DEFB	0
-;
-
-;
-;WRITE - Write a record to a disk file.
-;   Inputs: DE addresses FCB.
-;           HL = address to get data.
-; Destroys: A,F
-;
-WRITE:	CALL	SETDMA
-	LD	A,40
-	CALL	BDOS1
-	JR	Z,INCSEC
-	LD	A,198
-	CALL	EXTERR
-	DEFM	"Disk full"
-	DEFB	0
-;
-;INCSEC - Increment random record number.
-;   Inputs: DE addresses FCB.
-; Destroys: F
-;
-INCSEC:	PUSH	HL
-	LD	HL,33
-	ADD	HL,DE
-INCS1:	INC	(HL)
-	INC	HL
-	JR	Z,INCS1
+; =============================================================================
+; PUTPTR - Mover puntero de archivo a posicion exacta (PTR#ch = DEHL)
+;   Inputs: A = file channel, DEHL = new pointer (32-bit)
+; Destroys: A,B,C,D,E,H,L,F
+; =============================================================================
+PUTPTR:
+	PUSH	DE
+	PUSH	HL
+	LD	E,A
+	CALL	FINDH			; B = handle
 	POP	HL
-	RET
+	POP	DE
+	XOR	A			; Metodo 0: desde el principio
+	LD	C,DOS_SEEK
+	CALL	DOS2_CALL
+	OR	A
+	RET	Z
+	JP	DOSERR
 ;
-;OPEN - Open a file for access.
-;   Inputs: FCB set up.
-;  Outputs: DE = FCB
-;           A=0 & Z-flag set indicates Not Found.
-;           Carry = 0
-; Destroys: A,D,E,F
-;
-OPEN:	LD	DE,FCB
-	LD	A,15
-	CALL	BDOS1
-	INC	A
-	RET
-;
-;CREATE - Create a disk file for writing.
-;   Inputs: FCB set up.
-;  Outputs: DE = FCB
-;           A=0 & Z-flag set indicates directory full.
-;           Carry = 0
-; Destroys: A,D,E,F
-;
-CREATE:	CALL	CHKAMB
-	LD	DE,FCB
-	LD	A,19
-	CALL	BDOS1		;DELETE
-	LD	A,22
-	CALL	BDOS1		;MAKE
-	INC	A
-	RET
-;
-;CHKAMB - Check for ambiguous filename.
-; Destroys: A,D,E,F
-;
-CHKAMB:	PUSH	BC
-	LD	DE,FCB
-	LD	B,12
-CHKAM1:	LD	A,(DE)
-	CP	'?'
-	JR	Z,AMBIG		;AMBIGUOUS
-	INC	DE
-	DJNZ	CHKAM1
-	POP	BC
-	RET
-AMBIG:	LD	A,204
-	CALL	EXTERR
-	DEFM	"Bad name"
-	DEFB	0
-;
-;SETDMA - Set "DMA" address.
-;   Inputs: HL = address
-; Destroys: A,F
-;
-SETDMA:	LD	A,26
-	EX	DE,HL
-	CALL	BDOS0
-	EX	DE,HL
-	RET
-;
-;FIND - Find file parameters from channel.
-;   Inputs: E = channel
-;  Outputs: DE addresses FCB
-;           HL addresses pointer byte (FCB+37)
-; Destroys: A,D,E,H,L,F
-;
-FIND:	INC	E		;N.B. channel 8 is SPOOL/EXEC
-	DEC	E
-	JR	Z,CHANER
-	CALL	FIND1
-	LD	HL,37
-	ADD	HL,DE
+; =============================================================================
+; FINDH / FINDH_CHK - Resolver canal BBC BASIC (1..8) -> handle MSX-DOS 2 (B)
+;   Inputs: E = canal (1..7 BASIC, 8 SPOOL/EXEC)
+;  Outputs: B = handle MSX-DOS 2, HL = ptr a HANDLES[slot], NZ si abierto
+; =============================================================================
+FINDH:
+	CALL	FINDH_CHK
 	RET	NZ
-CHANER:	LD	A,222
+CHANER:
+	LD	A,222
 	CALL	EXTERR
 	DEFM	"Invalid channel"
 	DEFB	0
 ;
-;FIND1 - Look up file table.
-;   Inputs: E = channel
-;  Outputs: Z-flag set = file not opened
-;           If NZ, DE addresses FCB
-;                  HL points into table
-; Destroys: A,D,E,H,L,F
-;
-FIND1:	LD	A,E
-	AND	7
-	ADD	A,A
-	LD	E,A
-	LD	D,0
-	LD	HL,TABLE
-	ADD	HL,DE
-	LD	E,(HL)
-	INC	HL
-	LD	D,(HL)
-	LD	A,D
-	OR	E
+FINDH_CHK:
+	LD	A,E
+	OR	A
+	RET	Z			; Canal 0 invalido -> Z
+	CP	9
+	JR	C,@FH_OK
+	XOR	A			; Canal > 8 invalido -> Z
+	RET
+@FH_OK:
+	AND	7			; Canal 8 -> indice 0; 1..7 -> 1..7
+	LD	HL,HANDLES
+	ADD	A,L
+	LD	L,A
+	JR	NC,@FH_NC
+	INC	H
+@FH_NC:
+	LD	B,(HL)			; B = handle (0FFh si cerrado)
+	LD	A,B
+	CP	0FFH			; Z si cerrado, NZ si abierto
 	RET
 ;
-;SETUP - Set up File Control Block.
-;   Inputs: HL addresses filename
-;           Format  [A:]FILENAME[.EXT]
-;           Device defaults to current drive
-;           Extension defaults to .BBC
-;           A = fill character
-;  Outputs: HL updated
-;           A = terminator
-;           BC = 128
-; Destroys: A,B,C,H,L,F
+; =============================================================================
+; MKPATH_BBC / MKPATH_RAW / MKPATH_TO:
+; Extrae una ruta ASCIIZ (con soporte de subdirectorios y comillas) en PATHBUF
+; (o en DE si se entra por MKPATH_TO).
+;   - MKPATH_BBC: anade ".BBC" si no hay '.' tras el ultimo '' o ':'
+;                 (si acaba en '.' solitario, ej "README.", quita el punto)
+;   - MKPATH_RAW: copia la ruta tal cual sin anadir ".BBC" (CD, MD, RD, DIR)
+;   Inputs: HL = puntero al texto de entrada
+;  Outputs: HL = primer caracter no-espacio tras la ruta
+;           A  = (HL)
+; Destroys: A,B,C,D,E,H,L,F
+; =============================================================================
+MKPATH_BBC:
+	LD	DE,PATHBUF
+	LD	A,1			; 1 = anadir .BBC por defecto
+	JR	MKPATH_GO
 ;
-;FCB FORMAT (36 BYTES TOTAL):
-; 0      0=SAME DISK, 1=DISK A, 2=DISK B (ETC.)
-; 1-8    FILENAME, PADDED WITH SPACES
-; 9-11   EXTENSION, PADDED WITH SPACES
-; 12     CURRENT EXTENT, SET TO ZERO
-; 32-35  CLEARED TO ZERO
+MKPATH_RAW:
+	LD	DE,PATHBUF
+MKPATH_RAW_TO:
+	XOR	A			; 0 = ruta literal (sin .BBC)
+	JR	MKPATH_GO
 ;
-SETUP0:	LD	A,' '
-SETUP:	PUSH	DE
-	PUSH	HL
-	LD	DE,FCB+9
-	LD	HL,BBC
-	LD	BC,3
-	LDIR
-	LD	HL,FCB+32
-	LD	B,4
-SETUP1:	LD	(HL),C
-	INC	HL
-	DJNZ	SETUP1
-	POP	HL
-	LD	C,A
+MKPATH_BBC_TO:
+	LD	A,1
+MKPATH_GO:
+	LD	(PATH_DEFEXT),A
+	CALL	SKIPSP
 	XOR	A
-	LD	(DE),A
-	POP	DE
-	CALL	SKIPSP
+	LD	(PATH_QUOTED),A
+	LD	(PATH_HASDOT),A
+	LD	A,(HL)
 	CP	'"'
-	JR	NZ,SETUP2
+	JR	NZ,@MP_START
 	INC	HL
+	LD	A,1
+	LD	(PATH_QUOTED),A
 	CALL	SKIPSP
-	CALL	SETUP2
+@MP_START:
+	LD	B,0			; B = longitud escrita (max 60 para dejar sitio a .BBC+0)
+	LD	C,0			; C = ultimo caracter escrito
+@MP_LOOP:
+	LD	A,(HL)
+	CP	CR
+	JR	Z,@MP_END_CR
+	LD	A,(PATH_QUOTED)
+	OR	A
+	LD	A,(HL)
+	JR	NZ,@MP_CHK_Q
+	; Modo sin comillas: terminar en espacio, '=' o '"'
+	CP	' '
+	JP	Z,@MP_END
+	CP	'='
+	JP	Z,@MP_END
 	CP	'"'
-	INC	HL
-	JR	Z,SKIPSP
-BADSTR:	LD	A,253
+	JP	Z,@MP_END
+	JR	@MP_STORE
+@MP_CHK_Q:
+	CP	'"'
+	JR	NZ,@MP_STORE
+	INC	HL			; Saltar comilla de cierre
+	JP	@MP_END
+@MP_END_CR:
+	LD	A,(PATH_QUOTED)
+	OR	A
+	JP	Z,@MP_END
+	LD	A,253
 	CALL	EXTERR
 	DEFM	"Bad string"
 	DEFB	0
-;
-PARSE:	LD	A,(HL)
-	INC	HL
-	CP	'`'
-	RET	NC
-	CP	'?'
-	RET	C
-	XOR	40H
-	RET
-;
-SETUP2:	PUSH	DE
-	INC	HL
-	LD	A,(HL)
-	CP	':'
-	DEC	HL
+@MP_STORE:
 	LD	A,B
-	JR	NZ,DEVICE
-	LD	A,(HL)		;DRIVE
-	AND	31
+	CP	60
+	JR	C,@MP_DO_PUT
 	INC	HL
+	JP	@MP_LOOP
+@MP_DO_PUT:
+	LD	A,(HL)
 	INC	HL
-DEVICE:	LD	DE,FCB
+	CALL	UPPRC
+	CP	'/'			; Aceptar '/' como separador y convertir a '\' (5Ch)
+	JR	NZ,@MP_CHK_SEP
+	LD	A,BSLASH
+@MP_CHK_SEP:
+	; Actualizar flag PATH_HASDOT
+	CP	BSLASH
+	JR	Z,@MP_RST_DOT
+	CP	':'
+	JR	Z,@MP_RST_DOT
+	CP	'.'
+	JR	NZ,@MP_PUT
+	LD	C,A
+	LD	A,1
+	LD	(PATH_HASDOT),A
+	LD	A,C
+	JR	@MP_PUT
+@MP_RST_DOT:
+	LD	C,A
+	XOR	A
+	LD	(PATH_HASDOT),A
+	LD	A,C
+@MP_PUT:
 	LD	(DE),A
 	INC	DE
-	LD	B,8
-COPYF:	LD	A,(HL)
-	CP	'.'
-	JR	Z,COPYF1
-	CP	' '
-	JR	Z,COPYF1
-	CP	CR
-	JR	Z,COPYF1
-	CP	'='
-	JR	Z,COPYF1
-	CP	'"'
-	JR	Z,COPYF1
-	LD	C,'?'
-	CP	'*'
-	JR	Z,COPYF1
-	LD	C,' '
-	INC	HL
-	CP	'|'
-	JR	NZ,COPYF2
-	CALL	PARSE
-	JR	COPYF0
-COPYF1:	LD	A,C
-COPYF2:	CALL	UPPRC
-COPYF0:	LD	(DE),A
+	LD	C,A			; Guardar ultimo caracter escrito
+	INC	B
+	JP	@MP_LOOP
+;
+@MP_END:
+	LD	A,(PATH_DEFEXT)
+	OR	A
+	JP	Z,@MP_TERM
+	LD	A,B
+	OR	A
+	JR	Z,@MP_TERM		; Cadena vacia
+	LD	A,(PATH_HASDOT)
+	OR	A
+	JR	NZ,@MP_CHK_TRAIL
+	; No habia '.' tras el ultimo '' o ':' -> anadir ".BBC" salvo si acaba en '' o ':'
+	LD	A,C
+	CP	BSLASH
+	JP	Z,@MP_TERM
+	CP	':'
+	JP	Z,@MP_TERM
+	LD	A,'.'
+	LD	(DE),A
 	INC	DE
-	DJNZ	COPYF
-COPYF3:	LD	A,(HL)
-	INC	HL
-	CP	'*'
-	JR	Z,COPYF3
+	LD	A,'B'
+	LD	(DE),A
+	INC	DE
+	LD	(DE),A
+	INC	DE
+	LD	A,'C'
+	LD	(DE),A
+	INC	DE
+	JP	@MP_TERM
+@MP_CHK_TRAIL:
+	; Si termina en un unico '.' (ej "README."), quitarlo para extension vacia
+	LD	A,C
 	CP	'.'
-	LD	BC,3*256+' '
-	LD	DE,FCB+9
-	JR	Z,COPYF
-	DEC	HL
-	POP	DE
-	LD	BC,128
-SKIPSP:	LD	A,(HL)
+	JP	NZ,@MP_TERM
+	LD	A,B
+	CP	2
+	JR	C,@MP_TERM		; No tocar "." solo
+	DEC	DE
+	DEC	DE
+	LD	A,(DE)
+	INC	DE
+	CP	'.'
+	JR	NZ,@MP_TERM		; Quitamos el punto final (DE ya retrocedio 1)
+	INC	DE			; Era ".." -> restaurar el punto
+@MP_TERM:
+	XOR	A
+	LD	(DE),A			; Terminador NUL ASCIIZ
+	JR	SKIPSP
+;
+SKIPSP:
+	LD	A,(HL)
 	CP	' '
 	RET	NZ
 	INC	HL
 	JR	SKIPSP
 ;
-BBC:	DEFM	"BBC"
-;
-;HEX - Read a hex string & convert to binary.
+; =============================================================================
+; HEX - Read a hex string & convert to binary
 ;   Inputs: HL = text pointer
-;  Outputs: HL = updated text pointer
-;           DE = value
-;            A = terminator (spaces skipped)
-; Destroys: A,D,E,H,L,F
-;
-HEX:	LD	DE,0		;INITIALISE
+;  Outputs: HL = updated, DE = value, A = terminator
+; =============================================================================
+HEX:
+	LD	DE,0
 	CALL	SKIPSP
-HEX1:	LD	A,(HL)
+HEX1:
+	LD	A,(HL)
 	CALL	UPPRC
 	CP	'0'
 	JR	C,SKIPSP
@@ -714,7 +881,8 @@ HEX1:	LD	A,(HL)
 	CP	'F'+1
 	JR	NC,SKIPSP
 	SUB	7
-HEX2:	AND	0FH
+HEX2:
+	AND	0FH
 	EX	DE,HL
 	ADD	HL,HL
 	ADD	HL,HL
@@ -726,35 +894,41 @@ HEX2:	AND	0FH
 	INC	HL
 	JR	HEX1
 ;
-;OSCLI - Process an "operating system" command
-;
-OSCLI:	CALL	SKIPSP
+; =============================================================================
+; OSCLI - Procesador de comandos '*' (MSX-DOS 2 / Nextor)
+; =============================================================================
+OSCLI:
+	CALL	SKIPSP
 	CP	CR
 	RET	Z
 	CP	'|'
 	RET	Z
 	CP	'.'
-	JP	Z,DOT		;*.
+	JP	Z,DOT			; *.
 	EX	DE,HL
 	LD	HL,COMDS
-OSCLI0:	LD	A,(DE)
+OSCLI0:
+	LD	A,(DE)
 	CALL	UPPRC
 	CP	(HL)
 	JR	Z,OSCLI2
-	JR	C,HUH
-OSCLI1:	BIT	7,(HL)
+	JP	C,HUH
+OSCLI1:
+	BIT	7,(HL)
 	INC	HL
 	JR	Z,OSCLI1
 	INC	HL
 	INC	HL
 	JR	OSCLI0
 ;
-OSCLI2:	PUSH	DE
-OSCLI3:	INC	DE
+OSCLI2:
+	PUSH	DE
+OSCLI3:
+	INC	DE
 	INC	HL
 	LD	A,(DE)
 	CALL	UPPRC
-	CP	'.'		;ABBREVIATED?
+	CP	'.'			; ABBREVIATED?
 	JR	Z,OSCLI4
 	XOR	(HL)
 	JR	Z,OSCLI3
@@ -763,9 +937,11 @@ OSCLI3:	INC	DE
 	POP	DE
 	JR	OSCLI1
 ;
-OSCLI4:	POP	AF
+OSCLI4:
+	POP	AF
 	INC	DE
-OSCLI5:	BIT	7,(HL)
+OSCLI5:
+	BIT	7,(HL)
 	INC	HL
 	JR	Z,OSCLI5
 	LD	A,(HL)
@@ -776,210 +952,428 @@ OSCLI5:	BIT	7,(HL)
 	EX	DE,HL
 	JP	SKIPSP
 ;
-;
-ERA:	CALL	SETUP0		;*ERA, *ERASE
-	LD	C,19
-	JR	XEQ		;"DELETE"
-;
-RES:	LD	C,13		;*RESET
-	JR	XEQ		;"RESET"
-;
-DRV:	CALL	SETUP0		;*DRIVE
-	LD	A,(FCB)
-	DEC	A
-	JP	M,HUH
-	LD	E,A
-	LD	C,14
-	JR	XEQ0
-;
-REN:	CALL	SETUP0		;*REN, *RENAME
-	CP	'='
-	JR	NZ,HUH
-	INC	HL		;SKIP "="
-	PUSH	HL
-	CALL	EXISTS
-	LD	HL,FCB
-	LD	DE,FCB+16
-	LD	BC,12
-	LDIR
-	POP	HL
-	CALL	SETUP0
-	CALL	CHKAMB
-	LD	C,23
-XEQ:	LD	DE,FCB
-XEQ0:	LD	A,(HL)
+; --- *ERA / *ERASE [ruta\]archivo (soporta comodines y rutas) ---
+ERA:
+	CALL	MKPATH_BBC
 	CP	CR
-	JR	NZ,HUH
-BDC:	LD	A,C
-	CALL	BDOS1
-	RET	P
-HUH:	LD	A,254
+	JP	NZ,HUH
+	LD	DE,PATHBUF
+	LD	C,DOS_DELETE
+	CALL	DOS2_CALL
+	OR	A
+	RET	Z
+	JP	DOSERR
+;
+; --- *RESET (vuelca buffers de disco MSX-DOS 2) ---
+RES:
+	CP	CR
+	JP	NZ,HUH
+	LD	B,0			; Todas las unidades
+	LD	D,0			; Flush sin invalidar
+	LD	C,DOS_FLUSH
+	CALL	DOS2_CALL
+	RET
+;
+; --- *DRIVE X[:] ---
+DRV:
+	CALL	SKIPSP
+	CALL	UPPRC
+	CP	'A'
+	JP	C,HUH
+	CP	'H'+1
+	JP	NC,HUH
+	SUB	'A'
+	LD	E,A
+	INC	HL
+	LD	A,(HL)
+	CP	':'
+	JR	NZ,@DRV_CHK
+	INC	HL
+@DRV_CHK:
+	CALL	SKIPSP
+	CP	CR
+	JP	NZ,HUH
+	LD	C,DOS_SELDSK
+	CALL	DOS2_CALL
+	RET
+;
+; --- *CD / *CHDIR [ruta] (sin argumento muestra directorio actual) ---
+CHDIR:
+	CALL	SKIPSP
+	CP	CR
+	JR	Z,SHOWCD
+	CALL	MKPATH_RAW
+	CP	CR
+	JP	NZ,HUH
+	LD	DE,PATHBUF
+	LD	C,DOS_CHDIR
+	CALL	DOS2_CALL
+	OR	A
+	RET	Z
+	JP	DOSERR
+;
+; --- *PWD / *CD (sin argumentos): imprime A:\RUTA\ACTUAL ---
+SHOWCD:
+	LD	C,DOS_CURDRV
+	CALL	DOS2_CALL
+	ADD	A,'A'
+	CALL	OSWRCH
+	LD	A,':'
+	CALL	OSWRCH
+	LD	A,BSLASH
+	CALL	OSWRCH
+	LD	B,0			; Unidad actual
+	LD	DE,PATHBUF
+	LD	C,DOS_GETCD
+	CALL	DOS2_CALL
+	OR	A
+	JP	NZ,DOSERR
+	LD	HL,PATHBUF
+	CALL	PRZ
+	JP	CRLF
+;
+; --- *MD / *MKDIR ruta ---
+MKDIR:
+	CALL	MKPATH_RAW
+	CP	CR
+	JP	NZ,HUH
+	LD	A,(PATHBUF)
+	OR	A
+	JP	Z,HUH
+	LD	DE,PATHBUF
+	XOR	A
+	LD	B,10H			; Atributo 10h = Subdirectorio (no devuelve handle)
+	LD	C,DOS_CREATE
+	CALL	DOS2_CALL
+	OR	A
+	RET	Z
+	JP	DOSERR
+;
+; --- *RD / *RMDIR ruta ---
+RMDIR:
+	CALL	MKPATH_RAW
+	CP	CR
+	JP	NZ,HUH
+	LD	A,(PATHBUF)
+	OR	A
+	JP	Z,HUH
+	LD	DE,PATHBUF
+	LD	C,DOS_DELETE
+	CALL	DOS2_CALL
+	OR	A
+	RET	Z
+	JP	DOSERR
+;
+; --- *REN / *RENAME: soporta tanto *REN nuevo=viejo (BBC) como *REN viejo nuevo (DOS) ---
+REN:
+	LD	DE,PATHBUF
+	CALL	MKPATH_BBC_TO
+	CP	'='
+	JR	Z,@REN_EQ
+	CP	CR
+	JP	Z,HUH
+	; Formato MSX-DOS: *REN viejo nuevo (PATHBUF=viejo, PATHBUF2=nuevo)
+	LD	DE,PATHBUF2
+	CALL	MKPATH_BBC_TO
+	CP	CR
+	JP	NZ,HUH
+	LD	DE,PATHBUF		; DE = ruta antigua
+	LD	HL,PATHBUF2		; HL = nombre nuevo
+	JR	@REN_EXEC
+@REN_EQ:
+	; Formato BBC BASIC: *REN nuevo=viejo (PATHBUF=nuevo, PATHBUF2=viejo)
+	INC	HL
+	LD	DE,PATHBUF2
+	CALL	MKPATH_BBC_TO
+	CP	CR
+	JP	NZ,HUH
+	LD	DE,PATHBUF2		; DE = ruta antigua
+	LD	HL,PATHBUF		; HL = nombre nuevo
+@REN_EXEC:
+	LD	C,DOS_RENAME
+	CALL	DOS2_CALL
+	OR	A
+	RET	Z
+	JP	DOSERR
+;
+HUH:
+	LD	A,254
 	CALL	EXTERR
 	DEFM	"Bad command"
 	DEFB	0
 ;
-EXISTS:	LD	HL,DSKBUF
-	CALL	SETDMA
-	LD	DE,FCB
-	LD	A,17
-	CALL	BDOS1		;SEARCH
-	INC	A
-	RET	Z
-	LD	A,196
-	CALL	EXTERR
-	DEFM	"File exists"
-	DEFB	0
-;
-SAVLOD:	CALL	SETUP0		;PART OF *SAVE, *LOAD
-	CALL	HEX
+; --- SAVLOD / SAVLOD2: parsea start end o start +len ---
+SAVLOD:
+	CALL	HEX			; DE = start
+SAVLOD2:
 	CP	'+'
 	PUSH	AF
-	PUSH	DE
+	PUSH	DE			; Guardar start
 	JR	NZ,SAVLO1
 	INC	HL
-SAVLO1:	CALL	HEX
+SAVLO1:
+	CALL	HEX			; DE = end o length
 	CP	CR
-	JR	NZ,HUH
-	EX	DE,HL
-	POP	DE
-	POP	AF
+	JP	NZ,HUH
+	EX	DE,HL			; HL = end o length
+	POP	DE			; DE = start
+	POP	AF			; Z si '+'
 	RET	Z
 	OR	A
-	SBC	HL,DE
+	SBC	HL,DE			; HL = end - start
 	RET	NZ
-	JR	HUH
+	JP	HUH
 ;
-DOT:	INC	HL
-DIR:	LD	A,'?'		;*DIR
-	CALL	SETUP
-	CP	CR
-	JR	NZ,HUH
-	LD	C,17
-DIR0:	LD	B,4
-DIR1:	CALL	LTRAP
-	LD	DE,FCB
-	LD	HL,DSKBUF
-	CALL	SETDMA
-	LD	A,C
-	CALL	BDOS1		;SEARCH DIRECTORY
-	JP	M,CRLF
-	RRCA
-	RRCA
-	RRCA
-	AND	60H
-	LD	E,A
-	LD	D,0
-	LD	HL,DSKBUF+1
-	ADD	HL,DE
-	PUSH	HL
-	LD	DE,8
-	ADD	HL,DE
-	LD	E,(HL)
+; =============================================================================
+; *DIR / *. [ruta|patron] - Listado nativo MSX-DOS 2 con <DIR> y comodines
+; Formato: 2 columnas x 19 chars (38 cols max, limpio en 40 y 80 columnas)
+; =============================================================================
+DOT:
 	INC	HL
-	BIT	7,(HL)		;SYSTEM FILE?
-	POP	HL
-	LD	C,18
-	JR	NZ,DIR1
-	PUSH	BC
-	LD	A,(FCB)
-	DEC	A
-	LD	C,25
-	CALL	M,BDC
-	ADD	A,'A'
-	CALL	OSWRCH
-	LD	B,8
-	LD	A,' '
-	BIT	7,E		;READ ONLY?
-	JR	Z,DIR3
-	LD	A,'*'
-DIR3:	CALL	CPTEXT
-	LD	B,3
-	LD	A,' '
-	CALL	SPTEXT
-	POP	BC
-	DJNZ	DIR2
-	CALL	CRLF
-	JR	DIR0
+DIR:
+	CALL	MKPATH_RAW
+	CP	CR
+	JP	NZ,HUH
+	; Si esta vacio -> "*.*"
+	LD	HL,PATHBUF
+	LD	A,(HL)
+	OR	A
+	JR	NZ,@DIR_NONEMPTY
+	LD	A,1
+	LD	(DIR_WILD),A
+	CALL	@DIR_SET_ALL
+	JR	@DIR_SEARCH
+@DIR_NONEMPTY:
+	; Buscar fin de cadena y comprobar si hay '*' o '?' o acaba en '' / ':'
+	XOR	A
+	LD	(DIR_WILD),A
+	LD	C,0			; C = ultimo caracter
+@DIR_SCAN_P:
+	LD	A,(HL)
+	OR	A
+	JR	Z,@DIR_SCAN_END
+	LD	C,A
+	CP	'*'
+	JR	Z,@DIR_MKW
+	CP	'?'
+	JR	NZ,@DIR_SCAN_N
+@DIR_MKW:
+	LD	A,1
+	LD	(DIR_WILD),A
+@DIR_SCAN_N:
+	INC	HL
+	JR	@DIR_SCAN_P
+@DIR_SCAN_END:
+	LD	A,C
+	CP	BSLASH
+	JR	Z,@DIR_APP_ALL
+	CP	':'
+	JR	NZ,@DIR_SEARCH
+@DIR_APP_ALL:
+	CALL	@DIR_SET_ALL
+	LD	A,1
+	LD	(DIR_WILD),A
+@DIR_SEARCH:
+	LD	DE,PATHBUF
+	LD	B,10H			; Archivos normales + subdirectorios
+	LD	IX,FIBBUF
+	LD	C,DOS_FFIRST
+	CALL	DOS2_CALL_IX
+	CP	ERR_NOFIL
+	JP	Z,CRLF
+	OR	A
+	JP	NZ,DOSERR
+	; Si no habia comodines y lo encontrado es un directorio (ej: *DIR LIBS),
+	; expandir a "LIBS\*.*" para listar su contenido directamente.
+	LD	A,(DIR_WILD)
+	OR	A
+	JR	NZ,@DIR_LIST
+	LD	A,(FIBBUF+14)
+	BIT	4,A
+	JR	Z,@DIR_LIST
+	; Anadir "\*.*" al final de PATHBUF
+	LD	HL,PATHBUF
+@DIR_FIND0:
+	LD	A,(HL)
+	OR	A
+	JR	Z,@DIR_ADD_SL
+	INC	HL
+	JR	@DIR_FIND0
+@DIR_ADD_SL:
+	LD	(HL),BSLASH
+	INC	HL
+	CALL	@DIR_SET_ALL
+	LD	A,1
+	LD	(DIR_WILD),A
+	JR	@DIR_SEARCH
 ;
-DIR2:	PUSH	BC
-	LD	B,5
-PAD:	LD	A,' '
-	CALL	OSWRCH
-	DJNZ	PAD
-	POP	BC
-	JR	DIR1
-;
-OPT:	CALL	HEX		;*OPT
-	LD	A,E
-	AND	3
-SETOPT:	LD	(OPTVAL),A
+@DIR_SET_ALL:
+	LD	(HL),'*'
+	INC	HL
+	LD	(HL),'.'
+	INC	HL
+	LD	(HL),'*'
+	INC	HL
+	LD	(HL),0
 	RET
 ;
-RESET:	XOR	A
+@DIR_LIST:
+	LD	B,2			; 2 columnas por linea
+@DIR_LOOP:
+	CALL	LTRAP			; Permite cancelar con ESC
+	PUSH	BC
+	; Imprimir nombre desde FIBBUF+1 rellenado a 12 caracteres
+	LD	HL,FIBBUF+1
+	LD	C,12
+@DIR_PRN:
+	LD	A,(HL)
+	OR	A
+	JR	Z,@DIR_PAD
+	CALL	OSWRCH
+	INC	HL
+	DEC	C
+	JR	NZ,@DIR_PRN
+	JR	@DIR_ATTR
+@DIR_PAD:
+	LD	A,' '
+	CALL	OSWRCH
+	DEC	C
+	JR	NZ,@DIR_PAD
+@DIR_ATTR:
+	; Marca '*' si es solo lectura (bit 0 de FIB+14)
+	LD	A,(FIBBUF+14)
+	BIT	0,A
+	LD	A,' '
+	JR	Z,@DIR_RO_OK
+	LD	A,'*'
+@DIR_RO_OK:
+	CALL	OSWRCH
+	; Mostrar "<DIR>" si bit 4 activo, o 5 espacios
+	LD	A,(FIBBUF+14)
+	BIT	4,A
+	LD	HL,@DIR_TAG
+	JR	NZ,@DIR_TAG_PR
+	LD	HL,@DIR_SPC
+@DIR_TAG_PR:
+	CALL	PRZ
+	POP	BC
+	DEC	B
+	JR	Z,@DIR_NL
+	LD	A,' '
+	CALL	OSWRCH
+	JR	@DIR_NEXT
+@DIR_NL:
+	CALL	CRLF
+	LD	B,2
+@DIR_NEXT:
+	PUSH	BC
+	LD	IX,FIBBUF
+	LD	C,DOS_FNEXT
+	CALL	DOS2_CALL_IX
+	POP	BC
+	OR	A
+	JP	Z,@DIR_LOOP
+	LD	A,B
+	CP	2
+	RET	Z
+	JP	CRLF
+;
+@DIR_TAG:	DEFM	"<DIR>"
+	DEFB	0
+@DIR_SPC:	DEFM	"     "
+	DEFB	0
+;
+; PRZ - Imprimir cadena ASCIIZ apuntada por HL
+PRZ:
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CALL	OSWRCH
+	INC	HL
+	JR	PRZ
+;
+; =============================================================================
+; *OPT / RESET / *EXEC / *SPOOL / *HELP / *ESC
+; =============================================================================
+OPT:
+	CALL	HEX
+	LD	A,E
+	AND	3
+SETOPT:
+	LD	(OPTVAL),A
+	RET
+;
+RESET:
+	XOR	A
 	JR	SETOPT
 ;
-EXEC:	LD	A,00000001B	;*EXEC
-	DEFB	1		;SKIP 2 BYTES (LD BC)
-SPOOL:	LD	A,00000010B	;*SPOOL
+EXEC:
+	LD	A,00000001B		; *EXEC
+	DEFB	1			; SKIP 2 BYTES (LD BC)
+SPOOL:
+	LD	A,00000010B		; *SPOOL
 	PUSH	AF
 	PUSH	HL
-	CALL	SESHUT		;STOP SPOOL/EXEC
+	CALL	SESHUT			; Cerrar SPOOL/EXEC anterior
 	POP	HL
 	POP	BC
 	LD	A,(HL)
-	CP	CR		;JUST SHUT?
+	CP	CR			; Sin argumento = solo cerrar
 	RET	Z
+	PUSH	BC
+	LD	A,B
+	RRA				; Carry=1 para EXEC, Carry=0 para SPOOL
+	CALL	OPENIT
+	POP	DE			; D = mascara bit (1=EXEC, 2=SPOOL)
+	RET	Z			; No se pudo abrir
+	LD	A,B
+	LD	(HANDLES),A		; Guardar handle en HANDLES[0] (canal 8)
 	LD	A,(FLAGS)
-	OR	B
-	LD	(FLAGS),A	;SPOOL/EXEC FLAG
-	RRA			;CARRY=1 FOR EXEC
-	CALL	OPENIT		;OPEN SPOOL/EXEC FILE
-	RET	Z		;DIR FULL / NOT FOUND
-	POP	IX		;RETURN ADDRESS
-	LD	HL,(HIMEM)
-	OR	A
-	SBC	HL,SP		;SP=HIMEM?
-	ADD	HL,SP
-	JR	NZ,JPIX		;ABORT
-	LD	BC,-FCBSIZ
-	ADD	HL,BC		;HL=HL-FCBSIZ
-	LD	(HIMEM),HL	;NEW HIMEM
-	LD	(TABLE),HL	;FCB/BUFFER
-	LD	SP,HL		;NEW SP
-	EX	DE,HL
-	CALL	OPEN3		;FINISH OPEN OPERATION
-JPIX:	JP	(IX)		;"RETURN"
-;
-UPPRC:	AND	7FH
-	CP	'`'
-	RET	C
-	AND	5FH		;CONVERT TO UPPER CASE
+	OR	D
+	LD	(FLAGS),A
 	RET
 ;
-HELP:	LD	B,32
+UPPRC:
+	AND	7FH
+	CP	'`'
+	RET	C
+	CP	'z'+1
+	RET	NC
+	AND	5FH			; CONVERT TO UPPER CASE (solo a..z)
+	RET
+;
+HELP:
+	LD	B,32
 	LD	HL,VERMSG
 	JP	PTEXT
 ;
-;*ESC COMMAND
-;
-ESCCTL:	LD	A,(HL)
-	CALL	UPPRC		;**
+ESCCTL:
+	LD	A,(HL)
+	CALL	UPPRC
 	CP	'O'
 	JR	NZ,ESCC1
 	INC	HL
-ESCC1:	CALL	HEX
+ESCC1:
+	CALL	HEX
 	LD	A,E
 	OR	A
 	LD	HL,FLAGS
-	RES	6,(HL)		;ENABLE ESCAPE
+	RES	6,(HL)			; ENABLE ESCAPE
 	RET	Z
-	SET	6,(HL)		;DISABLE ESCAPE
+	SET	6,(HL)			; DISABLE ESCAPE
 	RET
 ;
-;
-COMDS:	DEFM	"BY"
+; --- Tabla de comandos '*' (ESTRICTAMENTE EN ORDEN ALFABETICO) ---
+COMDS:
+	DEFM	"BY"
 	DEFB	'E'+80H
 	DEFW	BYE
+	DEFM	"C"
+	DEFB	'D'+80H
+	DEFW	CHDIR
+	DEFM	"CHDI"
+	DEFB	'R'+80H
+	DEFW	CHDIR
 	DEFM	"DI"
 	DEFB	'R'+80H
 	DEFW	DIR
@@ -1004,12 +1398,24 @@ COMDS:	DEFM	"BY"
 	DEFM	"LOA"
 	DEFB	'D'+80H
 	DEFW	STLOAD
+	DEFM	"M"
+	DEFB	'D'+80H
+	DEFW	MKDIR
+	DEFM	"MKDI"
+	DEFB	'R'+80H
+	DEFW	MKDIR
 	DEFM	"OP"
 	DEFB	'T'+80H
 	DEFW	OPT
+	DEFM	"PW"
+	DEFB	'D'+80H
+	DEFW	SHOWCD
 	DEFM	"QUI"
 	DEFB	'T'+80H
 	DEFW	BYE
+	DEFM	"R"
+	DEFB	'D'+80H
+	DEFW	RMDIR
 	DEFM	"RENAM"
 	DEFB	'E'+80H
 	DEFW	REN
@@ -1019,6 +1425,9 @@ COMDS:	DEFM	"BY"
 	DEFM	"RESE"
 	DEFB	'T'+80H
 	DEFW	RES
+	DEFM	"RMDI"
+	DEFB	'R'+80H
+	DEFW	RMDIR
 	DEFM	"SAV"
 	DEFB	'E'+80H
 	DEFW	STSAVE
@@ -1030,52 +1439,51 @@ COMDS:	DEFM	"BY"
 	DEFW	TYPE
 	DEFB	0FFH
 ;
-;PTEXT - Print text
-;   Inputs: HL = address of text
-;            B = number of characters to print
-; Destroys: A,B,H,L,F
-;
-CPTEXT:	PUSH	AF
-	LD	A,':'
-	CALL	OSWRCH
-	POP	AF
-SPTEXT:	CALL	OSWRCH
-PTEXT:	LD	A,(HL)
+PTEXT:
+	LD	A,(HL)
 	AND	7FH
 	INC	HL
 	CALL	OSWRCH
 	DJNZ	PTEXT
 	RET
 ;
-;OSINIT - Initialise RAM mapping etc.
-;If BASIC is entered by BBCBASIC FILENAME then file
-;FILENAME.BBC is automatically CHAINed.
-;   Outputs: DE = initial value of HIMEM (top of RAM)
-;            HL = initial value of PAGE (user program)
-;            Z-flag reset indicates AUTO-RUN.
-;  Destroys: A,B,C,D,E,H,L,F
-;
-CPM	EQU	5
-OSINIT:	LD	C,45		;*
-	LD	E,254		;*
-	CALL	CPM		
-	XOR	A
-	LD	B,INILEN
-	LD	HL,TABLE
-CLRTAB:	LD	(HL),A		;CLEAR FILE TABLE ETC.
+; =============================================================================
+; OSINIT - Inicializa tabla de handles MSX-DOS 2 y copia linea de comandos
+;   Outputs: DE = initial HIMEM (top of RAM, page aligned)
+;            HL = initial PAGE (USER)
+;            Z-flag reset = AUTO-RUN (comando en 0080h copiado a ACCS)
+; Destroys: A,B,C,D,E,H,L,F
+; =============================================================================
+OSINIT:
+	; Inicializar HANDLES[0..7] = 0FFh (cerrados)
+	LD	A,0FFH
+	LD	B,8
+	LD	HL,HANDLES
+@INI_H:
+	LD	(HL),A
 	INC	HL
-	DJNZ	CLRTAB
+	DJNZ	@INI_H
+	; Limpiar FLAGS, INKEY, EDPTR, OPTVAL
+	XOR	A
+	LD	B,VARLEN
+	LD	HL,FLAGS
+@INI_V:
+	LD	(HL),A
+	INC	HL
+	DJNZ	@INI_V
+	; Copiar argumento de linea de comandos (0080h) a ACCS preservando Z-flag
 	LD	DE,ACCS
 	LD	HL,DSKBUF
 	LD	C,(HL)
 	INC	HL
-	CP	C		;N.B. A=B=0
+	CP	C			; A=0, B=0 -> Z=1 si sin args, Z=0 si AUTO-RUN
 	JR	Z,NOBOOT
-	LDIR			;COPY TO ACCS
-NOBOOT:	EX	DE,HL
+	LDIR				; LDIR preserva Z-flag en Z80!
+NOBOOT:
+	EX	DE,HL
 	LD	(HL),CR
-	LD	DE,(6)		;DE = HIMEM
-	LD	E,A		;PAGE BOUNDARY
+	LD	DE,(6)			; DE = HIMEM
+	LD	E,A			; Alineado a pagina (A=0)
 	LD	HL,USER
 	RET
 ;
@@ -1155,10 +1563,13 @@ EXECIN:	PUSH	BC		;SAVE REGISTERS
 	RES	0,(HL)
 	CALL	OSBGET
 	SET	0,(HL)
-	PUSH	AF
-	CALL	C,SESHUT	;END EXEC IF EOF
-	POP	AF
-	POP	HL		;RESTORE REGISTERS
+	JR	NC,EXECIN1
+	CALL	SESHUT		;END EXEC IF EOF
+	POP	HL
+	POP	DE
+	POP	BC
+	JR	OSRDCH		;RESUME KEYBOARD INPUT
+EXECIN1:	POP	HL		;RESTORE REGISTERS
 	POP	DE
 	POP	BC
 	RET
@@ -1474,17 +1885,29 @@ ESC	EQU	1BH
 DEL	EQU	7FH
 ;
 ;
-FCB	EQU	5CH
-DSKBUF	EQU	80H
+; =============================================================================
+; VARIABLES Y BUFFERS EN RAM FIJA (MSX-DOS 2 / NEXTOR)
+; =============================================================================
+TRPCNT:		DEFB	10
+HANDLES:	DEFS	8		; [0]=canal 8 (SPOOL/EXEC), [1..7]=canales 1..7 (0FFh=libre)
+FLAGS:		DEFB	0
+INKEY:		DEFB	0
+EDPTR:		DEFW	0
+OPTVAL:		DEFB	0
+VARLEN		EQU	$-FLAGS
 ;
-FCBSIZ	EQU	128+36+2
+IOBYTE:		DEFB	0		; Buffer 1 byte para OSBGET / OSBPUT
+TMP_HANDLE:	DEFB	0		; Handle temporal en OSLOAD
+PATH_DEFEXT:	DEFB	0		; 1 = anadir .BBC por defecto
+PATH_QUOTED:	DEFB	0		; 1 = ruta entre comillas
+PATH_HASDOT:	DEFB	0		; 1 = punto visto tras ultimo '' o ':'
+DIR_WILD:	DEFB	0		; 1 = patron de *DIR ya contiene comodines
+TMP_EXT_LO:	DEFW	0		; Tamano archivo LSW (OSSTAT / GETEXT)
+TMP_EXT_HI:	DEFW	0		; Tamano archivo MSW (OSSTAT / GETEXT)
 ;
-TRPCNT:	DEFB	10
-TABLE:	DEFS	16		;FILE BLOCK POINTERS
-FLAGS:	DEFB	0
-INKEY:	DEFB	0
-EDPTR:	DEFW	0
-OPTVAL:	DEFB	0
-INILEN	EQU	$-TABLE
+PATHBUF:	DEFS	66		; Ruta ASCIIZ principal (max 64 + NUL)
+PATHBUF2:	DEFS	66		; Ruta ASCIIZ secundaria (*REN)
+ERRMSG:		DEFS	66		; Mensaje de error nativo (_EXPLAIN 66h)
+FIBBUF:		DEFS	64		; File Information Block para _FFIRST/_FNEXT
 ;
-FIN:	DEFS 	0
+FIN:		DEFS	0
