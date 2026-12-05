@@ -724,6 +724,10 @@ FIND_PHYSICAL_COLOR:
 ; ==============================================================================
 
 ; ------------------------------------------------------------------------------
+; VDP_EXEC_GENERIC_CMD: Ejecuta comandos VDP parametrizados (LINE, LMMV, SRCH)
+; Entrada:  Variables START_X, START_Y, END_X, END_Y, COLOR, LOG_OP y VDP_CMD
+; Destruye: AF, BC, DE, HL
+; ------------------------------------------------------------------------------
 VDP_SET_R17:
     DI
     OUT     (VDP_CTRL_PORT), A
@@ -738,11 +742,6 @@ VDP_OUT_Y_DE:
     OUT     (C), A              ; Y alto + VDP_ACT_PAGE
     RET
 
-;VDP_EXEC_GENERIC_CMD: 
-; Ejecuta comandos VDP parametrizados (LINE, LMMV, SRCH)
-; Entrada:  Variables START_X, START_Y, END_X, END_Y, COLOR, LOG_OP y VDP_CMD
-; Destruye: AF, BC, DE, HL
-; ------------------------------------------------------------------------------
 VDP_EXEC_GENERIC_CMD:
     XOR     A
     LD      (LINE_FLAGS), A     ; Reiniciar flags de dirección/eje (R#45)
@@ -1089,103 +1088,101 @@ VDP_CLEAR_CHAR_CELL:
 ; ------------------------------------------------------------------------------
 ; VDP_CLEAR_TEXT_WIN: Borra el rectángulo del viewport de texto con BAKCLR
 ; ------------------------------------------------------------------------------
-VDP_CLEAR_TEXT_WIN:
-    ; DX = VDU_TVOX * cw
-    LD      A, (VDU_TVOX)
-    CALL    CALC_COL_TO_PX
-    LD      (BLK_DX), HL
-
-    ; NX = (VDU_TVEX - VDU_TVOX + 1) * cw
-    LD      A, (VDU_TVEX)
-    LD      HL, VDU_TVOX
-    SUB     (HL)
-    INC     A
-    CALL    CALC_COL_TO_PX
-    LD      (BLK_NX), HL
-
-    ; DY = VDU_TVOY * 8
-    LD      A, (VDU_TVOY)
+CALC_ROW_TO_PX:
     LD      L, A
     LD      H, 0
     ADD     HL, HL
     ADD     HL, HL
     ADD     HL, HL
-    LD      (BLK_DY), HL
+    RET
 
-    ; NY = (VDU_TVEY - VDU_TVOY + 1) * 8
-    LD      A, (VDU_TVEY)
-    LD      HL, VDU_TVOY
-    SUB     (HL)
-    INC     A
-    LD      L, A
-    LD      H, 0
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
-    LD      (BLK_NY), HL
-
-    LD      A, (BAKCLR)
-    JP      VDP_RAW_LMMV
-
-; ------------------------------------------------------------------------------
-; VDP_SCROLL_TEXT_WIN: Desplaza el viewport de texto 8 px hacia arriba con LMMM
-; y limpia la última fila con BAKCLR.
-; ------------------------------------------------------------------------------
-VDP_SCROLL_TEXT_WIN:
-    ; DX = SX = VDU_TVOX * cw
+; Helper compartido: fija BLK_DX = BLK_SX = VDU_TVOX*cw y BLK_NX = ancho_win*cw
+CALC_TW_X_SPAN:
     LD      A, (VDU_TVOX)
     CALL    CALC_COL_TO_PX
     LD      (BLK_DX), HL
     LD      (BLK_SX), HL
-
-    ; NX = (VDU_TVEX - VDU_TVOX + 1) * cw
     LD      A, (VDU_TVEX)
     LD      HL, VDU_TVOX
     SUB     (HL)
     INC     A
     CALL    CALC_COL_TO_PX
     LD      (BLK_NX), HL
+    RET
 
-    ; Comprobar si la ventana tiene más de 1 fila (VDU_TVEY > VDU_TVOY)
+VDP_CLEAR_TEXT_WIN:
+    ; Pantalla completa (sin VDU 28 parcial): borrar VDU_GVXW x VDU_GVXH
+    ; (incluye los 32 px derechos en S6/S7 y los 4 px inferiores en 212 lineas)
+    LD      A, (VDU_TVOX)
+    LD      HL, VDU_TVOY
+    OR      (HL)
+    JR      NZ, @CTW_WIN
+    LD      A, (VDU_TVEX)
+    INC     A
+    LD      HL, VDU_TVXW
+    CP      (HL)
+    JR      NZ, @CTW_WIN
+    LD      A, (VDU_TVEY)
+    INC     A
+    LD      HL, VDU_TVXH
+    CP      (HL)
+    JR      NZ, @CTW_WIN
+    LD      HL, 0
+    LD      (BLK_DX), HL
+    LD      (BLK_DY), HL
+    LD      HL, (VDU_GVXW)
+    LD      (BLK_NX), HL
+    LD      HL, (VDU_GVXH)
+    LD      (BLK_NY), HL
+    JR      @CTW_GO
+
+@CTW_WIN:
+    CALL    CALC_TW_X_SPAN
+    LD      A, (VDU_TVOY)
+    CALL    CALC_ROW_TO_PX
+    LD      (BLK_DY), HL
+    LD      A, (VDU_TVEY)
+    LD      HL, VDU_TVOY
+    SUB     (HL)
+    INC     A
+    CALL    CALC_ROW_TO_PX
+    LD      (BLK_NY), HL
+
+@CTW_GO:
+    LD      A, (BAKCLR)
+    JP      VDP_RAW_LMMV
+
+; ------------------------------------------------------------------------------
+; VDP_SCROLL_TEXT_WIN: Desplaza el viewport de texto 8 px hacia arriba con HMMM
+; (o LMMM si no esta alineado en S6) y limpia la última fila con BAKCLR.
+; ------------------------------------------------------------------------------
+VDP_SCROLL_TEXT_WIN:
+    CALL    CALC_TW_X_SPAN
     LD      A, (VDU_TVEY)
     LD      HL, VDU_TVOY
     SUB     (HL)
     JR      Z, @CLEAR_LAST_ROW
-
-    ; NY = (VDU_TVEY - VDU_TVOY) * 8
-    LD      L, A
-    LD      H, 0
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
+    CALL    CALC_ROW_TO_PX
     LD      (BLK_NY), HL
-
-    ; DY = VDU_TVOY * 8, SY = DY + 8
     LD      A, (VDU_TVOY)
-    LD      L, A
-    LD      H, 0
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
+    CALL    CALC_ROW_TO_PX
     LD      (BLK_DY), HL
     LD      DE, 8
     ADD     HL, DE
     LD      (BLK_SY), HL
 
-    ; Ejecutar LMMM (SY -> DY, ARG = 0, IMP = 0)
+    ; HMMM si esta alineado a byte (S5/S7/S8 siempre, S6 si mult. 4)
     XOR     A
     LD      (BLK_ARG), A
-    LD      A, VDP_CMD_LMMM
+    LD      A, (BLK_DX)
+    LD      HL, BLK_NX
+    OR      (HL)
+    CALL    BTILE_PICK_ALIGN_CMD
     CALL    VDP_RAW_VRAM_BLIT
 
 @CLEAR_LAST_ROW:
-    ; Limpiar la última fila (DY = VDU_TVEY * 8, NY = 8)
     LD      A, (VDU_TVEY)
-    LD      L, A
-    LD      H, 0
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
+    CALL    CALC_ROW_TO_PX
     LD      (BLK_DY), HL
     LD      HL, 8
     LD      (BLK_NY), HL
