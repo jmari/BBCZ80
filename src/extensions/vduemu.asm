@@ -1,7 +1,7 @@
 ; ==============================================================================
 ; TITULO:   EMULADOR DE MAQUINA DE ESTADOS VDU (BBC BASIC PARA MSX-DOS 2)
 ; AUTOR:    COPYRIGHT (C) J.MARI-AGUIRRE 2025-2042
-; VERSION:  2.5 (Tiles nativos SCREEN 2/4 + Sprites hardware MSX2)
+; VERSION:  2.6 (Tiles SCREEN 2/4/5/6/7/8 + Scroll suave + Sprites MSX2)
 ; ==============================================================================
 
 ; --- Punto de entrada público invocado desde EXTBIO (grxextbios.asm) ---
@@ -76,6 +76,12 @@
     EXTERN  VDP_TILE_PUT
     EXTERN  VDP_TILE_DEF_PAT
     EXTERN  VDP_TILE_DEF_COL
+    EXTERN  VDP_SCROLL_RESET
+    EXTERN  VDP_BTILE_INIT
+    EXTERN  VDP_BTILE_DEF_1BPP
+    EXTERN  VDP_BTILE_DEF_COL
+    EXTERN  VDP_BTILE_DISPATCH
+    EXTERN  VDP_BTILE_PUT8
     EXTERN  VDP_RESET_UDGS
     EXTERN  VDP_DEFINE_UDG
     EXTERN  VDP_IS_UDG_DEFINED
@@ -137,7 +143,7 @@ VDP_LOGOP_XOR       EQU 03H         ; Operación lógica EOR/XOR del VDP (invers
 ; VARIABLES Y TABLAS DE LA MAQUINA DE ESTADOS VDU
 ; ==============================================================================
 VDU_MODE:           DEFB 0          ; Comando VDU activo (0 = ninguno)
-VDU_ARGV:           DEFS 32         ; Cola inversa de argumentos recibidos
+VDU_ARGV:           DEFS 16         ; Cola inversa de argumentos recibidos
 VDU_ARGC:           DEFB 0          ; Número de bytes pendientes de recibir
 
 ; --- Estado de colores y acciones gráficas BBC BASIC (VDU 18 / GCOL) ---
@@ -973,11 +979,16 @@ VDU22:
     LD      (GCOL_BG_COLOR), A
     LD      A, 1
     LD      (VDU_CUR_VISIBLE), A
+    CALL    VDP_SCROLL_RESET
     LD      A, (SCRMOD)
     CP      2
     JR      Z, @V22_CLR_TILE
     CP      4
-    JR      NZ, @V22_NO_TILE
+    JR      Z, @V22_CLR_TILE
+    CP      5
+    JR      C, @V22_NO_TILE
+    CALL    VDP_BTILE_INIT
+    JR      @V22_NO_TILE
 @V22_CLR_TILE:
     CALL    VDP_TILE_INIT
 @V22_NO_TILE:
@@ -1051,15 +1062,17 @@ VDU23:
     CP      6
     JP      Z, @VDU23_DOT_PAT
     CP      27
-    JR      Z, @VDU23_SPRITE
+    JP      Z, @VDU23_SPRITE
     CP      28
-    JR      Z, @VDU23_SPR_PAT
+    JP      Z, @VDU23_SPR_PAT
     CP      29
-    JR      Z, @VDU23_SPR_COL
+    JP      Z, @VDU23_SPR_COL
     CP      30
     JR      Z, @VDU23_TILE_COL
+    CP      31
+    JP      Z, @VDU23_BTILE
     CP      32
-    RET     C                   ; Subcomandos 1, 6, 27..30
+    RET     C                   ; Subcomandos 1, 6, 27..31
     ; En SCREEN 2 y 4: definir patron de tile 32..255 en los 3 bancos VRAM
     LD      B, A
     LD      A, (SCRMOD)
@@ -1067,8 +1080,14 @@ VDU23:
     JR      Z, @VDU23_TILE_PAT
     CP      4
     JR      Z, @VDU23_TILE_PAT
-    ; En modos bitmap (5..8): UDGs 224..255
+    ; En modos bitmap (5..8): renderizar en atlas Page 1 (+ UDG si >= 224)
+    CP      5
+    RET     C
     LD      A, B
+    PUSH    AF
+    LD      HL, VDU_ARGV + 7
+    CALL    VDP_BTILE_DEF_1BPP
+    POP     AF
     CP      224
     RET     C
     LD      HL, VDU_ARGV + 7    ; b1..b8 en orden inverso (+7..+0)
@@ -1084,10 +1103,15 @@ VDU23:
     CP      2
     JR      Z, @VDU23_TC_OK
     CP      4
-    RET     NZ
+    JR      Z, @VDU23_TC_OK
+    CP      5
+    RET     C
+    LD      HL, VDU_ARGV + 7
+    JP      VDP_BTILE_DEF_COL
 @VDU23_TC_OK:
     LD      HL, VDU_ARGV + 7
     JP      VDP_TILE_DEF_COL
+
 
 @VDU23_SPR_PAT:
     LD      HL, VDU_ARGV + 7
@@ -1164,6 +1188,25 @@ VDU23:
 @CUR_OFF:
     LD      (VDU_CUR_VISIBLE), A
     JP      UPDATE_TEXT_CURSOR
+
+@VDU23_BTILE:
+    LD      HL, VDU_ARGV + 7
+    LD      A, (HL)             ; subcomando 0..7
+    CP      7
+    JP      NZ, VDP_BTILE_DISPATCH
+    ; Subcomando 7: estampar tile 8x8 en cursor de texto y avanzar
+    LD      A, (SCRMOD)
+    CP      5
+    RET     C
+    LD      A, (VDU_ARGV + 5)   ; mode
+    LD      E, A
+    LD      A, (TXT_CUR_X)
+    LD      B, A
+    LD      A, (TXT_CUR_Y)
+    LD      C, A
+    LD      A, (VDU_ARGV + 6)   ; id
+    CALL    VDP_BTILE_PUT8
+    JP      VDU9
 
 ; ------------------------------------------------------------------------------
 ; VDU 24: Definir ventana gráfica (VDU 24, left; bottom; right; top;)

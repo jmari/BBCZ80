@@ -1,7 +1,7 @@
 ; ==============================================================================
 ; TITULO:   RUTINAS DE DIBUJO Y PRIMITIVAS VDP PARA MSX2
 ; AUTOR:    COPYRIGHT (C) J.MARI
-; VERSION:  2.5 (Tiles nativos SCREEN 2/4 + Sprites hardware MSX2)
+; VERSION:  2.6 (Tiles SCREEN 2/4/5/6/7/8 + Scroll suave + Sprites MSX2)
 ; NOTAS:    Parche para BBC BASIC Z80 sobre MSX-DOS 2
 ;           Basado en Acorn Computers Z80 Tube Version (C) R.T.Russell
 ; ==============================================================================
@@ -81,6 +81,12 @@
     PUBLIC  VDP_TILE_PUT
     PUBLIC  VDP_TILE_DEF_PAT
     PUBLIC  VDP_TILE_DEF_COL
+    PUBLIC  VDP_SCROLL_RESET
+    PUBLIC  VDP_BTILE_INIT
+    PUBLIC  VDP_BTILE_DEF_1BPP
+    PUBLIC  VDP_BTILE_DEF_COL
+    PUBLIC  VDP_BTILE_DISPATCH
+    PUBLIC  VDP_BTILE_PUT8
     PUBLIC  VDP_RESET_UDGS
     PUBLIC  VDP_DEFINE_UDG
     PUBLIC  VDP_IS_UDG_DEFINED
@@ -130,12 +136,24 @@ VDP_CMD_SRCH        EQU 01100000B   ; 60H - Buscar píxel de borde horizontalmen
 VDP_CMD_LINE        EQU 01110000B   ; 70H - Dibujar línea con operación lógica
 VDP_CMD_LMMV        EQU 10000000B   ; 80H - Relleno rectangular con operación lógica
 VDP_CMD_LMMM        EQU 10010000B   ; 90H - Copia VRAM a VRAM con operación lógica
+VDP_CMD_LMMC        EQU 10110000B   ; B0H - Copia CPU a VRAM píxel a píxel
+VDP_CMD_HMMM        EQU 11010000B   ; D0H - Copia rápida VRAM a VRAM (opaca)
+VDP_CMD_HMMC        EQU 11110000B   ; F0H - Copia rápida CPU a VRAM (empaquetada)
+VDP_LOGOP_TIMP      EQU 08H         ; Operación lógica transparente (omite color 0)
 
 ; ==============================================================================
 ; VARIABLES Y RUTINAS DE LA BIOS MSX
 ; ==============================================================================
 LINL40              EQU 0F3AEH      ; Ancho actual en modo texto de 40/80 columnas
 RG1SAV              EQU 0F3E0H      ; Copia en RAM del registro VDP R#1
+RG2SAV              EQU 0F3E1H      ; Copia en RAM del registro VDP R#2 (Pag. visible)
+RG5SAV              EQU 0F3E4H      ; Copia en RAM del registro VDP R#5
+RG6SAV              EQU 0F3E5H      ; Copia en RAM del registro VDP R#6
+RG11SAV             EQU 0FFEAH      ; Copia en RAM del registro VDP R#11
+RG23SAV             EQU 0FFF6H      ; Copia en RAM del registro VDP R#23 (Scroll Y)
+RG25SAV             EQU 0FFFAH      ; Copia en RAM del registro VDP R#25 (MSX2+)
+RG26SAV             EQU 0FFFBH      ; Copia en RAM del registro VDP R#26 (Scroll X)
+RG27SAV             EQU 0FFFCH      ; Copia en RAM del registro VDP R#27 (Scroll X fino)
 FORCLR              EQU 0F3E9H      ; Color de primer plano
 BAKCLR              EQU 0F3EAH      ; Color de fondo
 BDRCLR              EQU 0F3EBH      ; Color del borde
@@ -229,6 +247,15 @@ SPR_ACTIVE:         DEFB 00H        ; Sprite seleccionado actualmente (0..30)
 SPR_CUR_PAT:        DEFB 00H        ; Patrón activo para VDU 23, 28 (0..254)
 SPR_COL_ROW:        DEFB 00H        ; Offset de fila de color (0 u 8) para VDU 23, 29
 TILE_LAST_COD:      DEFB 32         ; Ultimo tile definido por VDU 23 (para VDU 23,30)
+SPR_VRAM_A16:       DEFB 00H        ; Bit 2 de R#14 (00h o 04h para sprites en P1 S7/S8)
+VDP_ACT_PAGE:       DEFB 00H        ; Pagina VRAM activa para dibujo (0..3 -> Y += pag*256)
+BTILE_LAST_PAT:     DEFS 8          ; Copia del ultimo patron 1bpp (para VDU 23,30 y 31,5)
+BTILE_TMP_CMD:      DEFB 00H        ; Comando VDP temporal (HMMM/LMMM/LMMC/HMMC)
+BTILE_TMP_ID:       DEFB 00H        ; Indice de tile temporal
+BTILE_TMP_SZ:       DEFB 00H        ; 0 = 8x8, 1 = 16x16
+BTILE_TMP_BPT:      DEFW 0000H      ; Bytes por tile empaquetado
+BTILE_TMP_COL:      DEFB 00H        ; Color de relleno en scroll blitter
+BTILE_TMP_PX:       DEFW 0000H      ; Desplazamiento en pixeles para scroll blitter
 SPR_X:              DEFS 31         ; Posición X en rejilla sprite (0..255)
 SPR_Y:              DEFS 31         ; Posición Y en pantalla (0..211)
 SPR_PAT:            DEFS 31         ; Número de patrón asignado (0..254)
@@ -245,6 +272,7 @@ UDG_WIDTH:          DEFB 8
 
 ; --- Variables y pila en RAM para Flood Fill (PLOT 128..143) ---
 FF_STACK_SIZE       EQU 256         ; 64 semillas x 4 bytes (X, Y)
+BTILE_PXBUF:
 FF_STACK:           DEFS FF_STACK_SIZE
 FF_STACK_END:
 FF_SP:              DEFW 0          ; Puntero actual en FF_STACK
@@ -696,7 +724,22 @@ FIND_PHYSICAL_COLOR:
 ; ==============================================================================
 
 ; ------------------------------------------------------------------------------
-; VDP_EXEC_GENERIC_CMD: Ejecuta comandos VDP parametrizados (LINE, LMMV, SRCH)
+VDP_SET_R17:
+    DI
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 17
+    OUT     (VDP_CTRL_PORT), A
+    RET
+
+VDP_OUT_Y_DE:
+    OUT     (C), E              ; Y bajo
+    LD      A, (VDP_ACT_PAGE)
+    ADD     A, D
+    OUT     (C), A              ; Y alto + VDP_ACT_PAGE
+    RET
+
+;VDP_EXEC_GENERIC_CMD: 
+; Ejecuta comandos VDP parametrizados (LINE, LMMV, SRCH)
 ; Entrada:  Variables START_X, START_Y, END_X, END_Y, COLOR, LOG_OP y VDP_CMD
 ; Destruye: AF, BC, DE, HL
 ; ------------------------------------------------------------------------------
@@ -776,19 +819,15 @@ VDP_EXEC_GENERIC_CMD:
 
 @SEND_DRAW_REGS:
     CALL    WAIT_VDP_READY
-    DI
     LD      A, 36
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
+    CALL    VDP_SET_R17
     EI  ; R#17 := 36 (autoincremento desde DX)
     LD      C, VDP_INDR_PORT
     LD      HL, (START_X)
     LD      DE, (START_Y)
     OUT     (C), L              ; R#36: DX bajo
     OUT     (C), H              ; R#37: DX alto
-    OUT     (C), E              ; R#38: DY bajo
-    OUT     (C), D              ; R#39: DY alto
+    CALL    VDP_OUT_Y_DE
     LD      HL, (MAJ)
     LD      DE, (MIN)
     OUT     (C), L              ; R#40: MAJ / NX bajo
@@ -811,24 +850,17 @@ VDP_EXEC_GENERIC_CMD:
     LD      A, (LINE_FLAGS)
     SET     1, A                ; Bit EQ = 1 (detener al encontrar color distinto)
     LD      (LINE_FLAGS), A
-    DI
     LD      A, 32
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
+    CALL    VDP_SET_R17
     EI  ; R#17 := 32 (SX, SY)
     LD      C, VDP_INDR_PORT
     LD      HL, (START_X)
     LD      DE, (START_Y)
     OUT     (C), L              ; R#32: SX bajo
     OUT     (C), H              ; R#33: SX alto
-    OUT     (C), E              ; R#34: SY bajo
-    OUT     (C), D              ; R#35: SY alto
-    DI
+    CALL    VDP_OUT_Y_DE
     LD      A, 44
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
+    CALL    VDP_SET_R17
     EI  ; R#17 := 44 (CLR, ARG, CMD)
     LD      A, (COLOR)
     OUT     (C), A              ; R#44: Color de referencia
@@ -865,33 +897,26 @@ VDP_PLOT_POINT:
     CALL    CMP_SIGNED_HL_DE
     RET     C                   ; VDU_GVEY < END_Y
 
-    CALL    WAIT_VDP_READY
-    DI
-    LD      A, 36
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
-    EI  ; R#17 := 36
-    LD      C, VDP_INDR_PORT
     LD      HL, (END_X)
     LD      DE, (END_Y)
+VDP_PSET_HL_DE:
+    CALL    WAIT_VDP_READY
+    LD      A, 36
+    CALL    VDP_SET_R17
+    LD      C, VDP_INDR_PORT
     OUT     (C), L              ; R#36: DX bajo
     OUT     (C), H              ; R#37: DX alto
-    OUT     (C), E              ; R#38: DY bajo
-    OUT     (C), D              ; R#39: DY alto
+    CALL    VDP_OUT_Y_DE        ; R#38..R#39: DY + VDP_ACT_PAGE
     LD      A, (COLOR)
-    DI
     OUT     (VDP_CTRL_PORT), A
     LD      A, 128 + 44
-    EI
     OUT     (VDP_CTRL_PORT), A  ; R#44 := Color
     LD      A, (LOG_OP)
     OR      VDP_CMD_PSET
-    DI
     OUT     (VDP_CTRL_PORT), A
     LD      A, 128 + 46
-    EI
     OUT     (VDP_CTRL_PORT), A  ; R#46 := PSET + LOG_OP
+    EI
     RET
 
 ; ------------------------------------------------------------------------------
@@ -901,11 +926,8 @@ VDP_PLOT_POINT:
 ; ------------------------------------------------------------------------------
 VDP_CLEAR_VIEWPORT:
     CALL    WAIT_VDP_READY
-    DI
     LD      A, 36
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
+    CALL    VDP_SET_R17
     EI  ; R#17 := 36
 
     LD      C, VDP_INDR_PORT
@@ -913,8 +935,7 @@ VDP_CLEAR_VIEWPORT:
     LD      DE, (VDU_GVOY)
     OUT     (C), L              ; R#36: DX bajo
     OUT     (C), H              ; R#37: DX alto
-    OUT     (C), E              ; R#38: DY bajo
-    OUT     (C), D              ; R#39: DY alto
+    CALL    VDP_OUT_Y_DE
 
     ; NX = VDU_GVEX - VDU_GVOX + 1
     LD      HL, (VDU_GVEX)
@@ -965,8 +986,7 @@ VDP_READ_POINT:
     LD      DE, (END_Y)
     OUT     (C), L              ; R#32: SX bajo
     OUT     (C), H              ; R#33: SX alto
-    OUT     (C), E              ; R#34: SY bajo
-    OUT     (C), D              ; R#35: SY alto
+    CALL    VDP_OUT_Y_DE
 
     ; 3. Lanzar el comando POINT en R#46
     LD      A, VDP_CMD_POINT
@@ -1020,31 +1040,27 @@ CALC_COL_TO_PX:
 VDP_RAW_LMMV:
     PUSH    AF
     CALL    WAIT_VDP_READY
-    DI
     LD      A, 36
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
-    EI
-    LD      C, VDP_INDR_PORT
-    LD      HL, (BLK_DX)
-    OUT     (C), L              ; R#36: DX bajo
-    OUT     (C), H              ; R#37: DX alto
-    LD      HL, (BLK_DY)
-    OUT     (C), L              ; R#38: DY bajo
-    OUT     (C), H              ; R#39: DY alto
-    LD      HL, (BLK_NX)
-    OUT     (C), L              ; R#40: NX bajo
-    OUT     (C), H              ; R#41: NX alto
-    LD      HL, (BLK_NY)
-    OUT     (C), L              ; R#42: NY bajo
-    OUT     (C), H              ; R#43: NY alto
+    CALL    VDP_SET_R17
+    LD      A, (BLK_DY + 1)
+    PUSH    AF
+    OR      A
+    JR      NZ, @RL_YOK
+    LD      A, (VDP_ACT_PAGE)
+    LD      (BLK_DY + 1), A
+@RL_YOK:
+    LD      HL, BLK_DX
+    LD      BC, 8 * 256 + VDP_INDR_PORT
+    OTIR                        ; R#36..R#43: DX, DY, NX, NY
+    POP     AF
+    LD      (BLK_DY + 1), A
     POP     AF
     OUT     (C), A              ; R#44: Color
     XOR     A
     OUT     (C), A              ; R#45: ARG = 0
     LD      A, VDP_CMD_LMMV     ; R#46: LMMV + IMP
     OUT     (C), A
+    EI
     RET
 
 ; ------------------------------------------------------------------------------
@@ -1157,35 +1173,10 @@ VDP_SCROLL_TEXT_WIN:
     LD      (BLK_SY), HL
 
     ; Ejecutar LMMM (SY -> DY, ARG = 0, IMP = 0)
-    CALL    WAIT_VDP_READY
-    LD      A, 32
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
-    LD      C, VDP_INDR_PORT
-    LD      HL, (BLK_SX)
-    OUT     (C), L
-    OUT     (C), H
-    LD      HL, (BLK_SY)
-    OUT     (C), L
-    OUT     (C), H
-    LD      HL, (BLK_DX)
-    OUT     (C), L
-    OUT     (C), H
-    LD      HL, (BLK_DY)
-    OUT     (C), L
-    OUT     (C), H
-    LD      HL, (BLK_NX)
-    OUT     (C), L
-    OUT     (C), H
-    LD      HL, (BLK_NY)
-    OUT     (C), L
-    OUT     (C), H
     XOR     A
-    OUT     (C), A              ; R#44: CLR
-    OUT     (C), A              ; R#45: ARG = 0
+    LD      (BLK_ARG), A
     LD      A, VDP_CMD_LMMM
-    OUT     (C), A              ; R#46: LMMM + IMP
+    CALL    VDP_RAW_VRAM_BLIT
 
 @CLEAR_LAST_ROW:
     ; Limpiar la última fila (DY = VDU_TVEY * 8, NY = 8)
@@ -1216,7 +1207,11 @@ VDP_SET_VRAM_WR:
     LD      A, H
     RLCA
     RLCA
-    AND     03H                 ; Bits 14..15 -> R#14 (A16 = 0)
+    AND     03H                 ; Bits 14..15
+    PUSH    HL
+    LD      HL, SPR_VRAM_A16
+    OR      (HL)                ; Anadir A16 (00h o 04h para Page 1 en S7/S8)
+    POP     HL
     OUT     (VDP_CTRL_PORT), A
     LD      A, 128 + 14
     OUT     (VDP_CTRL_PORT), A
@@ -1362,12 +1357,12 @@ VDP_SET_CURSOR_POS:
     ADD     A, A
     ADD     A, A
     ADD     A, A                ; col * 8
-    JR      @WRITE_SAT
+    JR      CURSOR_WRITE_SAT
 @X_MUL3:
     LD      A, E
     ADD     A, A                ; col * 2
     ADD     A, E                ; col * 3
-@WRITE_SAT:
+CURSOR_WRITE_SAT:
     LD      E, A                ; E = X para SAT
     CALL    WAIT_VDP_READY
     LD      HL, (ATRBAS)
@@ -1393,22 +1388,8 @@ VDP_HIDE_CURSOR:
     LD      A, (SCRMOD)
     CP      4
     RET     C
-    CALL    WAIT_VDP_READY
-    LD      HL, (ATRBAS)
-    LD      BC, 007CH           ; Sprite 31 en SAT
-    ADD     HL, BC
-    DI
-    CALL    VDP_SET_VRAM_WR
-    LD      A, 212
-    OUT     (VDP_DATA_PORT), A
-    XOR     A
-    OUT     (VDP_DATA_PORT), A
-    LD      A, 255
-    OUT     (VDP_DATA_PORT), A
-    XOR     A
-    OUT     (VDP_DATA_PORT), A
-    EI
-    RET
+    LD      DE, 212 * 256 + 0   ; D = 212 (oculto), E = 0
+    JR      CURSOR_WRITE_SAT
 
 ; ==============================================================================
 ; MOTOR DE SPRITES HARDWARE MSX2 (VDU 23, 27 / 28 / 29 - ESTILO ACORN/BBC)
@@ -1812,6 +1793,931 @@ TILE_WRITE_3BANKS:
     DJNZ    @T3B_BANK
     RET
 
+
+; ==============================================================================
+; MOTOR COMPACTO DE TILES BITMAP Y SCROLL SUAVE PARA SCREEN 5, 6, 7 Y 8
+;   - Reubica SAT/SCT/SPT al final de Page 1 (deja Y=0..255 libre para R#23)
+;   - Atlas de 256 tiles 8x8 y metatiles 16x16 en Page 1 (Y=256..479)
+;   - Scroll hardware (R#23 en MSX2/2+, R#25..27 en MSX2+) + blitter 4 dir.
+; ==============================================================================
+
+; Tabla de conversion de paleta MSX 16 colores -> SCREEN 8 (GGGRRRBB)
+MSX16_TO_S8:
+    DEFB    000H, 000H, 0C4H, 0EDH, 027H, 06BH, 034H, 0CBH
+    DEFB    03CH, 07DH, 0D8H, 0DAH, 084H, 05AH, 0B6H, 0FFH
+
+; Jump table de subcomandos VDU 23, 31, sub (0..6)
+BTILE_CMD_TBL:
+    DEFW    BTC_PUT8           ; 0: Estampar tile 8x8 en (col, row)
+    DEFW    BTC_PUT16          ; 1: Estampar metatile 16x16 en (col, row)
+    DEFW    VDP_BTILE_BLIT_FREE ; 2: Blit libre (x, y, w_mode, h)
+    DEFW    BTC_SCROLL_HW      ; 3: Scroll hardware (dy, dx, msk)
+    DEFW    BTC_LOAD_RAM       ; 4: Cargar tileset RAW desde RAM via HMMC
+    DEFW    BTC_RECOLOR        ; 5: Recolorear 1bpp o rellenar solido (8-bit)
+    DEFW    BTC_SCROLL_BLIT    ; 6: Scroll blitter 4 direcciones (MSX2)
+
+; ------------------------------------------------------------------------------
+; Helpers comunes: BTILE_IS_WIDE (Z si S6/S7), VDP_IS_V9958 (Z si MSX2+),
+;                  VDP_WR_SAV (escribe A en (DE) y en registro VDP C)
+; ------------------------------------------------------------------------------
+BTILE_IS_WIDE:
+    LD      A, (SCRMOD)
+    CP      6
+    RET     Z
+    CP      7
+    RET
+
+VDP_IS_V9958:
+    LD      A, 1
+    CALL    READ_VDP_STATUS
+    AND     3EH
+    CP      04H                 ; V9958 ID = 00010b
+    RET
+
+; Escribe A en registro VDP C y en su copia BIOS (DE)
+VDP_WR_SAV:
+    LD      (DE), A
+    LD      L, A
+    LD      A, C
+    OR      80H
+    LD      H, A
+    JP      WRITE_VDP_REG
+
+; ------------------------------------------------------------------------------
+; VDP_SCROLL_RESET: Reinicia SPR_VRAM_A16, R#23 y R#25..27 (si MSX2+)
+; ------------------------------------------------------------------------------
+VDP_SCROLL_RESET:
+    XOR     A
+    LD      (SPR_VRAM_A16), A
+    LD      (VDP_ACT_PAGE), A
+    LD      (SCROLL_Y_POS), A
+    LD      DE, RG23SAV
+    LD      C, 23
+    CALL    VDP_WR_SAV
+    CALL    VDP_IS_V9958
+    RET     NZ
+    LD      DE, RG25SAV
+    LD      C, 25
+@SR_25:
+    XOR     A
+    CALL    VDP_WR_SAV
+    INC     DE
+    INC     C
+    LD      A, C
+    CP      28
+    JR      C, @SR_25
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_BTILE_INIT: Reubica sprites al final de Page 1 y limpia P0(212..255) y P1
+; ------------------------------------------------------------------------------
+VDP_BTILE_INIT:
+    LD      A, (SCRMOD)
+    CP      5
+    RET     C
+    CALL    WAIT_VDP_READY
+    LD      A, (SCRMOD)
+    CP      7
+    JR      NC, @BI_S78
+    ; SCREEN 5/6: SAT=F600h, SPT=F800h, A16=0, R#5=EFh, R#11=01h, R#6=1Fh
+    XOR     A
+    LD      HL, 0F600H
+    LD      DE, 0F800H
+    LD      BC, 0EF01H          ; B = R#5, C = R#11
+    PUSH    AF
+    LD      A, 1FH              ; R#6
+    JR      @BI_APPLY
+@BI_S78:
+    ; SCREEN 7/8: SAT=1FA00h, SPT=1F000h, A16=4, R#5=F7h, R#11=03h, R#6=3Eh
+    LD      A, 04H
+    LD      HL, 0FA00H
+    LD      DE, 0F000H
+    LD      BC, 0F703H          ; B = R#5, C = R#11
+    PUSH    AF
+    LD      A, 3EH              ; R#6
+@BI_APPLY:
+    LD      (ATRBAS), HL
+    LD      (PATBAS), DE
+    LD      E, A                ; Guardar R#6 en E
+    POP     AF
+    LD      (SPR_VRAM_A16), A
+    PUSH    DE                  ; Guardar R#6
+    PUSH    BC                  ; Guardar R#11 en C
+    LD      A, B
+    LD      DE, RG5SAV
+    LD      C, 5
+    CALL    VDP_WR_SAV
+    POP     BC
+    LD      A, C
+    LD      DE, RG11SAV
+    LD      C, 11
+    CALL    VDP_WR_SAV
+    POP     DE                  ; E = R#6
+    LD      A, E
+    LD      DE, RG6SAV
+    LD      C, 6
+    CALL    VDP_WR_SAV
+
+    ; Limpiar franja baja de Page 0 (Y=212..255) con BAKCLR
+    LD      HL, 0
+    LD      (BLK_DX), HL
+    LD      HL, (VDU_GVXW)
+    LD      (BLK_NX), HL
+    LD      HL, 212
+    LD      DE, 44
+    LD      A, (BAKCLR)
+    CALL    @BI_FILL_BAND
+    ; Limpiar atlas base en Page 1 (Y=256..319) con color 0
+    LD      HL, 256
+    LD      DE, 64
+    XOR     A
+@BI_FILL_BAND:
+    LD      (BLK_DY), HL
+    LD      (BLK_NY), DE
+    JP      VDP_RAW_LMMV
+
+; ------------------------------------------------------------------------------
+; VDP_BTILE_DISPATCH: Despachador compacto para VDU 23, 31, sub, p1..p7
+; Entrada:  HL = VDU_ARGV + 7 (apunta a sub; p1..p7 en orden descendente)
+; ------------------------------------------------------------------------------
+VDP_BTILE_DISPATCH:
+    LD      A, (SCRMOD)
+    CP      5
+    RET     C                   ; Solo SCREEN 5, 6, 7 y 8
+    LD      A, (HL)             ; sub = 0..6, 8 (sub 7 se atiende en vduemu.asm)
+    CP      8
+    JP      Z, BTC_SET_PAGE
+    CP      7
+    RET     NC
+    DEC     HL                  ; HL = VDU_ARGV + 6 (p1)
+    PUSH    HL
+    ADD     A, A
+    LD      E, A
+    LD      D, 0
+    LD      HL, BTILE_CMD_TBL
+    ADD     HL, DE
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)
+    POP     HL                  ; HL = VDU_ARGV + 6
+    EX      DE, HL              ; HL = handler, DE = VDU_ARGV + 6
+    JP      (HL)
+
+BTC_PUT8:
+    XOR     A                   ; 0 = 8x8
+    JR      BTC_PUT_GO
+BTC_PUT16:
+    LD      A, 1                ; 1 = 16x16
+BTC_PUT_GO:
+    LD      (BTILE_TMP_SZ), A
+    EX      DE, HL              ; HL = VDU_ARGV + 6
+    LD      A, (HL)             ; id
+    DEC     HL
+    LD      B, (HL)             ; col
+    DEC     HL
+    LD      C, (HL)             ; row
+    DEC     HL
+    LD      E, (HL)             ; mode (0=HMMM, 1=LMMM+TIMP)
+    JP      BTILE_PUT_COMMON
+
+BTC_SCROLL_HW:
+    EX      DE, HL              ; HL = VDU_ARGV + 6
+    LD      A, (HL)             ; dy
+    DEC     HL
+    LD      E, (HL)             ; dx_lo
+    DEC     HL
+    LD      D, (HL)             ; dx_hi
+    DEC     HL
+    LD      B, (HL)             ; msk
+    JP      VDP_BTILE_SCROLL_HW
+
+BTC_LOAD_RAM:
+    EX      DE, HL              ; HL = VDU_ARGV + 6
+    LD      A, (HL)             ; start_id
+    DEC     HL
+    LD      B, (HL)             ; count
+    DEC     HL
+    LD      E, (HL)             ; addr_lo
+    DEC     HL
+    LD      D, (HL)             ; addr_hi
+    DEC     HL
+    LD      C, (HL)             ; sz (0=8x8, 1=16x16)
+    EX      DE, HL              ; HL = addr RAM fuente
+    JP      VDP_BTILE_LOAD_RAM
+
+BTC_RECOLOR:
+    EX      DE, HL              ; HL = VDU_ARGV + 6
+    LD      A, (HL)             ; id
+    DEC     HL
+    LD      B, (HL)             ; fg
+    DEC     HL
+    LD      C, (HL)             ; bg
+    DEC     HL
+    LD      E, (HL)             ; mode (0=1bpp, 1=solido)
+    JP      VDP_BTILE_RECOLOR
+
+BTC_SCROLL_BLIT:
+    EX      DE, HL              ; HL = VDU_ARGV + 6
+    LD      A, (HL)             ; dir (0..3)
+    DEC     HL
+    LD      B, (HL)             ; px
+    DEC     HL
+    LD      C, (HL)             ; fill_col
+    JP      VDP_BTILE_SCROLL_BLIT
+
+; Subcomando 8: VDU 23, 31, 8, active_page, disp_page, 0,0,0,0,0
+;   active_page: 0..3 (255 = sin cambios)
+;   disp_page:   0..3 (255 = sin cambios) -> R#2 = ((disp & 3) << 5) | 1Fh
+BTC_SET_PAGE:
+    DEC     HL                  ; p1 = active_page (VDU_ARGV + 6)
+    LD      A, (HL)
+    CP      0FFH
+    JR      Z, @SP_DISP
+    AND     03H
+    LD      (VDP_ACT_PAGE), A
+@SP_DISP:
+    DEC     HL                  ; p2 = disp_page (VDU_ARGV + 5)
+    LD      A, (HL)
+    CP      0FFH
+    RET     Z
+    AND     03H
+    RRCA
+    RRCA
+    RRCA                        ; (disp & 3) << 5
+    OR      1FH                 ; Bits 4..0 = 11111b (SCREEN 5..8)
+    LD      DE, RG2SAV
+    LD      C, 2
+    JP      VDP_WR_SAV
+
+; ------------------------------------------------------------------------------
+; BTILE_CALC_ATLAS: Calcula (BLK_SX, BLK_SY) en Page 1 para tile A (0..255)
+; Entrada:  A = id, (BTILE_TMP_SZ) = 0 (8x8) o 1 (16x16)
+; ------------------------------------------------------------------------------
+BTILE_CALC_ATLAS_8:
+    LD      D, A
+    XOR     A
+    LD      (BTILE_TMP_SZ), A
+    LD      A, D
+BTILE_CALC_ATLAS:
+    LD      D, A                ; D = id
+    CALL    BTILE_IS_WIDE
+    LD      E, 5                ; Shift fila base: 5 (32/fila)
+    JR      NZ, @CA_BASE_OK
+    INC     E                   ; 64/fila en S6/S7 -> shift 6
+@CA_BASE_OK:
+    LD      A, (BTILE_TMP_SZ)
+    OR      A
+    JR      Z, @CA_SHIFT_OK
+    DEC     E                   ; 16x16 tiene mitad de tiles por fila (-1 shift)
+@CA_SHIFT_OK:
+    ; Construir mascara de columna = (1 << E) - 1 y calcular fila = id >> E
+    LD      B, E
+    LD      A, 1
+@CA_MKM:
+    ADD     A, A
+    DJNZ    @CA_MKM
+    DEC     A                   ; A = mask (15, 31 o 63)
+    AND     D
+    LD      L, A
+    LD      H, 0
+    CALL    @CA_MUL_TILE        ; HL = col * (8 o 16)
+    LD      (BLK_SX), HL
+
+    LD      B, E
+    LD      A, D
+@CA_DIV:
+    SRL     A
+    DJNZ    @CA_DIV
+    LD      L, A
+    LD      H, 0
+    CALL    @CA_MUL_TILE        ; HL = row * (8 o 16)
+    INC     H                   ; +256 (Page 1)
+    LD      (BLK_SY), HL
+    RET
+
+@CA_MUL_TILE:
+    ADD     HL, HL              ; * 2
+    ADD     HL, HL              ; * 4
+    ADD     HL, HL              ; * 8
+    LD      A, (BTILE_TMP_SZ)
+    OR      A
+    RET     Z
+    ADD     HL, HL              ; * 16
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_RAW_VRAM_BLIT: Lanza HMMM o LMMM usando OTIR sobre BLK_SX..BLK_NY
+; Entrada:  A = comando (VDP_CMD_HMMM / VDP_CMD_LMMM / VDP_CMD_LMMM+TIMP)
+; ------------------------------------------------------------------------------
+VDP_RAW_VRAM_BLIT:
+    LD      (BTILE_TMP_CMD), A
+    CALL    WAIT_VDP_READY
+    LD      A, 32
+    CALL    VDP_SET_R17
+    LD      HL, (BLK_SY + 1)    ; L = BLK_SY+1
+    LD      A, (BLK_DY + 1)
+    LD      H, A                ; H = BLK_DY+1
+    PUSH    HL                  ; Guardar originales
+    LD      A, L
+    OR      A
+    JR      NZ, @RB_SYOK
+    LD      A, (VDP_ACT_PAGE)
+    LD      (BLK_SY + 1), A
+@RB_SYOK:
+    LD      A, H
+    OR      A
+    JR      NZ, @RB_DYOK
+    LD      A, (VDP_ACT_PAGE)
+    LD      (BLK_DY + 1), A
+@RB_DYOK:
+    LD      HL, BLK_SX
+    LD      BC, 12 * 256 + VDP_INDR_PORT
+    OTIR                        ; R#32..R#43: SX, SY, DX, DY, NX, NY
+    POP     HL
+    LD      A, L
+    LD      (BLK_SY + 1), A
+    LD      A, H
+    LD      (BLK_DY + 1), A
+    XOR     A
+    OUT     (C), A              ; R#44: CLR
+    LD      A, (BLK_ARG)
+    OUT     (C), A              ; R#45: ARG
+    LD      A, (BTILE_TMP_CMD)
+    OUT     (C), A              ; R#46: CMR
+    EI
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_STREAM_CMD: Envia bloque de RAM (HL, BC bytes) a VRAM via LMMC o HMMC
+; ------------------------------------------------------------------------------
+VDP_STREAM_CMD:
+    LD      (BTILE_TMP_CMD), A
+    PUSH    HL
+    PUSH    BC
+    CALL    WAIT_VDP_READY
+    POP     BC
+    POP     HL
+
+    LD      A, 36
+    CALL    VDP_SET_R17
+    PUSH    HL                  ; Guardar ptr RAM fuente
+    PUSH    BC                  ; Guardar total_bytes
+    LD      HL, BLK_DX
+    LD      BC, 8 * 256 + VDP_INDR_PORT
+    OTIR                        ; R#36..R#43: DX, DY, NX, NY
+    POP     BC
+    POP     HL
+    LD      A, (HL)             ; Primer byte -> R#44
+    INC     HL
+    OUT     (VDP_INDR_PORT), A
+    XOR     A
+    OUT     (VDP_INDR_PORT), A  ; R#45: ARG = 0
+    LD      A, (BTILE_TMP_CMD)
+    OUT     (VDP_INDR_PORT), A  ; R#46: LMMC / HMMC
+    DEC     BC
+    LD      A, B
+    OR      C
+    JR      Z, @STR_DONE
+
+    LD      A, 128 + 44         ; R#17 = 44 sin autoincremento
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 17
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 2                ; R#15 = 2 (S#2)
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 15
+    OUT     (VDP_CTRL_PORT), A
+@STR_WAIT:
+    IN      A, (VDP_CTRL_PORT)
+    RRA                         ; CE -> Carry
+    JR      NC, @STR_RESTORE
+    RLA
+    RLA                         ; TR -> Carry
+    JR      NC, @STR_WAIT
+    LD      A, (HL)
+    INC     HL
+    OUT     (VDP_INDR_PORT), A
+    DEC     BC
+    LD      A, B
+    OR      C
+    JR      NZ, @STR_WAIT
+@STR_RESTORE:
+    XOR     A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 15         ; Restaurar R#15 = 0 (S#0 obligatorio para BIOS)
+    OUT     (VDP_CTRL_PORT), A
+@STR_DONE:
+    EI
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_BTILE_DEF_1BPP / VDP_BTILE_DEF_COL: Tiles 1bpp (compatibles con SCREEN 4)
+; ------------------------------------------------------------------------------
+VDP_BTILE_DEF_1BPP:
+    LD      (TILE_LAST_COD), A
+    LD      DE, BTILE_LAST_PAT
+    LD      B, 8
+@D1B_CPY:
+    LD      A, (HL)
+    LD      (DE), A
+    DEC     HL
+    INC     DE
+    DJNZ    @D1B_CPY
+    LD      A, (FORCLR)
+    LD      B, A
+    LD      A, (BAKCLR)
+    LD      C, A
+    LD      A, (TILE_LAST_COD)
+
+; Expande BTILE_LAST_PAT con FG=B, BG=C a BTILE_PXBUF y sube al tile A en Page 1
+BTILE_UPLOAD_1BPP_UNIFORM:
+    PUSH    AF
+    LD      HL, BTILE_LAST_PAT
+    LD      DE, BTILE_PXBUF
+    LD      A, 8
+@U1B_ROW:
+    PUSH    AF
+    LD      A, (HL)
+    INC     HL
+    CALL    BTILE_EXPAND_ROW
+    POP     AF
+    DEC     A
+    JR      NZ, @U1B_ROW
+    POP     AF
+BTILE_SEND_PXBUF:
+    CALL    BTILE_CALC_ATLAS_8
+    LD      HL, (BLK_SX)
+    LD      (BLK_DX), HL
+    LD      HL, (BLK_SY)
+    LD      (BLK_DY), HL
+    LD      HL, 8
+    LD      (BLK_NX), HL
+    LD      (BLK_NY), HL
+    LD      HL, BTILE_PXBUF
+    LD      BC, 64
+    LD      A, VDP_CMD_LMMC
+    JP      VDP_STREAM_CMD
+
+; Helper: expande 8 bits de A en 8 bytes en (DE) usando FG=B, BG=C (preserva HL,B,C)
+BTILE_EXPAND_ROW:
+    PUSH    HL
+    LD      H, A
+    LD      L, 8
+@ER_LP:
+    RLC     H
+    LD      A, B
+    JR      C, @ER_PUT
+    LD      A, C
+@ER_PUT:
+    LD      (DE), A
+    INC     DE
+    DEC     L
+    JR      NZ, @ER_LP
+    POP     HL
+    RET
+
+VDP_BTILE_DEF_COL:
+    LD      DE, BTILE_PXBUF
+    LD      IX, BTILE_LAST_PAT
+    LD      A, 8
+@DC_ROW:
+    PUSH    AF
+    LD      A, (HL)             ; c_i = (FG << 4) | BG
+    DEC     HL
+    LD      C, A
+    AND     0FH
+    CALL    BTILE_MAP_NIBBLE
+    LD      B, A                ; BG mapeado
+    LD      A, C
+    RRCA
+    RRCA
+    RRCA
+    RRCA
+    AND     0FH
+    CALL    BTILE_MAP_NIBBLE
+    LD      C, B                ; C = BG
+    LD      B, A                ; B = FG
+    LD      A, (IX + 0)
+    INC     IX
+    CALL    BTILE_EXPAND_ROW
+    POP     AF
+    DEC     A
+    JR      NZ, @DC_ROW
+    LD      A, (TILE_LAST_COD)
+    JP      BTILE_SEND_PXBUF
+
+; Mapea nibble MSX (0..15) en A al formato de color del modo actual (S6/S5/S7/S8)
+BTILE_MAP_NIBBLE:
+    PUSH    HL
+    PUSH    DE
+    LD      E, A
+    LD      A, (SCRMOD)
+    CP      8
+    JR      Z, @MN_S8
+    CP      6
+    LD      A, E
+    JR      NZ, @MN_DONE
+    AND     03H                 ; SCREEN 6: 2 bits
+    JR      @MN_DONE
+@MN_S8:
+    LD      D, 0
+    LD      HL, MSX16_TO_S8
+    ADD     HL, DE
+    LD      A, (HL)
+@MN_DONE:
+    POP     DE
+    POP     HL
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_BTILE_PUT8 / BTILE_PUT_COMMON: Estampa tile 8x8 o 16x16 en Page 0
+; Entrada:  A = id, B = col, C = row, E = mode (0=HMMM, 1=LMMM+TIMP)
+; ------------------------------------------------------------------------------
+VDP_BTILE_PUT8:
+    LD      D, A
+    XOR     A
+    LD      (BTILE_TMP_SZ), A
+    LD      A, D
+BTILE_PUT_COMMON:
+    PUSH    BC
+    PUSH    DE
+    CALL    BTILE_CALC_ATLAS
+    POP     DE
+    POP     BC
+
+    ; Calcular mascara X y multiplicar col/row por 8 o 16
+    CALL    BTILE_IS_WIDE
+    LD      A, 3FH              ; 64 cols en S6/S7
+    JR      Z, @BP_MKX
+    LD      A, 1FH              ; 32 cols en S5/S8
+@BP_MKX:
+    LD      D, A                ; D = mask_x (31 o 63)
+    LD      A, (BTILE_TMP_SZ)
+    OR      A
+    JR      Z, @BP_S8
+    SRL     D                   ; 16x16 -> mitad de cols (15 o 31)
+    LD      A, 0FH              ; 16 filas
+    JR      @BP_COORD
+@BP_S8:
+    LD      A, 1FH              ; 32 filas (256 px completos)
+@BP_COORD:
+    AND     C                   ; row & mask_y
+    LD      L, A
+    LD      H, 0
+    CALL    @BP_MUL
+    LD      (BLK_DY), HL
+
+    LD      A, B
+    AND     D                   ; col & mask_x
+    LD      L, A
+    LD      H, 0
+    CALL    @BP_MUL
+    LD      (BLK_DX), HL
+
+    LD      HL, 8
+    LD      A, (BTILE_TMP_SZ)
+    OR      A
+    JR      Z, @BP_DIM_OK
+    ADD     HL, HL              ; 16
+@BP_DIM_OK:
+    LD      (BLK_NX), HL
+    LD      (BLK_NY), HL
+    XOR     A
+    LD      (BLK_ARG), A
+    LD      A, E
+    OR      A
+    LD      A, VDP_CMD_HMMM
+    JR      Z, @BP_GO
+    LD      A, VDP_CMD_LMMM + VDP_LOGOP_TIMP
+@BP_GO:
+    JP      VDP_RAW_VRAM_BLIT
+
+@BP_MUL:
+    ADD     HL, HL
+    ADD     HL, HL
+    ADD     HL, HL
+    LD      A, (BTILE_TMP_SZ)
+    OR      A
+    RET     Z
+    ADD     HL, HL
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_BTILE_BLIT_FREE: Blit libre desde celda 8x8 id (Page 1) a (x, y, w_m, h)
+; Entrada:  DE = VDU_ARGV + 6 (id, x_lo, x_hi, y_lo, y_hi, w_mode, h)
+; ------------------------------------------------------------------------------
+VDP_BTILE_BLIT_FREE:
+    EX      DE, HL              ; HL = VDU_ARGV + 6
+    LD      A, (HL)             ; id
+    DEC     HL
+    PUSH    HL
+    CALL    BTILE_CALC_ATLAS_8
+    POP     HL
+    LD      E, (HL)             ; x_lo
+    DEC     HL
+    LD      D, (HL)             ; x_hi
+    DEC     HL
+    LD      (BLK_DX), DE
+    LD      E, (HL)             ; y_lo
+    DEC     HL
+    LD      D, (HL)             ; y_hi
+    DEC     HL
+    LD      (BLK_DY), DE
+    LD      B, (HL)             ; w_mode
+    DEC     HL
+    LD      C, (HL)             ; h
+    LD      A, B
+    AND     7FH
+    JR      NZ, @BF_WOK
+    LD      A, 8
+@BF_WOK:
+    LD      L, A
+    LD      H, 0
+    LD      (BLK_NX), HL
+    LD      A, C
+    OR      A
+    JR      NZ, @BF_HOK
+    LD      A, 8
+@BF_HOK:
+    LD      L, A
+    LD      H, 0
+    LD      (BLK_NY), HL
+    XOR     A
+    LD      (BLK_ARG), A
+    BIT     7, B
+    JR      Z, @BF_OPAQUE
+    LD      A, VDP_CMD_LMMM + VDP_LOGOP_TIMP
+    JP      VDP_RAW_VRAM_BLIT
+@BF_OPAQUE:
+    LD      A, (BLK_DX)
+    LD      HL, BLK_NX
+    OR      (HL)
+    CALL    BTILE_PICK_ALIGN_CMD
+    JP      VDP_RAW_VRAM_BLIT
+
+; Elige HMMM si A cumple alineacion horizontal del modo, si no LMMM opaco
+BTILE_PICK_ALIGN_CMD:
+    LD      C, A
+    LD      A, (SCRMOD)
+    CP      8
+    JR      Z, @PAC_H
+    CP      6
+    JR      Z, @PAC_4
+    BIT     0, C
+    JR      Z, @PAC_H
+    LD      A, VDP_CMD_LMMM
+    RET
+@PAC_4:
+    LD      A, C
+    AND     03H
+    JR      Z, @PAC_H
+    LD      A, VDP_CMD_LMMM
+    RET
+@PAC_H:
+    LD      A, VDP_CMD_HMMM
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_BTILE_SCROLL_HW: Scroll suave hardware (R#23 MSX2/2+, R#25..27 MSX2+)
+; Entrada:  A = dy, DE = dx, B = flags (bit0=MSK izq 8px, bit1=SP2 2 paginas)
+; ------------------------------------------------------------------------------
+VDP_BTILE_SCROLL_HW:
+    LD      (SCROLL_Y_POS), A
+    PUSH    BC
+    PUSH    DE
+    LD      DE, RG23SAV
+    LD      C, 23
+    CALL    VDP_WR_SAV
+    CALL    VDP_IS_V9958
+    POP     DE
+    POP     BC
+    RET     NZ
+    ; R#27 = (-dx) & 7
+    PUSH    BC
+    PUSH    DE
+    LD      A, E
+    NEG
+    AND     07H
+    LD      DE, RG27SAV
+    LD      C, 27
+    CALL    VDP_WR_SAV
+    POP     DE
+    ; R#26 = ((dx + 7) >> 3) & 3Fh
+    LD      HL, 7
+    ADD     HL, DE
+    SRL     H
+    RR      L
+    SRL     H
+    RR      L
+    SRL     H
+    RR      L
+    LD      A, L
+    AND     3FH
+    LD      DE, RG26SAV
+    LD      C, 26
+    CALL    VDP_WR_SAV
+    ; R#25: bit 1 (MSK) = B.0, bit 0 (SP2) = B.1
+    POP     BC
+    XOR     A
+    BIT     0, B
+    JR      Z, @SH_M0
+    SET     1, A
+@SH_M0:
+    BIT     1, B
+    JR      Z, @SH_S0
+    SET     0, A
+@SH_S0:
+    LD      DE, RG25SAV
+    LD      C, 25
+    JP      VDP_WR_SAV
+
+; ------------------------------------------------------------------------------
+; VDP_BTILE_LOAD_RAM: Sube N tiles RAW multicolor desde RAM (P0/P2/P3) a Page 1
+; Entrada:  A = start_id, B = count (0=256), HL = addr RAM, C = sz (0=8x8,1=16x16)
+; ------------------------------------------------------------------------------
+VDP_BTILE_LOAD_RAM:
+    LD      (BTILE_TMP_ID), A
+    LD      A, C
+    LD      (BTILE_TMP_SZ), A
+    PUSH    BC
+    PUSH    HL
+    LD      A, (SCRMOD)
+    LD      HL, 32              ; S5/S7: 32B por 8x8
+    CP      6
+    JR      NZ, @LR_C8
+    LD      HL, 16              ; S6: 16B
+    JR      @LR_SZ
+@LR_C8:
+    CP      8
+    JR      NZ, @LR_SZ
+    LD      HL, 64              ; S8: 64B
+@LR_SZ:
+    LD      A, C
+    OR      A
+    JR      Z, @LR_OK
+    ADD     HL, HL
+    ADD     HL, HL              ; 16x16 = x4 bytes
+@LR_OK:
+    LD      (BTILE_TMP_BPT), HL
+    POP     HL
+    POP     BC
+@LR_LP:
+    PUSH    BC
+    PUSH    HL
+    LD      A, (BTILE_TMP_ID)
+    CALL    BTILE_CALC_ATLAS
+    LD      HL, (BLK_SX)
+    LD      (BLK_DX), HL
+    LD      HL, (BLK_SY)
+    LD      (BLK_DY), HL
+    LD      HL, 8
+    LD      A, (BTILE_TMP_SZ)
+    OR      A
+    JR      Z, @LR_DIM
+    ADD     HL, HL
+@LR_DIM:
+    LD      (BLK_NX), HL
+    LD      (BLK_NY), HL
+    POP     HL
+    LD      BC, (BTILE_TMP_BPT)
+    LD      A, VDP_CMD_HMMC
+    CALL    VDP_STREAM_CMD
+    LD      A, (BTILE_TMP_ID)
+    INC     A
+    LD      (BTILE_TMP_ID), A
+    POP     BC
+    DJNZ    @LR_LP
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_BTILE_RECOLOR: Recolorea ultimo 1bpp (E=0) o rellena solido (E=1) en Page 1
+; ------------------------------------------------------------------------------
+VDP_BTILE_RECOLOR:
+    LD      D, E
+    LD      E, A
+    LD      A, D
+    OR      A
+    LD      A, E
+    JP      Z, BTILE_UPLOAD_1BPP_UNIFORM
+    PUSH    BC
+    CALL    BTILE_CALC_ATLAS_8
+    LD      HL, (BLK_SX)
+    LD      (BLK_DX), HL
+    LD      HL, (BLK_SY)
+    LD      (BLK_DY), HL
+    LD      HL, 8
+    LD      (BLK_NX), HL
+    LD      (BLK_NY), HL
+    POP     BC
+    LD      A, B
+    JP      VDP_RAW_LMMV
+
+; ------------------------------------------------------------------------------
+; VDP_BTILE_SCROLL_BLIT: Scroll de pantalla completa en Page 0 por blitter VDP
+; Entrada:  A = dir (0=Izq, 1=Der, 2=Arr, 3=Aba), B = px (1..64), C = fill_col
+; ------------------------------------------------------------------------------
+VDP_BTILE_SCROLL_BLIT:
+    LD      D, A
+    LD      A, B
+    OR      A
+    RET     Z
+    LD      L, A
+    LD      H, 0
+    LD      (BTILE_TMP_PX), HL
+    LD      A, C
+    LD      (BTILE_TMP_COL), A
+
+    ; Inicializacion comun: SX=SY=DX=DY=ARG=0, NX=W, NY=H
+    LD      HL, 0
+    LD      (BLK_SX), HL
+    LD      (BLK_SY), HL
+    LD      (BLK_DX), HL
+    LD      (BLK_DY), HL
+    XOR     A
+    LD      (BLK_ARG), A
+    LD      HL, (VDU_GVXW)
+    LD      (BLK_NX), HL
+    LD      HL, (VDU_GVXH)
+    LD      (BLK_NY), HL
+
+    LD      A, D
+    CP      2
+    JR      NC, @SB_VERT
+
+    ; --- Horizontal (dir 0 = Izq, dir 1 = Der): NX = W - px ---
+    LD      HL, (VDU_GVXW)
+    LD      DE, (BTILE_TMP_PX)
+    OR      A
+    SBC     HL, DE
+    RET     C
+    RET     Z
+    LD      (BLK_NX), HL
+    OR      A
+    JR      NZ, @SB_RIGHT
+    ; Izquierda: SX = px, relleno en DX = W - px
+    LD      (BLK_SX), DE
+    PUSH    HL                  ; Guardar fill_DX = W - px
+    JR      @SB_HGO
+@SB_RIGHT:
+    ; Derecha: DIX=1, SX = W-px-1, DX = W-1, relleno en DX = 0
+    DEC     HL
+    LD      (BLK_SX), HL
+    LD      HL, (VDU_GVXW)
+    DEC     HL
+    LD      (BLK_DX), HL
+    LD      A, 04H
+    LD      (BLK_ARG), A
+    LD      HL, 0
+    PUSH    HL                  ; Guardar fill_DX = 0
+@SB_HGO:
+    LD      A, (BTILE_TMP_PX)
+    CALL    BTILE_PICK_ALIGN_CMD
+    CALL    VDP_RAW_VRAM_BLIT
+    POP     HL                  ; fill_DX
+    LD      (BLK_DX), HL
+    LD      HL, (BTILE_TMP_PX)
+    LD      (BLK_NX), HL
+    LD      A, (BTILE_TMP_COL)
+    JP      VDP_RAW_LMMV
+
+@SB_VERT:
+    ; --- Vertical (dir 2 = Arr, dir 3 = Aba): NY = H - px ---
+    CP      4
+    RET     NC
+    LD      HL, (VDU_GVXH)
+    LD      DE, (BTILE_TMP_PX)
+    OR      A
+    SBC     HL, DE
+    RET     C
+    RET     Z
+    LD      (BLK_NY), HL
+    CP      3
+    JR      Z, @SB_DOWN
+    ; Arriba: SY = px, relleno en DY = H - px
+    LD      (BLK_SY), DE
+    PUSH    HL                  ; Guardar fill_DY = H - px
+    JR      @SB_VGO
+@SB_DOWN:
+    ; Abajo: DIY=1, SY = H-px-1, DY = H-1, relleno en DY = 0
+    DEC     HL
+    LD      (BLK_SY), HL
+    LD      HL, (VDU_GVXH)
+    DEC     HL
+    LD      (BLK_DY), HL
+    LD      A, 08H
+    LD      (BLK_ARG), A
+    LD      HL, 0
+    PUSH    HL                  ; Guardar fill_DY = 0
+@SB_VGO:
+    LD      A, VDP_CMD_HMMM
+    CALL    VDP_RAW_VRAM_BLIT
+    POP     HL                  ; fill_DY
+    LD      (BLK_DY), HL
+    LD      HL, (BTILE_TMP_PX)
+    LD      (BLK_NY), HL
+    LD      A, (BTILE_TMP_COL)
+    JP      VDP_RAW_LMMV
+
 ; ==============================================================================
 ; CARACTERES REDEFINIBLES UDG (VDU 23, 224..255, b1..b8)
 ; ==============================================================================
@@ -1913,17 +2819,16 @@ VDP_DEFINE_UDG:
 VDP_RAW_PSET:
     PUSH    AF
     CALL    WAIT_VDP_READY
-    DI
     LD      A, 36
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
+    CALL    VDP_SET_R17
     EI
     LD      C, VDP_INDR_PORT
     OUT     (C), E              ; R#36: DX bajo
     OUT     (C), D              ; R#37: DX alto
     OUT     (C), L              ; R#38: DY bajo
-    OUT     (C), H              ; R#39: DY alto
+    LD      A, (VDP_ACT_PAGE)
+    ADD     A, H
+    OUT     (C), A              ; R#39: DY alto + VDP_ACT_PAGE
     POP     AF
     DI
     OUT     (VDP_CTRL_PORT), A
@@ -2314,32 +3219,9 @@ DOT_NEXT_BIT:
 ; Destruye: AF, C, DE, HL
 ; ------------------------------------------------------------------------------
 VDP_PSET_LOGOP:
-    CALL    WAIT_VDP_READY
-    DI
-    LD      A, 36
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
-    EI
-    LD      C, VDP_INDR_PORT
     LD      HL, (BR_X)
     LD      DE, (BR_Y)
-    OUT     (C), L              ; R#36: DX bajo
-    OUT     (C), H              ; R#37: DX alto
-    OUT     (C), E              ; R#38: DY bajo
-    OUT     (C), D              ; R#39: DY alto
-    LD      A, (COLOR)
-    DI
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 44
-    OUT     (VDP_CTRL_PORT), A  ; R#44 := Color
-    LD      A, (LOG_OP)
-    OR      VDP_CMD_PSET
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 46
-    OUT     (VDP_CTRL_PORT), A  ; R#46 := PSET + LOG_OP
-    EI
-    RET
+    JP      VDP_PSET_HL_DE
 
 ; ------------------------------------------------------------------------------
 ; VDP_DRAW_STYLED_LINE: Trazado de líneas PLOT 0..63 (híbrido VDP / Bresenham)
@@ -2999,38 +3881,8 @@ VDP_COPY_BLOCK:
     LD      (BLK_DY), HL
 
 @EXEC_LMMM:
-    CALL    WAIT_VDP_READY
-    LD      A, 32
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A  ; R#17 := 32 (autoincremento SX..CMD)
-
-    LD      C, VDP_INDR_PORT
-    LD      HL, (BLK_SX)
-    OUT     (C), L              ; R#32: SX bajo
-    OUT     (C), H              ; R#33: SX alto
-    LD      HL, (BLK_SY)
-    OUT     (C), L              ; R#34: SY bajo
-    OUT     (C), H              ; R#35: SY alto
-    LD      HL, (BLK_DX)
-    OUT     (C), L              ; R#36: DX bajo
-    OUT     (C), H              ; R#37: DX alto
-    LD      HL, (BLK_DY)
-    OUT     (C), L              ; R#38: DY bajo
-    OUT     (C), H              ; R#39: DY alto
-    LD      HL, (BLK_NX)
-    OUT     (C), L              ; R#40: NX bajo
-    OUT     (C), H              ; R#41: NX alto
-    LD      HL, (BLK_NY)
-    OUT     (C), L              ; R#42: NY bajo
-    OUT     (C), H              ; R#43: NY alto
-    XOR     A
-    OUT     (C), A              ; R#44: CLR (no usado por LMMM)
-    LD      A, (BLK_ARG)
-    OUT     (C), A              ; R#45: ARG (DIX/DIY)
-    LD      A, VDP_CMD_LMMM     ; R#46: LMMM + IMP (0)
-    OUT     (C), A
-    RET
+    LD      A, VDP_CMD_LMMM
+    JP      VDP_RAW_VRAM_BLIT
 
 ; ==============================================================================
 ; UTILIDADES DE 32 BITS Y MOTOR DE ELIPSES / CIRCULOS (ZINGL BRESENHAM)
@@ -3318,11 +4170,8 @@ DRAW_HSPAN:
     PUSH    HL
     PUSH    DE
     CALL    WAIT_VDP_READY
-    DI
     LD      A, 36
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
+    CALL    VDP_SET_R17
     EI
     POP     DE                  ; DE = X1
     POP     HL                  ; HL = X0
@@ -3333,7 +4182,9 @@ DRAW_HSPAN:
     OUT     (C), L              ; R#36: DX bajo
     OUT     (C), H              ; R#37: DX alto
     OUT     (C), A              ; R#38: DY bajo
-    OUT     (C), B              ; R#39: DY alto
+    LD      A, (VDP_ACT_PAGE)
+    ADD     A, B
+    OUT     (C), A              ; R#39: DY alto + VDP_ACT_PAGE
 
     ; NX = X1 - X0 + 1
     EX      DE, HL              ; HL = X1, DE = X0
@@ -4830,22 +5681,15 @@ FF_SRCH_DIR:
 ; ------------------------------------------------------------------------------
 FF_SRCH_EXEC:
     CALL    WAIT_VDP_READY
-    DI
     LD      A, 32
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
+    CALL    VDP_SET_R17
     EI
     LD      C, VDP_INDR_PORT
     OUT     (C), L              ; R#32: SX bajo
     OUT     (C), H              ; R#33: SX alto
-    OUT     (C), E              ; R#34: SY bajo
-    OUT     (C), D              ; R#35: SY alto
-    DI
+    CALL    VDP_OUT_Y_DE
     LD      A, 44
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    OUT     (VDP_CTRL_PORT), A
+    CALL    VDP_SET_R17
     EI
     LD      A, (FF_REF_COLOR)
     OUT     (C), A              ; R#44: CLR
