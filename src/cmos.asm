@@ -2,6 +2,7 @@
 ;
 ;PATCH FOR BBC BASIC TO MSX-DOS 2 / NEXTOR
 ;*   NATIVE MSX-DOS 2 FILE HANDLES & SUBDIRECTORIES   *
+;*   + TCP/IP UNAPI (INTERNESTOR LITE 2.0) CHANNELS   *
 ;(C) COPYRIGHT R.T.RUSSELL, 25-12-1986
 ;VERSION 5.0, 25-05-2024 / MSX-DOS 2 PORT
 ;
@@ -45,6 +46,13 @@
 	EXTERN	KEY_TAB_END
 	EXTERN	BDOS0
 	EXTERN	START_OF_P2
+;
+; --- Modulo TCP/IP UNAPI (net.asm en Pagina 0) ---
+	EXTERN	NET_OPEN
+	EXTERN	NET_BGET
+	EXTERN	NET_BPUT
+	EXTERN	NET_SHUT
+	EXTERN	NET_STAT
 ;
 ; --- MSX-DOS 2 / Nextor BDOS Function Numbers ---
 CPM		EQU	0005H
@@ -345,7 +353,7 @@ OSLOAD_GO:
 OSCALL:	RET
 ;
 ; =============================================================================
-; OSSHUT - Cerrar canales de disco (E=0 cierra canales 1..7, no SPOOL/EXEC)
+; OSSHUT - Cerrar canales de disco y red (E=0 cierra canales 1..7, no SPOOL/EXEC)
 ;   Inputs: E = file channel (0 = todos 1..7, 1..7 = canal especifico)
 ; Destroys: A,B,C,D,E,H,L,F
 ; =============================================================================
@@ -377,12 +385,14 @@ SHUT1:
 	RET	Z			; Ya cerrado
 SHUT2:
 	LD	(HL),0FFH		; Marcar canal como libre
+	BIT	7,B			; Canal virtual TCP/IP UNAPI (bit 7 = 1)?
+	JP	NZ,NET_SHUT
 	LD	C,DOS_CLOSE
 	CALL	DOS2_CALL		; B = handle MSX-DOS 2
 	RET
 ;
 ; =============================================================================
-; TYPE - *TYPE command (soporta subdirectorios y rutas)
+; TYPE - *TYPE command (soporta subdirectorios, rutas y TCP:host:puerto)
 ; =============================================================================
 TYPE:
 	SCF
@@ -407,7 +417,7 @@ TYPESC:
 	JP	ABORT
 ;
 ; =============================================================================
-; OSOPEN - Abrir archivo con handles nativos MSX-DOS 2 (sin tocar FREE!)
+; OSOPEN - Abrir archivo con handles nativos MSX-DOS 2 o socket "TCP:host:port"
 ;   Inputs: HL addresses filename (term CR)
 ;           Carry set = OPENIN/OPENUP, Carry clear = OPENOUT
 ;  Outputs: A = file channel (1..7, o 0 si no se pudo abrir)
@@ -451,9 +461,20 @@ OPENIT:
 	RET
 ;
 OSOPEN:
+	; Comprobar primero si es canal virtual "TCP:host:puerto"
+	PUSH	AF			; Guardar Carry (modo OPENIN/OPENOUT)
+	CALL	NET_OPEN		; Carry=1 si era "TCP:" (B=80h|slot si OK, A=0 si fallo)
+	JR	NC,@OPEN_DISK
+	POP	DE			; Descartar AF guardado
+	OR	A
+	RET	Z			; Fallo al conectar -> devolver A = 0
+	JR	@OPEN_HAVE_H		; B = handle virtual (80h|slot) -> asignar canal 1..7
+@OPEN_DISK:
+	POP	AF			; Restaurar Carry (modo)
 	CALL	OPENIT
 	RET	Z			; Devuelve A = 0 si no se pudo abrir
-	LD	C,B			; C = handle MSX-DOS 2
+@OPEN_HAVE_H:
+	LD	C,B			; C = handle MSX-DOS 2 o virtual (80h|slot)
 	; Buscar canal libre en HANDLES[1..7]
 	LD	HL,HANDLES+1
 	LD	B,1
@@ -466,10 +487,16 @@ OSOPEN:
 	LD	A,B
 	CP	8
 	JR	C,@OPEN_SCAN
-	; Sin canales libres -> cerrar handle DOS2 y lanzar Error 192
+	; Sin canales libres -> cerrar handle DOS2 o socket y lanzar Error 192
 	LD	B,C
+	BIT	7,B
+	JR	NZ,@OPEN_CL_NET
 	LD	C,DOS_CLOSE
 	CALL	DOS2_CALL
+	JR	@OPEN_TMOF
+@OPEN_CL_NET:
+	CALL	NET_SHUT
+@OPEN_TMOF:
 	LD	A,192
 	CALL	EXTERR
 	DEFM	"Too many open files"
@@ -481,7 +508,7 @@ OSOPEN:
 	RET
 ;
 ; =============================================================================
-; OSBPUT - Escribir 1 byte en canal abierto
+; OSBPUT - Escribir 1 byte en canal abierto (disco o socket TCP)
 ;   Inputs: E = file channel, A = byte to write
 ; Destroys: A,B,C,F
 ; =============================================================================
@@ -489,7 +516,9 @@ OSBPUT:
 	PUSH	DE
 	PUSH	HL
 	LD	(IOBYTE),A
-	CALL	FINDH			; B = handle MSX-DOS 2
+	CALL	FINDH			; B = handle MSX-DOS 2 o virtual (80h|slot)
+	BIT	7,B
+	JR	NZ,@BPUT_NET
 	LD	DE,IOBYTE
 	LD	HL,1
 	LD	C,DOS_WRITE
@@ -499,9 +528,15 @@ OSBPUT:
 	OR	A
 	RET	Z
 	JP	DOSERR
+@BPUT_NET:
+	LD	A,(IOBYTE)
+	CALL	NET_BPUT
+	POP	HL
+	POP	DE
+	RET
 ;
 ; =============================================================================
-; OSBGET - Leer 1 byte de canal abierto
+; OSBGET - Leer 1 byte de canal abierto (disco o socket TCP)
 ;   Inputs: E = file channel
 ;  Outputs: A = byte leido (0 si EOF), Carry set si EOF
 ; Destroys: A,B,C,F
@@ -509,7 +544,9 @@ OSBPUT:
 OSBGET:
 	PUSH	DE
 	PUSH	HL
-	CALL	FINDH			; B = handle MSX-DOS 2
+	CALL	FINDH			; B = handle MSX-DOS 2 o virtual (80h|slot)
+	BIT	7,B
+	JR	NZ,@BGET_NET
 	LD	DE,IOBYTE
 	LD	HL,1
 	LD	C,DOS_READ
@@ -536,16 +573,23 @@ OSBGET:
 	POP	HL
 	POP	DE
 	RET
+@BGET_NET:
+	CALL	NET_BGET		; Devuelve A = byte (Carry=0) o 0 (Carry=1 EOF)
+	POP	HL
+	POP	DE
+	RET
 ;
 ; =============================================================================
-; OSSTAT - Comprobar EOF# de un canal (precision exacta de 1 byte)
+; OSSTAT - Comprobar EOF# de un canal (disco o socket TCP)
 ;   Inputs: E = file channel
-;  Outputs: Z flag set si PTR# >= EXT# (A=0), NZ si quedan bytes (A=1)
+;  Outputs: Z flag set si PTR# >= EXT# o socket cerrado (A=0), NZ si quedan datos (A=1)
 ; Destroys: A,D,E,H,L,F  (preserva BC)
 ; =============================================================================
 OSSTAT:
 	PUSH	BC
 	CALL	FINDH			; B = handle
+	BIT	7,B
+	JR	NZ,@STAT_NET
 	LD	A,B
 	LD	(TMP_HANDLE),A		; Guardar handle (BDOS puede alterar B)
 	; 1. Obtener posicion actual (cur)
@@ -592,15 +636,22 @@ OSSTAT:
 @STAT_EOF:
 	OR	A			; A = 0 -> Z (EOF)
 	RET
+@STAT_NET:
+	CALL	NET_STAT		; Devuelve A=0 (Z=EOF) o A=1 (NZ=abierto/datos)
+	POP	BC
+	OR	A
+	RET
 ;
 ; =============================================================================
 ; GETEXT - Tamano exacto del archivo en bytes (EXT#ch)
 ;   Inputs: E = file channel
-;  Outputs: DEHL = file size (32-bit)
+;  Outputs: DEHL = file size (32-bit); 0 para canales TCP
 ; Destroys: A,B,C,D,E,H,L,F
 ; =============================================================================
 GETEXT:
 	CALL	FINDH			; B = handle
+	BIT	7,B
+	JR	NZ,NET_ZERO32
 	LD	A,B
 	LD	(TMP_HANDLE),A		; Guardar handle (BDOS puede alterar B)
 	LD	A,1
@@ -629,15 +680,21 @@ GETEXT:
 	LD	HL,(TMP_EXT_LO)
 	LD	DE,(TMP_EXT_HI)
 	RET
+NET_ZERO32:
+	LD	HL,0
+	LD	DE,0
+	RET
 ;
 ; =============================================================================
 ; GETPTR - Posicion exacta del puntero de archivo en bytes (PTR#ch)
 ;   Inputs: E = file channel
-;  Outputs: DEHL = pointer (32-bit)
+;  Outputs: DEHL = pointer (32-bit); 0 para canales TCP
 ; Destroys: A,B,C,D,E,H,L,F
 ; =============================================================================
 GETPTR:
 	CALL	FINDH			; B = handle
+	BIT	7,B
+	JR	NZ,NET_ZERO32
 	LD	A,1
 	LD	DE,0
 	LD	HL,0
@@ -656,6 +713,8 @@ PUTPTR:
 	CALL	FINDH			; B = handle
 	POP	HL
 	POP	DE
+	BIT	7,B
+	RET	NZ			; No aplica seek a sockets TCP
 	XOR	A			; Metodo 0: desde el principio
 	LD	C,DOS_SEEK
 	CALL	DOS2_CALL
@@ -666,7 +725,7 @@ PUTPTR:
 ; =============================================================================
 ; FINDH / FINDH_CHK - Resolver canal BBC BASIC (1..8) -> handle MSX-DOS 2 (B)
 ;   Inputs: E = canal (1..7 BASIC, 8 SPOOL/EXEC)
-;  Outputs: B = handle MSX-DOS 2, HL = ptr a HANDLES[slot], NZ si abierto
+;  Outputs: B = handle MSX-DOS 2 (o 80h|slot), HL = ptr a HANDLES[slot], NZ si abierto
 ; =============================================================================
 FINDH:
 	CALL	FINDH_CHK
