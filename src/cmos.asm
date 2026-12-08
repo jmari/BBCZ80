@@ -1634,14 +1634,18 @@ EXECIN1:	POP	HL		;RESTORE REGISTERS
 	RET
 ;
 ;
-;OSKEY - Read key with time-limit, test for ESCape.
-;Main function is carried out in user patch.
-;   Inputs: HL = time limit (centiseconds)
-;  Outputs: Carry reset if time-out
-;           If carry set A = character
-; Destroys: A,H,L,F
+;OSKEY - Read key with time-limit (HL >= 0) or direct NEWKEY scan (HL < 0).
+;   Inputs: HL >= 0 -> time limit (centiseconds)
+;           HL < 0  -> -1..-128 (BBC BASIC key code) or -129..-216 (MSX matrix)
+;  Outputs: Carry reset if time-out / key not pressed
+;           Carry set if pressed (A = ASCII for HL>=0, A = FFh for HL<0)
+; Destroys: A,H,L,F (preserves BC, DE, IX, IY)
 ;
-OSKEY:	PUSH	HL
+NEWKEY		EQU	0FBE5H		; Matriz de teclado MSX (11 filas en Pagina 3)
+;
+OSKEY:	BIT	7,H			; Argumento negativo: INKEY(-n)?
+	JR	NZ,OSKEY_NEG
+	PUSH	HL
 	LD	HL,INKEY
 	LD	A,(HL)
 	LD	(HL),0
@@ -1663,6 +1667,87 @@ ESCSET:	PUSH	HL
 	SET	7,(HL)		;SET ESCAPE FLAG
 ESCDIS:	POP	HL
 	RET
+;
+; --- Escaneo rapido multitecla directo desde NEWKEY (0FBE5h..0FBEFh) ---
+OSKEY_NEG:
+	LD	A,H
+	INC	A			; Solo valido H = FFh (-1..-256)
+	JR	NZ,@OKN_FALSE
+	LD	A,L
+	OR	A			; -256 -> no mapeado
+	JR	Z,@OKN_FALSE
+	BIT	7,A			; 80h..FFh -> rango BBC BASIC (-1..-128)
+	JR	Z,@OKN_MSX_RAW
+	; Rango estandar BBC BASIC (-1..-128): indice = ~L (0..127)
+	CPL
+	PUSH	DE
+	LD	E,A
+	LD	D,0
+	LD	HL,MSX_INKEY_TBL
+	ADD	HL,DE
+	LD	A,(HL)
+	POP	DE
+	CP	0FFH
+	JR	Z,@OKN_FALSE
+	JR	@OKN_SCAN
+@OKN_MSX_RAW:
+	; Rango directo matriz MSX (-129..-216): indice = 7Fh - L = fila*8 + bit (0..87)
+	NEG
+	ADD	A,7FH
+	CP	88			; 11 filas x 8 bits = 88 teclas fisicas
+	JR	NC,@OKN_FALSE
+@OKN_SCAN:
+	PUSH	BC
+	PUSH	DE
+	LD	C,A
+	AND	07H
+	LD	E,A
+	LD	D,0
+	LD	HL,MSX_BIT_MASK
+	ADD	HL,DE
+	LD	B,(HL)			; B = 1 << bit
+	LD	A,C
+	RRCA
+	RRCA
+	RRCA
+	AND	0FH			; A = fila MSX (0..10)
+	LD	E,A
+	LD	HL,NEWKEY
+	ADD	HL,DE
+	LD	A,(HL)			; Lectura directa NEWKEY (0 = tecla pulsada)
+	AND	B
+	POP	DE
+	POP	BC
+	JR	Z,@OKN_TRUE
+@OKN_FALSE:
+	XOR	A			; A = 0, Carry = 0 (no pulsada)
+	RET
+@OKN_TRUE:
+	LD	A,0FFH
+	SCF				; A = FFh, Carry = 1 (pulsada)
+	RET
+;
+MSX_BIT_MASK:
+	DEFB	01H, 02H, 04H, 08H, 10H, 20H, 40H, 80H
+;
+; Tabla BBC BASIC INKEY(-1..-128) -> (fila_MSX << 3) | bit_MSX (FFh = no mapeada)
+MSX_INKEY_TBL:
+	; -1..-16:   SHIFT, CTRL
+	DEFB	30H, 31H, 0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH
+	; -17..-32:  Q, 3, 4, 5, F4, 8, F7, -, =, LEFT
+	DEFB	26H, 03H, 04H, 05H, 38H, 08H, 0FFH,0AH, 0BH, 44H, 0FFH,0FFH,0FFH,0FFH,0FFH,0FFH
+	; -33..-48:  F0, W, E, T, 7, I, 9, 0, \, DOWN
+	DEFB	0FFH,2CH, 1AH, 29H, 07H, 1EH, 09H, 00H, 0CH, 46H, 0FFH,0FFH,0FFH,0FFH,0FFH,0FFH
+	; -49..-64:  1, 2, D, R, 6, U, O, P, [, UP
+	DEFB	01H, 02H, 19H, 27H, 06H, 2AH, 24H, 25H, 0DH, 45H, 0FFH,0FFH,0FFH,0FFH,0FFH,0FFH
+	; -65..-80:  CAPS, A, X, F, Y, J, K, `, ', RETURN
+	DEFB	33H, 16H, 2DH, 1BH, 2EH, 1FH, 20H, 11H, 10H, 3FH, 0FFH,0FFH,0FFH,0FFH,0FFH,0FFH
+	; -81..-96:  GRAPH, S, C, G, H, N, L, ;, ], BS
+	DEFB	32H, 28H, 18H, 1CH, 1DH, 23H, 21H, 0FH, 0EH, 3DH, 0FFH,0FFH,0FFH,0FFH,0FFH,0FFH
+	; -97..-112: TAB, Z, SPACE, V, B, M, ,, ., /, HOME, INS, DEL
+	DEFB	3BH, 2FH, 40H, 2BH, 17H, 22H, 12H, 13H, 14H, 41H, 42H, 43H, 0FFH,0FFH,0FFH,0FFH
+	; -113..-128: ESC, F1, F2, F3, F5, F6, F8, F9, \, RIGHT
+	DEFB	3AH, 35H, 36H, 37H, 39H, 0FFH,0FFH,0FFH,0CH, 47H, 0FFH,0FFH,0FFH,0FFH,0FFH,0FFH
 ;
 ;OSWRCH - Write a character to console output.
 ;   Inputs: A = character.

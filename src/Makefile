@@ -7,9 +7,13 @@ SRCS = dist.asm net.asm cmos.asm mapper.asm msx.asm execloop.asm main.asm exec.a
 SRCSA = ./extensions/soundbios.asm mapper.asm 
 SRCSB = ./extensions/grxextbios.asm ./extensions/luttables.asm ./extensions/vdpsub.asm ./extensions/vduemu.asm 
 SRCSC = ./extensions/ld.asm mapper.asm 
+SRCSD = ./extensions/ppibios.asm 
 
 bbcbasic.com: $(SRCS)
 	$(AS) -s -m -l -mz80 -b $(SRCS) -o$@ 
+
+ppi.lib: $(SRCSD)
+	$(AS) -s -m -l -mz80 -b $(SRCSD) -o$@
 
 grx.lib: $(SRCSB)
 	$(AS) -s -m -l -mz80 -b $(SRCSB) -o$@

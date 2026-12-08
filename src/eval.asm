@@ -890,9 +890,21 @@ BGET:	CALL	CHANEL		;CHANNEL NUMBER
 	JR	COUNT0
 
 
-INKEY:	
-	CALL	INKEYS
-	JR	ASC0
+INKEY:	CALL	ITEMI
+	BIT	7,H		;Negative argument -> direct matrix key scan
+	EXX			;HL = low 16-bit argument
+	JR	NZ,INKEY_NEG
+	CALL	OSKEY		;Timeout in centiseconds (HL >= 0)
+	JP	NC,TRUE		;Timeout (no key) -> -1
+	LD	L,A		;ASCII code (0..255)
+	JR	COUNT0
+INKEY_NEG:
+	LD	A,H
+	INC	A		;Only -1..-256 (H = FFh)
+	JP	NZ,ZERO
+	CALL	OSKEY		;Carry set = pressed, Carry clear = not pressed
+	JP	C,TRUE		;Pressed -> -1 (TRUE)
+	JP	ZERO		;Not pressed -> 0 (FALSE)
 GET:	CALL	NXT
 	CP	'('
 	JR	NZ,GET0
@@ -905,23 +917,10 @@ GET:	CALL	NXT
 GET0:	CALL	GETS
 	JR	ASC1
 ASC:	CALL	ITEMS
-ASC0:	
-	LD A,(INKEYDH)
-	BIT 7,A         ;negative timeout means we are checking for a key
-	JR Z, TIME_OUT
-	LD A,(INKEYDL); KEY CODE
-	LD L,A
-	LD	A,(ACCS) ; SI SE PULSA HL ES LA TECLA PULSADA
-	NEG A
-	CP L
-	JP Z,TRUE	
-	JP FALSE
-TIME_OUT: 
-
-	XOR	A
+ASC0:	XOR	A
 	CP	E
-	JP	Z,TRUE		;NULL STRING CUANDO NO RECIBE TECLA?¿? NO DEBERIA DEVOLVER 0?
-ASC1:	LD	HL,(ACCS) ; SI SE PULSA HL ES LA TECLA PULSADA
+	JP	Z,TRUE		;NULL STRING -> -1 (standard BBC BASIC)
+ASC1:	LD	HL,(ACCS)
 	JR	COUNT0
 LEN:	CALL	ITEMS
 	EX	DE,HL
@@ -1049,7 +1048,6 @@ FALSE:	LD	A,0
 	EXX
 	LD	H,A
 	LD	L,A
-	INC	A
 	LD	C,A
 	RET
 
@@ -1590,11 +1588,7 @@ GET9:	EX	DE,HL
 ;
 
 INKEYS:	CALL	ITEMI
-	LD IX,INKEYDH 
-	LD (IX),H
 	EXX
-	LD IX,INKEYDL
-	LD (IX),L
 	CALL	OSKEY
 INKEY1:	LD	DE,ACCS
 	LD	(DE),A

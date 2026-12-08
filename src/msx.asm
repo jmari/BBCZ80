@@ -362,6 +362,40 @@ DETECT_VDU_DRIVER:
 	POP	BC
 	RET
 
+; ------------------------------------------------------------------------------
+; Driver de perifericos PPI/PSG (ppi.lib cargado con ld.com, DEVICE_ID = 152)
+; ------------------------------------------------------------------------------
+PPI_DEV_ID          EQU 152         ; VDU=150, AUDIO=151, PPI=152
+PPI_FUNC_PRESENCE   EQU 0           ; E=0 -> A=152, BC=version
+PPI_FUNC_ADVAL      EQU 1           ; E=1 -> HL=SCRAP (+0=canal -> +2=valor)
+PPI_FUNC_MOUSE      EQU 2           ; E=2 -> HL=SCRAP (+0=X, +2=Y, +4=botones)
+PPI_FUNC_MOUSE_CFG  EQU 3           ; E=3 -> HL=SCRAP (+0: 0=P1, 1=P2, 2=centrar)
+
+PPI_DRV_STATE:      DEFB 0FFH       ; FFh = no comprobado, 0 = ausente, 1 = presente
+
+; ------------------------------------------------------------------------------
+; DETECT_PPI_DRIVER: Comprueba una sola vez via EXTBIO si ppi.lib esta cargado
+; Salida: A = 1 si presente, 0 si ausente (preserva BC, DE, HL)
+; ------------------------------------------------------------------------------
+DETECT_PPI_DRIVER:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	D, PPI_DEV_ID
+	LD	E, PPI_FUNC_PRESENCE
+	XOR	A
+	CALL	EXTBIO
+	CP	PPI_DEV_ID
+	LD	A, 0
+	JR	NZ, @NO_PPI_DRV
+	INC	A
+@NO_PPI_DRV:
+	LD	(PPI_DRV_STATE), A
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+
 ; ==============================================================================
 ; SUBSISTEMA MINIMO SIN DRIVER GRAFICO (TEXTO + TILES SCREEN 2/4 + SPRITES MSX1/2)
 ; Coordenadas de sprites en pixeles fisicos MSX (0..255, 0..191 en S2 / 0..211 en S4)
@@ -1334,12 +1368,33 @@ RETEXX:	EXX
 	RET
 ;
 ;ADVAL - var=ADVAL(n)
-;lectura de canales analogicos (joysticks p.e.) >0, botones de joystick =0 estado buffers <0
+;  Delegado a ppi.lib (DEVICE_ID=152, E=1) usando SCRAP en Pagina 0.
+;  0=triggers, 1/2=Joy1/2 dirs, 3/4=Joy1/2 6b, 5/6=Vaus1/2, 7/8=Vaus btn,
+;  15/16=Vaus raw, 20..24=FNtrig(0..4), 30..32=Mouse cfg, -1..-11=FNkeyrow, -100..-187=FNkey
 ADVAL:	CALL	ITEMI
-	EXX
-	LD	A,128
-	CALL	OSBYTE
-	XOR	A
+	EXX				; HL = canal n (16 bits con signo)
+	LD	(SCRAP), HL		; Pasar canal en SCRAP+0..+1 (Pagina 0)
+	PUSH	IX
+	PUSH	IY
+	LD	A, (PPI_DRV_STATE)
+	CP	0FFH
+	CALL	Z, DETECT_PPI_DRIVER
+	OR	A
+	JR	Z, @ADVAL_NONE
+	LD	D, PPI_DEV_ID
+	LD	E, PPI_FUNC_ADVAL
+	LD	HL, SCRAP
+	CALL	EXTBIO			; ppi.lib escribe resultado en SCRAP+2..+3
+	LD	HL, (SCRAP + 2)
+	JR	@ADVAL_DONE
+@ADVAL_NONE:
+	LD	HL, 0
+@ADVAL_DONE:
+	POP	IY
+	POP	IX
+	LD	A, H
+	ADD	A, A			; Carry = bit 15 de HL (1 si negativo, ej. -1)
+	SBC	A, A			; A = FFh si negativo, 00h si positivo
 	JR	RETEXX
 ;
 ;MODEFN - var=MODE
@@ -1737,19 +1792,33 @@ OUTLIN:	LD	C,9		; PLOT 9 - draw relative
 	JR	PLOT4B
 ;
 ;MOUSE x, y, b
-;
-MOUSE:	LD	A,128
-	LD	HL,9
-	CALL	OSBYTE
-	PUSH	HL
-	LD	A,128
-	LD	HL,8
-	CALL	OSBYTE
-	PUSH	HL
-	LD	A,128
-	LD	HL,7
-	CALL	OSBYTE
-	PUSH	HL
+;  Delegado a ppi.lib (DEVICE_ID=152, E=2) usando SCRAP en Pagina 0.
+;  SCRAP+0..+1 = X (0..1279), SCRAP+2..+3 = Y (0..1023), SCRAP+4..+5 = B (4=Izq, 1=Der)
+MOUSE:	PUSH	IX
+	PUSH	IY
+	LD	A, (PPI_DRV_STATE)
+	CP	0FFH
+	CALL	Z, DETECT_PPI_DRIVER
+	OR	A
+	JR	Z, @MOUSE_NONE
+	LD	D, PPI_DEV_ID
+	LD	E, PPI_FUNC_MOUSE
+	LD	HL, SCRAP
+	CALL	EXTBIO
+	LD	BC, (SCRAP + 4)		; Botones
+	LD	DE, (SCRAP + 2)		; Y
+	LD	HL, (SCRAP + 0)		; X
+	JR	@MOUSE_GOT
+@MOUSE_NONE:
+	LD	BC, 0
+	LD	DE, 0
+	LD	HL, 0
+@MOUSE_GOT:
+	POP	IY
+	POP	IX
+	PUSH	BC			; 3er param: b
+	PUSH	DE			; 2o param: y
+	PUSH	HL			; 1er param: x
 	CALL	VAR
 	POP	HL
 	CALL	STOREI
