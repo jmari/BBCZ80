@@ -5,12 +5,10 @@
 ; ==============================================================================
 
 KFUNC           EQU 0F8AFh      ; Area de trabajo en Pagina 3 para nombre opcional
-
 ; Puertos del PSG (AY-3-8910 / YM2149) en MSX
 AY_REG_PORT     EQU 0A0h        ; Seleccion de registro (0..15)
 AY_WRITE_PORT   EQU 0A1h        ; Escritura en registro seleccionado
 AY_READ_PORT    EQU 0A2h        ; Lectura de registro seleccionado
-
 ; Variables BIOS MSX en Pagina 3
 NEWKEY          EQU 0FBE5h      ; Matriz de teclado MSX (11 filas, logica negativa)
 
