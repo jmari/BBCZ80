@@ -1306,10 +1306,16 @@ SUM:	CALL	NXT
 	JR	NZ,SUMSTR
 	PUSH	BC
 	CALL	ARRLEN
+	POP	AF		;A = element size (1, 4, or 5)
+	CP	4
+	JP	Z,SUM_INT4
+	CP	1
+	JP	Z,SUM_BYTE
 	PUSH	HL
 	POP	IX		;IX addresses array
+	PUSH	AF
 	CALL	ZERO
-	POP	AF		;A = element size
+	POP	AF
 SUMUP:	PUSH	DE
 	PUSH	AF
 	CALL	DLOADN
@@ -2095,16 +2101,25 @@ LETARR:	RES	6,D		;Lose array marker
 	ADD	HL,BC
 	POP	BC
 	JR	C,ERROR1	;"No room"
-	LD	SP,HL	
-LETA0:	LD	(HL),0
-	INC	HL
+	LD	SP,HL
+	LD	(HL),0
 	DEC	BC
 	LD	A,B
 	OR	C
-	JR	NZ,LETA0	;Clear allocated stack
-	LD	C,(HL)
+	JR	Z,LETA1
+	PUSH	DE
+	LD	D,H
+	LD	E,L
+	INC	DE
+	LDIR			;Fast clear allocated stack
+	EX	DE,HL
+	POP	DE
+	JR	LETA2
+LETA1:	INC	HL
+LETA2:	LD	C,(HL)
 	INC	HL
 	LD	B,(HL)
+	XOR	A
 	LD	H,A
 	LD	L,A
 	ADD	HL,SP
@@ -2148,7 +2163,22 @@ EXPRA1:	INC	IY
 ;
 ; Update destination array from stack:
 ;
-EXPRA2:	PUSH	BC
+EXPRA2:	BIT	7,D
+	JR	NZ,EXPRA2G	;String array -> generic
+	LD	A,E
+	CP	'='
+	JP	Z,EXP2_CPY	;Direct LDIR copy (BYTE/INT/FLOAT)
+	LD	A,D
+	CP	4
+	JR	NZ,EXPRA2G	;Non-INT compound op -> generic
+	LD	A,E
+	CP	'+'
+	JP	Z,EXP2_ADD4	;Fast 32-bit INT +=
+	CP	'-'
+	JP	Z,EXP2_SUB4	;Fast 32-bit INT -=
+	CP	'*'
+	JP	Z,EXP2_MUL4	;Fast 32-bit INT *=
+EXPRA2G:	PUSH	BC
 	CALL	STOREA		;(IX) <- (HL)
 	ADD	HL,BC
 	ADD	IX,BC
@@ -2156,7 +2186,7 @@ EXPRA2:	PUSH	BC
 	DEC	BC
 	LD	A,B
 	OR	C
-	JR	NZ,EXPRA2
+	JR	NZ,EXPRA2G
 	RET
 ;
 ; Update destination array from list (n.b. not transferred via stack):
@@ -2262,7 +2292,18 @@ ITEMA1:	PUSH	DE		;Type and operator
 ;
 ; Process numeric array item:
 ;
-ITEMA2:	PUSH	BC
+ITEMA2:	LD	A,E
+	CP	'='
+	JP	Z,IT2_CPY	;Direct LDIR copy (IX -> HL)
+	LD	A,D
+	CP	4
+	JR	NZ,ITEMA2G
+	LD	A,E
+	CP	'+'
+	JP	Z,IT2_ADD4	;Fast 32-bit INT (HL) += (IX)
+	CP	'-'
+	JP	Z,IT2_SUB4	;Fast 32-bit INT (HL) -= (IX)
+ITEMA2G:	PUSH	BC
 	PUSH	HL
 	LD	A,D
 	CALL	LOADN
@@ -2280,7 +2321,7 @@ ITEMA2:	PUSH	BC
 	DEC	BC
 	LD	A,B
 	OR	C
-	JR	NZ,ITEMA2
+	JR	NZ,ITEMA2G
 	RET
 ;
 ; Process string array item (just copy descriptors):
@@ -2309,7 +2350,17 @@ ITEMA4:	POP	DE		;Restore original operator
 	POP	DE		;Type / operator
 	POP	BC		;Count
 	POP	IX
-ITEMA7:	PUSH	HL
+ITEMA7:	OR	A		;Integer scalar (C == 0)?
+	JR	NZ,ITEMA7G
+	LD	A,E
+	CP	'='
+	JR	NZ,ITEMA7G0
+	LD	A,D
+	CP	4
+	JP	Z,IT7_FILL4	;Fast 4-byte scalar fill via LDIR
+ITEMA7G0:
+	XOR	A
+ITEMA7G:	PUSH	HL
 	PUSH	BC
 	PUSH	DE
 	EXX
@@ -2331,7 +2382,7 @@ ITEMA7:	PUSH	HL
 	SBC	HL,HL
 	SBC	HL,BC
 	POP	HL
-	JR	NZ,ITEMA7	;Copy into every element!
+	JR	NZ,ITEMA7G	;Copy into every element!
 	RET
 ;
 ; Process string non-array item:
@@ -2363,17 +2414,11 @@ ITEMA6:	CALL	STORE4
 ; Array dot-product:
 ;
 ARRDOT:	INC	IY		;Bump past dot
-	LD	A,D		;Type
+	LD	A,D		;Type (1=BYTE, 4=INT, 5=FLOAT)
 	OR	A
 	JP	M,MISMAT	;"Type mismatch"
-	EX	DE,HL
-	POP	HL
-;
-; A = type
-; DE = no. of elements in destination array (outer loop counter)
-; IX = pointer to first source array data
-; HL = pointer to destination data
-; IY = text pointer
+	EX	DE,HL		;DE = total elements in destination
+	POP	HL		;HL = pointer to destination data
 ;
 	PUSH	DE
 	PUSH	HL
@@ -2381,80 +2426,102 @@ ARRDOT:	INC	IY		;Bump past dot
 	PUSH	AF
 	CALL	GETARR
 	CALL	ARRLEN
-	POP	AF
+	POP	AF		;A = type (1, 4, 5)
 	EX	DE,HL
 	LD	L,(IX)
-	LD	H,(IX+1)	;Indirect pointer
-	LD	L,(HL)		;No. of dimensions
-	DEC	L
-	EX	DE,HL
-	POP	IX
-	POP	BC
-	POP	DE
+	LD	H,(IX+1)	;Indirect pointer of B
+	LD	L,(HL)		;No. of dimensions of B
+	DEC	L		;Z = 1 if B is 1-dimensional
+	EX	DE,HL		;HL = B data pointer
+	POP	IX		;IX = A data pointer
+	POP	BC		;BC = destination pointer
+	POP	DE		;DE = total elements in destination (M*N)
 ;
-	PUSH	IY		;Save text pointer
-	PUSH	BC		;Save destination pointer
+	PUSH	IY		;Save text pointer (all flag-preserving below)
+	LD	(DOT_DST),BC
+	LD	(DOT_TOTAL),DE
+	LD	(DOT_A_ROW),IX
+	LD	(DOT_B_BASE),HL
+	LD	(DOT_B_COL),HL
 	PUSH	HL
-	POP	IY
+	POP	IY		;IY = B data pointer
 ;
-; Get row counts:
+; Precompute N (cols of B), STRIDE_B = N*type, K (cols of A), STRIDE_A = K*type
+; (eliminates MOD16 and X14OR5 completely from the outer loop)
 ;
 	LD	HL,1
 	JR	Z,ARR1D
 	LD	H,(IY-1)
 	LD	L,(IY-2)
-ARR1D:	PUSH	DE
+ARR1D:	LD	(DOT_N),HL
+	LD	(DOT_COL),HL
 	EX	DE,HL
-	CALL	X14OR5
-	EX	DE,HL
-	POP	DE
-	LD	B,(IX-1)
-	LD	C,(IX-2)
+	CALL	X14OR5		;DE = N * type
+	LD	(DOT_STR_B),DE
+	LD	HL,-3
+	ADD	HL,DE
+	LD	(DOT_STR_B3),HL	;STRIDE_B - 3 for fast 4-byte read
+	LD	D,(IX-1)
+	LD	E,(IX-2)
+	LD	(DOT_K),DE
+	CALL	X14OR5		;DE = K * type
+	LD	(DOT_STR_A),DE
 ;
-; A = type, Z-flag set if first array is one-dimensional
-; BC = no. of rows of first source array (inner loop counter)
-; DE = no. of elements in destination array (outer loop counter)
-; HL = no. of rows of second source array * size of each element
-; IX = pointer to first source array
-; IY = pointer to second source array
-; (SP) = pointer to destination data
+; Dispatch specialized kernel by array element type (A = 1, 4, or 5)
 ;
-; Dot-product outer loop:
+	CP	4
+	JP	Z,DOT_INT
+	CP	1
+	JP	Z,DOT_BYTE
 ;
-OUTER:	PUSH	BC		;1
-	PUSH	DE		;2
-	PUSH	HL		;3
-	PUSH	IX		;4
-	PUSH	IY		;5
-	LD	D,B
-	LD	E,C
-	PUSH	AF
-	CALL	ZERO		;Zero accumulator
-	POP	AF
-INNER:	PUSH	DE		;6
-	PUSH	BC		;Save accumulator
+; =============================================================================
+; DOT_FLOAT: Optimized 40-bit float matrix multiply (no MOD16, skips 0.0 terms)
+; =============================================================================
+DOT_FLOAT:
+	LD	A,5
+DF_OUTER:
+	LD	HL,(DOT_A_ROW)
 	PUSH	HL
-	EXX
+	POP	IX		;IX = pA
+	LD	HL,(DOT_B_COL)
 	PUSH	HL
+	POP	IY		;IY = pB
+	LD	DE,(DOT_K)	;DE = K inner loop counter
+	CALL	ZERO		;Accumulator HLH'L'C = 0
+DF_INNER:
+	; Fast zero check on *IX (5 bytes all 0 => float 0.0 -> skip FPP)
+	LD	A,(IX+4)
+	OR	(IX+3)
+	OR	(IX+2)
+	OR	(IX+1)
+	OR	(IX+0)
+	JR	Z,DF_SKIP
+	; Fast zero check on *IY (5 bytes all 0 => float 0.0 -> skip FPP)
+	LD	A,(IY+4)
+	OR	(IY+3)
+	OR	(IY+2)
+	OR	(IY+1)
+	OR	(IY+0)
+	JR	Z,DF_SKIP
+	; Non-zero pair: save accumulator and call FPP multiply + accumulate
+	PUSH	DE		;Save K counter
+	PUSH	BC		;Save acc exponent (C)
+	PUSH	HL		;Save acc high
 	EXX
-;
-	CALL	LOADN		;Load from (IX)
+	PUSH	HL		;Save acc low
+	EXX
+	LD	A,5
+	CALL	LOADN		;Load *IX into HLH'L'C
 	PUSH	IX
-	EX	(SP),IY
+	PUSH	IY
 	POP	IX
-;
-	CALL	DLOADN		;Load from (IY)
-	PUSH	IX
-	EX	(SP),IY
+	LD	A,5
+	CALL	DLOADN		;Load *IY into DED'E'B
 	POP	IX
-;
-	PUSH	AF
 	LD	A,10
 	CALL	FPP		;Multiply
 	JP	C,ERROR
-	POP	AF
-;
-	EXX			;Restore accumulator
+	EXX			;Restore accumulator into HLH'L'C, product into DED'E'B
 	EX	DE,HL
 	POP	HL
 	EXX
@@ -2465,157 +2532,966 @@ INNER:	PUSH	DE		;6
 	POP	BC
 	LD	B,A
 	EX	AF,AF'
-;
-	PUSH	AF
 	LD	A,11
 	CALL	FPP		;Accumulate
 	JP	C,ERROR
-	POP	AF
-;
-; Bump pointers:
-;
-	POP	DE		;5
-;
-	EXX
-	LD	C,A
-	LD	B,0
+	POP	DE		;Restore K counter
+DF_SKIP:
+	PUSH	BC		;Preserve acc exponent C while bumping IX & IY
+	LD	BC,5
 	ADD	IX,BC
-	POP	DE
-	POP	BC
-	EX	(SP),HL
-	EX	DE,HL
-	ADD	IY,DE
-	EX	DE,HL
-	EX	(SP),HL
-	PUSH	BC
-	PUSH	DE
-	EXX
-;
-; Count inner loops:
-;
-	DEC	DE		;Inner loop counter
-	INC	E
-	DEC	E
-	JR	NZ,INNER
-	INC	D
-	DEC	D
-	JR	NZ,INNER
-;
-	POP	IY		;4
-	POP	IX		;3
-;
-; Swap pointers:
-;
-	EXX
-	EX	AF,AF'
-	POP	AF
-	POP	BC
-	POP	DE
-	EX	(SP),IX
-	PUSH	DE
-	PUSH	BC
-	PUSH	AF
-	EX	AF,AF'
-	EXX
-;
-; Save to destination array and bump pointer:
-;
-	PUSH	AF
-	PUSH	DE
-	CALL	STOREN
-	POP	DE
-	POP	AF
-	LD	C,A
-	LD	B,0
-	ADD	IX,BC
-;
-; Swap pointers:
-;
-	EXX
-	EX	AF,AF'
-	POP	AF
-	POP	BC
-	POP	DE
-	EX	(SP),IX
-	PUSH	DE
-	PUSH	BC
-	PUSH	AF
-	EX	AF,AF'
-	EXX
-;
-	POP	HL		;2
-	POP	DE		;1 Outer loop counter
-	POP	BC		;0
-	DEC	DE		;Count outer loops
-;
-; Adjust IX & IY
-;
-	PUSH	BC
-	PUSH	DE
-	PUSH	HL
-	LD	C,A
-	LD	B,0
+	LD	BC,(DOT_STR_B)
 	ADD	IY,BC
-	PUSH	AF
-	PUSH	HL
-	CALL	X14OR5
 	POP	BC
-	CALL	MOD16
-	POP	AF
-	OR	A
-	LD	BC,0
-	SBC	HL,BC
-	POP	HL
-	POP	DE
-	POP	BC
-	JR	NZ,MODNZ
-	PUSH	DE
-	PUSH	HL
-	EX	DE,HL
-	PUSH	IY
-	POP	HL
-	OR	A
-	SBC	HL,DE
-	PUSH	HL
-	POP	IY
-	LD	D,B
-	LD	E,C
-	CALL	X14OR5
-	ADD	IX,DE
-	POP	HL
-	POP	DE
-MODNZ:
+	DEC	DE
+	LD	A,D
+	OR	E
+	JP	NZ,DF_INNER
 ;
-; Count outer loops:
+; Store 5-byte float result to (DOT_DST) and advance
 ;
-	INC	E
-	DEC	E
-	JP	NZ,OUTER
-	INC	D
-	DEC	D
-	JP	NZ,OUTER
+	LD	IX,(DOT_DST)
+	LD	A,5
+	CALL	STOREN
+	LD	BC,5
+	ADD	IX,BC
+	LD	(DOT_DST),IX
 ;
-; Exit:
+; Advance B_COL += 5; wrap every DOT_N columns without MOD16
 ;
-	POP	HL
+	LD	HL,(DOT_B_COL)
+	ADD	HL,BC
+	LD	(DOT_B_COL),HL
+	LD	HL,(DOT_COL)
+	DEC	HL
+	LD	(DOT_COL),HL
+	LD	A,H
+	OR	L
+	JR	NZ,DF_NOWRAP
+	LD	HL,(DOT_N)
+	LD	(DOT_COL),HL
+	LD	HL,(DOT_B_BASE)
+	LD	(DOT_B_COL),HL
+	LD	HL,(DOT_A_ROW)
+	LD	DE,(DOT_STR_A)
+	ADD	HL,DE
+	LD	(DOT_A_ROW),HL
+DF_NOWRAP:
+	LD	HL,(DOT_TOTAL)
+	DEC	HL
+	LD	(DOT_TOTAL),HL
+	LD	A,H
+	OR	L
+	JP	NZ,DF_OUTER
 	POP	IY
 	RET
 ;
-; HL = DE MOD BC
-;
-MOD16:	XOR	A
+; =============================================================================
+; DOT_BYTE: Fast unsigned 8-bit matrix multiply (R800 MULUB / Z80 early-exit)
+; =============================================================================
+DOT_BYTE:
+	CALL	CHK_R800
+DB_OUTER:
+	EXX
+	LD	DE,(DOT_A_ROW)	;DE' = pA
+	LD	HL,(DOT_B_COL)	;HL' = pB
+	LD	BC,(DOT_STR_B)	;BC' = STRIDE_B
+	EXX
+	LD	DE,(DOT_K)	;DE = K counter
+	LD	C,0		;C = 8-bit accumulator (mod 256)
+	LD	A,(DOT_R800)
+	OR	A
+	JR	NZ,DB_IN_R800
+; --- Z80 byte inner loop ---
+DB_IN_Z80:
+	EXX
+	LD	A,(DE)		;a = *pA
+	INC	DE
+	EX	AF,AF'
+	LD	A,(HL)		;b = *pB
+	ADD	HL,BC		;pB += STRIDE_B
+	EXX
+	OR	A
+	JR	Z,DB_Z_NX	;b == 0 -> skip
+	LD	B,A		;B = b
+	EX	AF,AF'
+	OR	A
+	JR	Z,DB_Z_NX	;a == 0 -> skip
+	LD	L,A		;L = a
+	LD	A,B		;A = b
+DB_M8:	SRL	A
+	JR	NC,DB_M8N
 	LD	H,A
-	LD	L,A
-	LD	A,17
-MOD160:	SBC	HL,BC
-	JR	NC,MOD161
-	ADD	HL,BC
-MOD161:	CCF
-	RL	E
-	RL	D
-	DEC	A
-	RET	Z
-	ADC	HL,HL
-	JR	MOD160
+	LD	A,C
+	ADD	A,L
+	LD	C,A
+	LD	A,H
+DB_M8N:	OR	A
+	JR	Z,DB_Z_NX
+	SLA	L
+	JR	DB_M8
+DB_Z_NX:
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,DB_IN_Z80
+	JR	DB_STORE
+; --- R800 byte inner loop (native MULUB A,B = ED C1) ---
+DB_IN_R800:
+	EXX
+	LD	A,(DE)		;a = *pA
+	INC	DE
+	EX	AF,AF'
+	LD	A,(HL)		;b = *pB
+	ADD	HL,BC		;pB += STRIDE_B
+	EXX
+	LD	B,A		;B = b
+	EX	AF,AF'		;A = a
+	DEFB	0EDH, 0C1H	;MULUB A,B -> HL = a * b (14 T-states!)
+	LD	A,C
+	ADD	A,L
+	LD	C,A
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,DB_IN_R800
+; --- Store byte & advance outer loop ---
+DB_STORE:
+	LD	HL,(DOT_DST)
+	LD	(HL),C
+	INC	HL
+	LD	(DOT_DST),HL
+	LD	HL,(DOT_B_COL)
+	INC	HL
+	LD	(DOT_B_COL),HL
+	LD	HL,(DOT_COL)
+	DEC	HL
+	LD	(DOT_COL),HL
+	LD	A,H
+	OR	L
+	JR	NZ,DB_NOWRAP
+	LD	HL,(DOT_N)
+	LD	(DOT_COL),HL
+	LD	HL,(DOT_B_BASE)
+	LD	(DOT_B_COL),HL
+	LD	HL,(DOT_A_ROW)
+	LD	DE,(DOT_STR_A)
+	ADD	HL,DE
+	LD	(DOT_A_ROW),HL
+DB_NOWRAP:
+	LD	HL,(DOT_TOTAL)
+	DEC	HL
+	LD	(DOT_TOTAL),HL
+	LD	A,H
+	OR	L
+	JP	NZ,DB_OUTER
+	POP	IY
+	RET
 ;
-
+; =============================================================================
+; DOT_INT: Fast signed 32-bit integer matrix multiply
+;          - Fast 16x16->32 path (R800 MULUW / Z80 8x8, 16x8, 16x16)
+;          - Automatic full 32x32->32 fallback for operands > +-32767
+;          - Zero-skip on both operands, no MOD16, no FPP overhead
+; =============================================================================
+DOT_INT:
+	CALL	CHK_R800
+DI_OUTER:
+	LD	HL,(DOT_A_ROW)
+	LD	(DOT_PA),HL
+	LD	HL,(DOT_B_COL)
+	LD	(DOT_PB),HL
+	LD	HL,0
+	LD	(DOT_ACC),HL
+	LD	(DOT_ACC+2),HL
+	EXX
+	LD	BC,(DOT_K)	;BC' = K inner loop counter
+	EXX
+;
+DI_INNER:
+	; 1. Load 32-bit a = *(DOT_PA) into DE:BC and advance DOT_PA += 4
+	LD	HL,(DOT_PA)
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	(DOT_PA),HL
+	; Skip immediately if a == 0
+	LD	A,C
+	OR	B
+	OR	E
+	OR	D
+	JP	Z,DI_SKIP_A
+	; Check if a fits in signed 16-bit (-32768..+32767)
+	LD	A,B
+	RLCA
+	SBC	A,A
+	CP	E
+	JP	NZ,DI_FULL32_A
+	CP	D
+	JP	NZ,DI_FULL32_A
+	; a is signed 16-bit in BC -> record sign and take |a| in BC
+	LD	A,B
+	AND	80H
+	LD	(DOT_SIGN),A
+	JR	Z,DI_APOS
+	XOR	A
+	SUB	C
+	LD	C,A
+	LD	A,0
+	SBC	A,B
+	LD	B,A
+DI_APOS:
+	; 2. Load 32-bit b = *(DOT_PB) and advance DOT_PB += STRIDE_B
+	LD	HL,(DOT_PB)
+	LD	E,(HL)		;b0
+	INC	HL
+	LD	D,(HL)		;b1
+	INC	HL
+	LD	A,(HL)		;b2
+	INC	HL
+	PUSH	DE		;Save b1:b0
+	LD	D,(HL)		;b3
+	LD	E,A		;b2
+	PUSH	DE		;Save b3:b2
+	LD	DE,(DOT_STR_B3)
+	ADD	HL,DE
+	LD	(DOT_PB),HL
+	POP	DE		;DE = b3:b2
+	POP	HL		;HL = b1:b0
+	; Skip if b == 0
+	LD	A,L
+	OR	H
+	OR	E
+	OR	D
+	JP	Z,DI_NEXT
+	; Check if b fits in signed 16-bit (-32768..+32767)
+	LD	A,H
+	RLCA
+	SBC	A,A
+	CP	E
+	JP	NZ,DI_FULL32_B
+	CP	D
+	JP	NZ,DI_FULL32_B
+	; b is signed 16-bit in HL -> update sign and take |b| in HL
+	BIT	7,H
+	JR	Z,DI_BPOS
+	LD	A,(DOT_SIGN)
+	XOR	80H
+	LD	(DOT_SIGN),A
+	XOR	A
+	SUB	L
+	LD	L,A
+	LD	A,0
+	SBC	A,H
+	LD	H,A
+DI_BPOS:
+	; 3. Multiply unsigned 16x16 -> DE:HL = HL * BC (max 40000000h)
+	LD	A,(DOT_R800)
+	OR	A
+	JR	Z,DI_MUL_Z80
+	DEFB	0EDH, 0C3H	;R800: MULUW HL,BC -> DE:HL (36 T-states!)
+	JR	DI_ACCUM
+DI_MUL_Z80:
+	CALL	UMUL16X16
+DI_ACCUM:
+	; 4. Accumulate signed: ACC += DE:HL (pos) or ACC -= DE:HL (neg)
+	LD	A,(DOT_SIGN)
+	OR	A
+	JR	NZ,DI_SUB
+	LD	BC,(DOT_ACC)
+	ADD	HL,BC
+	LD	(DOT_ACC),HL
+	LD	HL,(DOT_ACC+2)
+	ADC	HL,DE
+	JP	PE,MAT_OVF
+	LD	(DOT_ACC+2),HL
+	JP	DI_NEXT
+DI_SUB:
+	EX	DE,HL		;DE = prod_lo, HL = prod_hi
+	PUSH	HL
+	LD	HL,(DOT_ACC)
+	OR	A
+	SBC	HL,DE
+	LD	(DOT_ACC),HL
+	POP	DE		;DE = prod_hi
+	LD	HL,(DOT_ACC+2)
+	SBC	HL,DE
+	JP	PE,MAT_OVF
+	LD	(DOT_ACC+2),HL
+	JP	DI_NEXT
+;
+DI_SKIP_A:
+	LD	HL,(DOT_PB)
+	LD	DE,(DOT_STR_B)
+	ADD	HL,DE
+	LD	(DOT_PB),HL
+	JP	DI_NEXT
+;
+; --- Full 32x32->32 fallback when |a| > 32767 ---
+DI_FULL32_A:
+	LD	(DOT_OP1),BC
+	LD	(DOT_OP1+2),DE
+	LD	HL,(DOT_PB)
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(DOT_OP2),BC
+	LD	(DOT_OP2+2),DE
+	LD	DE,(DOT_STR_B3)
+	ADD	HL,DE
+	LD	(DOT_PB),HL
+	CALL	SMUL32		;DE:HL = signed 32-bit product
+	JR	DI_ADD_SIGNED
+;
+; --- Full 32x32->32 fallback when a is 16-bit (|a| in BC, sign in DOT_SIGN) & |b| > 32767 ---
+DI_FULL32_B:
+	LD	(DOT_OP2),HL
+	LD	(DOT_OP2+2),DE
+	LD	A,(DOT_SIGN)
+	OR	A
+	JR	Z,DI_F32B_POS
+	; Reconstruct signed 32-bit a = -BC (noting BC <= 8000h)
+	XOR	A
+	SUB	C
+	LD	C,A
+	LD	A,0
+	SBC	A,B
+	LD	B,A
+	LD	DE,0FFFFH
+	JR	DI_F32B_ST
+DI_F32B_POS:
+	LD	DE,0
+DI_F32B_ST:
+	LD	(DOT_OP1),BC
+	LD	(DOT_OP1+2),DE
+	CALL	SMUL32		;DE:HL = signed 32-bit product
+DI_ADD_SIGNED:
+	LD	BC,(DOT_ACC)
+	ADD	HL,BC
+	LD	(DOT_ACC),HL
+	LD	HL,(DOT_ACC+2)
+	ADC	HL,DE
+	JP	PE,MAT_OVF
+	LD	(DOT_ACC+2),HL
+;
+DI_NEXT:
+	EXX
+	DEC	BC
+	LD	A,B
+	OR	C
+	EXX
+	JP	NZ,DI_INNER
+;
+; Store 32-bit result to (DOT_DST) and advance
+;
+	LD	HL,(DOT_DST)
+	LD	DE,(DOT_ACC)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	DE,(DOT_ACC+2)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(DOT_DST),HL
+;
+; Advance B_COL += 4; wrap every DOT_N columns without MOD16
+;
+	LD	HL,(DOT_B_COL)
+	LD	DE,4
+	ADD	HL,DE
+	LD	(DOT_B_COL),HL
+	LD	HL,(DOT_COL)
+	DEC	HL
+	LD	(DOT_COL),HL
+	LD	A,H
+	OR	L
+	JR	NZ,DI_NOWRAP
+	LD	HL,(DOT_N)
+	LD	(DOT_COL),HL
+	LD	HL,(DOT_B_BASE)
+	LD	(DOT_B_COL),HL
+	LD	HL,(DOT_A_ROW)
+	LD	DE,(DOT_STR_A)
+	ADD	HL,DE
+	LD	(DOT_A_ROW),HL
+DI_NOWRAP:
+	LD	HL,(DOT_TOTAL)
+	DEC	HL
+	LD	(DOT_TOTAL),HL
+	LD	A,H
+	OR	L
+	JP	NZ,DI_OUTER
+	POP	IY
+	RET
+;
+; =============================================================================
+; FAST ARRAY / VECTOR HELPERS (EXPRA2, ITEMA2, ITEMA7, SUM)
+; =============================================================================
+;
+; EXP2_CPY: Copy BC elements of type D (1,4,5) from stack HL -> array IX
+;           Returns HL = HL + BC*D
+;
+EXP2_CPY:
+	PUSH	HL
+	LD	A,D
+	LD	D,B
+	LD	E,C
+	CALL	X14OR5
+	LD	B,D
+	LD	C,E
+	POP	HL
+	PUSH	IX
+	POP	DE
+	LDIR
+	RET
+;
+; IT2_CPY: Copy BC elements of type D (1,4,5) from array IX -> stack HL
+;
+IT2_CPY:
+	PUSH	HL
+	LD	A,D
+	LD	D,B
+	LD	E,C
+	CALL	X14OR5
+	LD	B,D
+	LD	C,E
+	POP	DE
+	PUSH	IX
+	POP	HL
+	LDIR
+	RET
+;
+; IT2_ADD4 / EXP2_ADD4: Fast 32-bit signed integer array addition
+;   EXP2_ADD4: (IX) += (HL), returns HL = HL + BC*4
+;   IT2_ADD4:  (HL) += (IX)
+;
+IT2_ADD4:
+	EX	DE,HL		;DE = dest (stack buffer)
+	PUSH	IX
+	POP	HL		;HL = src (array)
+	JR	EXP2_A4L
+EXP2_ADD4:
+	PUSH	IX
+	POP	DE		;DE = dest (array), HL = src (stack buffer)
+EXP2_A4L:
+	LD	A,(DE)
+	ADD	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	LD	A,(DE)
+	ADC	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	LD	A,(DE)
+	ADC	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	LD	A,(DE)
+	ADC	A,(HL)
+	JP	PE,MAT_OVF
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,EXP2_A4L
+	RET
+;
+; IT2_SUB4 / EXP2_SUB4: Fast 32-bit signed integer array subtraction
+;   EXP2_SUB4: (IX) -= (HL), returns HL = HL + BC*4
+;   IT2_SUB4:  (HL) -= (IX)
+;
+IT2_SUB4:
+	EX	DE,HL
+	PUSH	IX
+	POP	HL
+	JR	EXP2_S4L
+EXP2_SUB4:
+	PUSH	IX
+	POP	DE
+EXP2_S4L:
+	LD	A,(DE)
+	SUB	(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	LD	A,(DE)
+	SBC	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	LD	A,(DE)
+	SBC	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	LD	A,(DE)
+	SBC	A,(HL)
+	JP	PE,MAT_OVF
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,EXP2_S4L
+	RET
+;
+; EXP2_MUL4: Fast 32-bit signed integer array *= ((IX) *= (HL), returns HL += BC*4)
+;
+EXP2_MUL4:
+	PUSH	HL
+	PUSH	BC
+	CALL	CHK_R800
+	POP	BC
+	POP	HL
+	LD	(DOT_PB),HL	;Source (stack buffer)
+	LD	(DOT_DST),IX	;Dest (target array)
+	LD	(DOT_TOTAL),BC	;Element count
+EXP2_M4L:
+	LD	HL,(DOT_DST)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	(DOT_OP1),DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(DOT_OP1+2),DE
+	LD	HL,(DOT_PB)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	(DOT_OP2),DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	(DOT_OP2+2),DE
+	LD	(DOT_PB),HL
+	CALL	SMUL32		;DE:HL = signed 32-bit product
+	EX	DE,HL		;DE = low, HL = high
+	PUSH	HL
+	LD	HL,(DOT_DST)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	POP	DE		;DE = high
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(DOT_DST),HL
+	LD	HL,(DOT_TOTAL)
+	DEC	HL
+	LD	(DOT_TOTAL),HL
+	LD	A,H
+	OR	L
+	JR	NZ,EXP2_M4L
+	LD	HL,(DOT_PB)	;Return HL = original_HL + BC*4
+	RET
+;
+; IT7_FILL4: Broadcast 32-bit integer HLH'L' into BC elements at IX via LDIR
+;
+IT7_FILL4:
+	EXX
+	LD	(IX+0),L
+	LD	(IX+1),H
+	EXX
+	LD	(IX+2),L
+	LD	(IX+3),H
+	DEC	BC
+	LD	A,B
+	OR	C
+	RET	Z
+	LD	H,B
+	LD	L,C
+	ADD	HL,HL		;*2
+	ADD	HL,HL		;*4
+	LD	B,H
+	LD	C,L		;BC = (count - 1) * 4
+	PUSH	IX
+	POP	HL		;HL = IX
+	LD	DE,4
+	ADD	HL,DE
+	EX	DE,HL		;DE = IX + 4
+	PUSH	IX
+	POP	HL		;HL = IX
+	LDIR
+	RET
+;
+; SUM_BYTE / SUM_INT4: Fast SUM() for BYTE and 32-bit INT arrays
+;
+SUM_BYTE:
+	LD	B,D
+	LD	C,E
+	EXX
+	LD	HL,0
+	EXX
+	LD	DE,0
+SUMB_LP:
+	LD	A,(HL)
+	INC	HL
+	EXX
+	ADD	A,L
+	LD	L,A
+	JR	NC,SUMB_NC
+	INC	H
+	JR	NZ,SUMB_NC
+	EXX
+	INC	DE
+	EXX
+SUMB_NC:
+	EXX
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,SUMB_LP
+	EX	DE,HL		;HL = high 16b, H'L' = low 16b
+	XOR	A
+	LD	C,A
+	RET
+;
+SUM_INT4:
+	PUSH	HL		;Save ptr for float fallback on overflow
+	PUSH	DE		;Save count
+	LD	B,D
+	LD	C,E
+	LD	DE,0
+	LD	(DOT_ACC),DE
+	LD	(DOT_ACC+2),DE
+SUM4_LP:
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	PUSH	HL
+	LD	HL,(DOT_ACC)
+	ADD	HL,DE
+	LD	(DOT_ACC),HL
+	POP	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	PUSH	HL
+	LD	HL,(DOT_ACC+2)
+	ADC	HL,DE		;Carry preserved from ADD HL,DE!
+	JP	PE,SUM4_OVF
+	LD	(DOT_ACC+2),HL
+	POP	HL
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,SUM4_LP
+	POP	DE
+	POP	DE
+	EXX
+	LD	HL,(DOT_ACC)
+	EXX
+	LD	HL,(DOT_ACC+2)
+	XOR	A
+	LD	C,A
+	RET
+SUM4_OVF:
+	POP	HL
+	POP	DE
+	POP	IX
+	CALL	ZERO
+	LD	A,4
+	JP	SUMUP
+;
+MAT_OVF:
+	LD	A,20		;"Number too big"
+	JP	ERROR
+;
+; =============================================================================
+; ARITHMETIC KERNELS: CHK_R800, UMUL16X16 (Z80 fast paths), SMUL32
+; =============================================================================
+;
+; CHK_R800: Runtime detection of R800 MULUW (ED C3 is NOP on Z80)
+;
+CHK_R800:
+	LD	HL,2
+	LD	BC,3
+	DEFB	0EDH, 0C3H	;R800: MULUW HL,BC -> HL=6; Z80: NOP -> HL=2
+	LD	A,L
+	SUB	2
+	LD	(DOT_R800),A
+	RET
+;
+; UMUL16X16: Unsigned 16x16 -> 32-bit (DE:HL = HL * BC)
+;   Dispatches 8x8->16 (early exit), 16x8->24, or full 16x16->32
+;
+UMUL16X16:
+	LD	A,H
+	OR	B
+	JR	Z,UMUL_8X8	;Both <= 255 -> fast 8x8->16
+	LD	A,B
+	OR	A
+	JR	Z,UMUL_16X8	;BC <= 255 -> fast 16x8->24
+	LD	A,H
+	OR	A
+	JR	NZ,UMUL_FULL	;Both >= 256 -> full 16x16->32
+	; HL <= 255, BC >= 256 -> swap so C = L and HL = BC
+	LD	A,L
+	LD	H,B
+	LD	L,C
+	LD	C,A
+; --- Fast 16x8 -> 24-bit (E:HL = HL * C, D = 0) ---
+UMUL_16X8:
+	EX	DE,HL		;DE = 16-bit multiplicand
+	LD	A,C		;A = 8-bit multiplier
+	LD	HL,0
+	LD	B,0
+	LD	C,8
+UM168_LP:
+	ADD	HL,HL
+	RL	B
+	RLA
+	JR	NC,UM168_NA
+	ADD	HL,DE
+	JR	NC,UM168_NA
+	INC	B
+UM168_NA:
+	DEC	C
+	JR	NZ,UM168_LP
+	LD	E,B
+	LD	D,0
+	RET
+; --- Fast 8x8 -> 16-bit with early exit (DE = 0, HL = L * C) ---
+UMUL_8X8:
+	LD	A,C
+	LD	E,L
+	LD	D,0
+	LD	HL,0
+UM8_LP:	SRL	A
+	JR	NC,UM8_NA
+	ADD	HL,DE		;Preserves Z flag from SRL A!
+UM8_NA:	JR	Z,UM8_DN
+	SLA	E
+	RL	D
+	JR	UM8_LP
+UM8_DN:	LD	DE,0
+	RET
+; --- Full unsigned 16x16 -> 32-bit (DE:HL = HL * BC) ---
+UMUL_FULL:
+	EX	DE,HL		;DE = multiplier, BC = multiplicand
+	LD	HL,0
+	LD	A,16
+UM16_LP:
+	BIT	0,E
+	JR	Z,UM16_NA
+	ADD	HL,BC
+	JR	UM16_SH
+UM16_NA:
+	OR	A		;Clear Carry
+UM16_SH:
+	RR	H
+	RR	L
+	RR	D
+	RR	E
+	DEC	A
+	JR	NZ,UM16_LP
+	EX	DE,HL		;DE = high 16, HL = low 16
+	RET
+;
+; SMUL32: Signed 32x32 -> 32-bit (DE:HL = DOT_OP1 * DOT_OP2)
+;   Jumps to MAT_OVF on signed 32-bit overflow. Uses MULUW on R800.
+;
+SMUL32:
+	; Result sign = (OP1_3 ^ OP2_3) & 80h
+	LD	A,(DOT_OP1+3)
+	LD	B,A
+	LD	A,(DOT_OP2+3)
+	XOR	B
+	AND	80H
+	LD	(DOT_SIGN),A
+	; |OP1|
+	LD	HL,DOT_OP1
+	BIT	7,B
+	CALL	NZ,NEG32_MEM
+	; |OP2|
+	LD	A,(DOT_OP2+3)
+	LD	HL,DOT_OP2
+	BIT	7,A
+	CALL	NZ,NEG32_MEM
+	; Check zero operands
+	LD	HL,(DOT_OP1)
+	LD	DE,(DOT_OP1+2)
+	LD	A,H
+	OR	L
+	OR	D
+	OR	E
+	JP	Z,SM32_ZERO
+	LD	BC,(DOT_OP2)
+	LD	A,(DOT_OP2+2)
+	OR	B
+	OR	C
+	LD	B,A
+	LD	A,(DOT_OP2+3)
+	OR	B
+	JP	Z,SM32_ZERO
+	; Check high words: if both != 0 => overflow (>= 2^32)
+	LD	A,D
+	OR	E
+	JR	Z,SM32_HI1Z
+	; HI1 != 0 -> HI2 must be 0
+	LD	HL,(DOT_OP2+2)
+	LD	A,H
+	OR	L
+	JP	NZ,MAT_OVF
+	; Compute (HI1:LO1) * LO2
+	LD	HL,(DOT_OP1)
+	LD	BC,(DOT_OP2)
+	CALL	UMUL_AUTO	;DE:HL = LO1 * LO2
+	PUSH	HL		;Save final low 16
+	PUSH	DE		;Save carry into high 16
+	LD	HL,(DOT_OP1+2)
+	LD	BC,(DOT_OP2)
+	CALL	UMUL_AUTO	;DE:HL = HI1 * LO2
+	LD	A,D
+	OR	E
+	JP	NZ,MAT_OVF	;Overflow > 32 bits
+	POP	DE		;DE = carry from low product
+	ADD	HL,DE
+	JP	C,MAT_OVF	;Overflow > 32 bits
+	EX	DE,HL		;DE = final high 16
+	POP	HL		;HL = final low 16
+	JR	SM32_APPLY
+SM32_HI1Z:
+	; HI1 == 0 -> check HI2
+	LD	HL,(DOT_OP2+2)
+	LD	A,H
+	OR	L
+	JR	Z,SM32_BOTH16
+	; Compute LO1 * (HI2:LO2)
+	LD	HL,(DOT_OP2)
+	LD	BC,(DOT_OP1)
+	CALL	UMUL_AUTO	;DE:HL = LO2 * LO1
+	PUSH	HL
+	PUSH	DE
+	LD	HL,(DOT_OP2+2)
+	LD	BC,(DOT_OP1)
+	CALL	UMUL_AUTO	;DE:HL = HI2 * LO1
+	LD	A,D
+	OR	E
+	JP	NZ,MAT_OVF
+	POP	DE
+	ADD	HL,DE
+	JP	C,MAT_OVF
+	EX	DE,HL
+	POP	HL
+	JR	SM32_APPLY
+SM32_BOTH16:
+	LD	HL,(DOT_OP1)
+	LD	BC,(DOT_OP2)
+	CALL	UMUL_AUTO	;DE:HL = LO1 * LO2
+SM32_APPLY:
+	LD	A,(DOT_SIGN)
+	OR	A
+	JR	NZ,SM32_NEG
+	; Positive: must be <= 7FFFFFFFh (bit 31 == 0)
+	BIT	7,D
+	JP	NZ,MAT_OVF
+	RET
+SM32_NEG:
+	; Negative: magnitude must be <= 80000000h
+	BIT	7,D
+	JR	Z,SM32_DONEG
+	LD	A,D
+	AND	7FH
+	OR	E
+	OR	H
+	OR	L
+	JP	NZ,MAT_OVF
+	RET			;80000000h is already -2147483648!
+SM32_DONEG:
+	; Negate DE:HL -> 0 - DE:HL
+	XOR	A
+	SUB	L
+	LD	L,A
+	LD	A,0
+	SBC	A,H
+	LD	H,A
+	LD	A,0
+	SBC	A,E
+	LD	E,A
+	LD	A,0
+	SBC	A,D
+	LD	D,A
+	RET
+SM32_ZERO:
+	LD	HL,0
+	LD	DE,0
+	RET
+;
+; UMUL_AUTO: DE:HL = HL * BC (uses R800 MULUW if available, else UMUL16X16)
+;
+UMUL_AUTO:
+	LD	A,(DOT_R800)
+	OR	A
+	JP	Z,UMUL16X16
+	DEFB	0EDH, 0C3H	;MULUW HL,BC
+	RET
+;
+; NEG32_MEM: Negate 32-bit little-endian integer in place at (HL..HL+3)
+;
+NEG32_MEM:
+	XOR	A
+	SUB	(HL)
+	LD	(HL),A
+	INC	HL
+	LD	A,0
+	SBC	A,(HL)
+	LD	(HL),A
+	INC	HL
+	LD	A,0
+	SBC	A,(HL)
+	LD	(HL),A
+	INC	HL
+	LD	A,0
+	SBC	A,(HL)
+	LD	(HL),A
+	RET
+;
+; =============================================================================
+; MATRIX ACCELERATOR WORKSPACE (38 BYTES)
+; =============================================================================
+DOT_R800:	DEFB	0
+DOT_SIGN:	DEFB	0
+DOT_K:		DEFW	0
+DOT_N:		DEFW	0
+DOT_COL:	DEFW	0
+DOT_TOTAL:	DEFW	0
+DOT_STR_A:	DEFW	0
+DOT_STR_B:	DEFW	0
+DOT_STR_B3:	DEFW	0
+DOT_A_ROW:	DEFW	0
+DOT_B_BASE:	DEFW	0
+DOT_B_COL:	DEFW	0
+DOT_DST:	DEFW	0
+DOT_PA:		DEFW	0
+DOT_PB:		DEFW	0
+DOT_ACC:	DEFS	4
+DOT_OP1:	DEFS	4
+DOT_OP2:	DEFS	4
