@@ -63,8 +63,9 @@ VDU_DEVICE_ID EQU 150
     GRPACY   	EQU     0FCB9h 	 	;2  Y Graphics Accumulator  
     SCRMOD      EQU     0FCAFh      ; Current Screen mode
 	LINL40		EQU		0F3AEh
-	RAMAD0      EQU 	0F343h          ; Slot de RAM de MSX-DOS 2 para Página 2
-
+	SLTTBL      EQU     0FCC5h          ; Copia de subslots activos por slot primario
+	RAMAD0      EQU     0F341h          ; Slot de RAM de MSX-DOS 2 para Pagina 0
+	RAMAD1      EQU     0F342h          ; Slot de RAM de MSX-DOS 2 para Pagina 1
 ; MSX HOOKS
 	EXTBIO           EQU 0FFCAh    ; Vector de salto a la Extended BIOS
 ;***************************************************************************************
@@ -224,20 +225,46 @@ AUDIO_ISR_P0:
                 PUSH    IX
                 PUSH    IY
 
-                ; 1. Guardar segmento actual de Página 1 y mapear el driver
+                ; 0. Comprobar si Pagina 1 tiene mapeada la RAM (RAMAD1)
+                IN      A, (0A8h)
+                RRCA
+                RRCA
+                AND     03h                     ; A = slot primario actual en P1
+                LD      B, A
+                LD      A, (RAMAD1)
+                LD      C, A                    ; C = RAMAD1 completo (F000SSPP)
+                AND     03h                     ; Slot primario de RAMAD1
+                CP      B
+                JR      NZ, AUDIO_ISR_SKIP      ; Otro slot en P1 (Disk-ROM) -> saltar
+
+                ; Si RAMAD1 esta en slot expandido, comprobar tambien el subslot en SLTTBL
+                BIT     7, C
+                JR      Z, AUDIO_ISR_RUN
+                LD      E, B
+                LD      D, 0
+                LD      HL, SLTTBL
+                ADD     HL, DE
+                LD      A, (HL)                 ; Bits 3..2 = subslot actual en P1
+                XOR     C                       ; Comparar bits 3..2 con RAMAD1
+                AND     0Ch
+                JR      NZ, AUDIO_ISR_SKIP      ; Otro subslot en P1 -> saltar
+
+AUDIO_ISR_RUN:
+                ; 1. Guardar segmento actual de Pagina 1 y mapear el driver
                 CALL    GET_CURRENT_SEGMENT_P1
                 PUSH    AF
 
                 LD      A, (DRV_SEG_P1)
                 CALL    SELECT_SEGMENT_P1
 
-                ; 2. Procesar canales y envolventes en Página 1
+                ; 2. Procesar canales y envolventes en Pagina 1
                 CALL    TICK_CHANNELS_P1
 
-                ; 3. Restaurar segmento original de Página 1
+                ; 3. Restaurar segmento original de Pagina 1
                 POP     AF
                 CALL    SELECT_SEGMENT_P1
 
+AUDIO_ISR_SKIP:
                 ; 4. Dejar todos los registros limpios e intactos
                 POP     IY
                 POP     IX
@@ -246,10 +273,8 @@ AUDIO_ISR_P0:
                 POP     BC
                 POP     AF
 
-                ; 5. Saltar a los 5 bytes originales (su RET final cerrará nuestro RST 30h)
-                JP      OLD_HTIMI                            
-
-; Vuelve a RST 30h -> restaura BIOS en P0
+                ; 5. Saltar a los 5 bytes originales (su RET final cerrara nuestro RST 30h)
+                JP      OLD_HTIMI; Vuelve a RST 30h -> restaura BIOS en P0
 ; ------------------------------------------------------------------------------
 ; RESTORE_BBC_AUDIO_IRQ
 ; Restaura los 5 bytes originales de H.TIMI (#FD9F) desde OLD_HTIMI
