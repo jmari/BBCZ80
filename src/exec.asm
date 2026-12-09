@@ -1179,20 +1179,111 @@ PROC4:  LD      E,(HL)      ; HL tenía la dirección en la tabla, ahora DE tien
         XOR     A           ; Contador de parámetros a 0
         EX      AF,AF'
         
-        CALL    SAVLOC      ; *** CRUCIAL ***: Guarda los valores actuales de las 
-                            ; variables que se van a usar como locales para restaurarlas luego.
-        
-        ; ... (Gestión de los RETURNs/paso por referencia) ...
-        ; Este bloque IX/SP reserva espacio en la pila para la tabla de variables locales.
-
-RETCHK: EX      AF,AF'      ; Verifica el cierre de paréntesis
-        CALL    BRAKET      ; Busca el ')'
+		CALL    SAVLOC      ; Guarda valores previos de los formales (LOCCHK)
+        EX      AF,AF'      ; A = numero de parametros RETURN
+        OR      A
+        JR      Z,PROC4A    ; Si no hay RETURN, saltar reserva de tabla
+        LD      B,A         ; B = contador RETURN
+        LD      L,A
+        LD      H,0
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL       ; HL = B * 8 bytes
+        EX      DE,HL
+        LD      HL,0
+        OR      A
+        SBC     HL,DE
+        ADD     HL,SP
+        LD      SP,HL       ; Reserva B * 8 bytes en la pila
+        PUSH    HL
+        POP     IX          ; IX = bloque de datos para SAVRET
+        PUSH    BC          ; Apila B = contador RETURN (para RESRET)
+        CALL    RETCHK      ; Apila marcador RETCHK en la pila
+RETCHK:
+PROC4A: CALL    BRAKET      ; Verifica ')' en el DEF
         EXX
         PUSH    BC
-        POP     IY          ; Restaura IY al código del procedimiento
+        POP     IY          ; Restaura IY al codigo del procedimiento
         PUSH    HL          ; Salva el puntero de retorno
-        CALL    ARGUE       ; *** ASIGNA *** los valores evaluados a las variables locales.
-        POP     HL
+        CALL    ARGUE       ; Evalua y asigna argumentos (+ rellena tabla SAVRET)
+
+        ; --- FIX BIT 4: evita que RESLOC restaure una variable devuelta por RETURN ---
+        POP     HL          ; Recupera puntero de retorno
+        POP     BC          ; Mira el marcador en la cima de la pila
+        PUSH    BC
+        PUSH    HL          ; Vuelve a guardar puntero de retorno
+        LD      HL,RETCHK
+        OR      A
+        SBC     HL,BC
+        JR      NZ,PROC4Z   ; No hay RETCHK -> no habia parametros RETURN
+
+        PUSH    DE          ; Salva DE (puntero de texto del llamador)
+        PUSH    IY          ; Salva IY (puntero al cuerpo del DEF)
+        LD      HL,9
+        ADD     HL,SP       ; [SP+0]=IY, [SP+2]=DE, [SP+4]=HL, [SP+6]=RETCHK, [SP+9]=B
+        LD      B,(HL)      ; B = numero de parametros RETURN
+        INC     HL          ; HL -> [SP+10] = inicio de la tabla de RETURN
+        PUSH    HL          ; Guarda inicio de tabla
+        LD      E,B
+        LD      D,0
+        EX      DE,HL
+        ADD     HL,HL
+        ADD     HL,HL
+        ADD     HL,HL       ; HL = B * 8
+        POP     DE          ; DE = inicio de tabla RETURN
+        ADD     HL,DE       ; HL = primer marco LOCCHK en la pila
+        PUSH    HL
+        POP     IX          ; IX recorre los marcos LOCCHK
+
+PROC4L: LD      L,(IX+0)
+        LD      H,(IX+1)
+        PUSH    DE
+        LD      DE,LOCCHK
+        OR      A
+        SBC     HL,DE       ; ¿Es un marco LOCCHK?
+        POP     DE
+        JR      NZ,PROC4D   ; Fin de marcos LOCCHK
+
+        ; Compara VARPTR de este LOCCHK contra cada Actual VARPTR de la tabla RETURN
+        PUSH    BC          ; Salva B = count
+        PUSH    DE          ; Salva DE = inicio de tabla
+        PUSH    DE
+        POP     IY          ; IY recorre la tabla RETURN
+PROC4C: LD      A,(IX+2)
+        CP      (IY+4)      ; Actual VARPTR_LO
+        JR      NZ,PROC4N
+        LD      A,(IX+3)
+        CP      (IY+5)      ; Actual VARPTR_HI
+        JR      NZ,PROC4N
+        SET     4,(IX+5)    ; Marca BIT 4 del tipo -> RESLOC no restaurara esta var
+PROC4N: LD      DE,8
+        ADD     IY,DE
+        DJNZ    PROC4C
+        POP     DE
+        POP     BC
+
+        ; Avanza IX al siguiente marco LOCCHK segun el tipo en (IX+5)
+        LD      A,(IX+5)
+        BIT     6,A
+        LD      HL,8        ; Array: 8 bytes
+        JR      NZ,PROC4S
+        BIT     7,A
+        LD      HL,10       ; Numerico: 10 bytes
+        JR      Z,PROC4S
+        LD      L,(IX+4)    ; String: 6 + longitud bytes
+        LD      H,0
+        PUSH    DE
+        LD      DE,6
+        ADD     HL,DE
+        POP     DE
+PROC4S: EX      DE,HL
+        ADD     IX,DE       ; IX += tamaño del marco
+        EX      DE,HL
+        JR      PROC4L
+
+PROC4D: POP     IY
+        POP     DE
+PROC4Z: POP     HL          ; Recupera puntero de retorno para PROC5
 
 ; --- EL "FIX" DE SEGURIDAD (BIT 4) ---
 ; Russell aquí hace algo muy listo: si una variable se pasa por referencia (RETURN),
