@@ -435,7 +435,9 @@ OPENIT:
 	LD	B,0
 	LD	C,DOS_CREATE
 	CALL	DOS2_CALL
-	JR	@OPEN_CHK
+	OR	A			; <--- SUSTITUYE A "JR @OPEN_CHK"
+	JP	NZ,DOSERR		; <---
+	JR	@OPEN_OK		; <---
 @OPEN_IN:
 	; OPENIN/OPENUP: intentar primero R/W (A=0); si R/O reintentar solo lectura (A=1)
 	XOR	A
