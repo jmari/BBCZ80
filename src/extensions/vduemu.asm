@@ -707,10 +707,10 @@ VDU17:
 
 @UPDATE_VDP_R7:
     LD      A, (SCRMOD)
-    CP      8
-    JR      Z, @R7_MODE8
+    CP      2
+    RET     NC                  ; En modos gráficos (2..8), no tocar R#7 (borde/backdrop global)
 
-    ; Modos 0..7: R#7 = (FORCLR << 4) | (BAKCLR & 0Fh)
+    ; Modos de texto (0 y 1): R#7 = (FORCLR << 4) | (BAKCLR & 0Fh)
     LD      A, (FORCLR)
     RLCA
     RLCA
@@ -972,6 +972,14 @@ VDU22:
     PUSH    AF
     CALL    RESET_TEXT_WINDOW_FOR_MODE
     POP     AF
+    CP      5
+    JR      C, @V22_DO_CHGMOD
+    PUSH    AF
+    XOR     A
+    LD      (BAKCLR), A
+    LD      (BDRCLR), A
+    POP     AF
+@V22_DO_CHGMOD:
     LD      IY, (EXPTBL - 1)
     LD      IX, CHGMOD
     CALL    CALSLT

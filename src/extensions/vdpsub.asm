@@ -104,6 +104,7 @@
     PUBLIC  FIND_LOGICAL_COLOR
     PUBLIC  READ_VDP_STATUS
     PUBLIC  WAIT_VDP_READY
+    
 
 ; --- Símbolos públicos: Escalado, cursor, pantalla y utilidades ---
     PUBLIC  SCALE_TEXT_POS
@@ -125,6 +126,7 @@
 ; ==============================================================================
 ; CONSTANTES DE PUERTOS Y COMANDOS DEL VDP (V9938 / V9958)
 ; ==============================================================================
+RG8SAV              EQU 0FFE7H      ; Copia en RAM del registro VDP R#8
 VDP_DATA_PORT       EQU 98H
 VDP_CTRL_PORT       EQU 99H
 VDP_PALETTE_PORT    EQU 9AH
@@ -1873,6 +1875,12 @@ VDP_BTILE_INIT:
     CP      5
     RET     C
     CALL    WAIT_VDP_READY
+    ; Activar bit TP (bit 5) en R#8: color 0 opaco (usa paleta 0, no R#7)
+    LD      A, (RG8SAV)
+    SET     5, A
+    LD      DE, RG8SAV
+    LD      C, 8
+    CALL    VDP_WR_SAV
     LD      A, (SCRMOD)
     CP      7
     JR      NC, @BI_S78
