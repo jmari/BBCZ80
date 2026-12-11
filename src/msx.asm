@@ -26,6 +26,8 @@ VDU_DEVICE_ID EQU 150
 	EXTERN	ACCS
 	EXTERN	COUNT
 	EXTERN	WIDTH
+	EXTERN	PAGEMODE
+	EXTERN	PAGECNT
 ;
     EXTERN  FPP       ;for Math subrutines operation
 
@@ -420,6 +422,7 @@ DETECT_PPI_DRIVER:
 	POP	DE
 	POP	BC
 	RET
+
 
 ; ==============================================================================
 ; SUBSISTEMA MINIMO SIN DRIVER GRAFICO (TEXTO + TILES SCREEN 2/4 + SPRITES MSX1/2)
@@ -1090,11 +1093,36 @@ WRITE_VDU:
 ;------vdudrv.OSWRCH uses 02H subrutine so only writes to console
 ;------name changed to WRITE_VDU	 
 
-	PUSH DE
-	LD  E, A
-	LD 	A ,02H
-	CALL BDOS0	
-	POP DE
+	CP	14                  ; VDU 14: Activar modo paginado
+	JR	Z, @WV_PAGE_ON
+	CP	15                  ; VDU 15: Desactivar modo paginado
+	JR	Z, @WV_PAGE_OFF
+	CP	12                  ; VDU 12 (CLS): Reiniciar contador paginado
+	JR	NZ, @WV_SEND
+	PUSH	AF
+	LD	A, 22
+	LD	(PAGECNT), A
+	POP	AF
+	JR	@WV_SEND
+@WV_PAGE_ON:
+	PUSH	AF
+	LD	A, 1
+	LD	(PAGEMODE), A
+	LD	A, 22
+	LD	(PAGECNT), A
+	POP	AF
+	JR	@WV_SEND
+@WV_PAGE_OFF:
+	PUSH	AF
+	XOR	A
+	LD	(PAGEMODE), A
+	POP	AF
+@WV_SEND:
+	PUSH	DE
+	LD	E, A
+	LD	A, 02H
+	CALL	BDOS0
+	POP	DE
 	RET
 
 
@@ -1940,11 +1968,97 @@ EEK:	LD	A,50
 ;
 TINT:
 TINTFN:
-SYS:
 	XOR	A
 	CALL	EXTERR
 	DEFM	"Sorry"
 	DEFB	0
+;
+; ==============================================================================
+; SYS dev_id, func [, arg1, ..., arg8] [TO var1, ..., var8]
+;   Interfaz generica de alto rendimiento para librerias EXTBIO (GAME.LIB=153,
+;   futuras librerias 154..254, etc.) con convencion de buffer HL = SCRAP.
+;   - Limpia SCRAP+0..+15 (argumentos omitidos = 0; driver ausente devuelve 0).
+;   - Empaqueta hasta 8 argumentos de 16 bits en SCRAP+0..+15 (Pagina 0).
+;   - Llama a EXTBIO con D = dev_id, E = func, HL = SCRAP, A = 0.
+;   - Si hay clausula TO, recoge hasta 8 valores de 16 bits desde SCRAP+0..+15.
+; ==============================================================================
+SYS:
+	CALL	EXPRI               ; Evaluar DEVICE_ID (0..255)
+	EXX
+	LD	A, L                ; A = dev_id
+	PUSH	AF                  ; [SP] = dev_id
+	CALL	COMMA               ; Coma obligatoria entre dev_id y func
+	CALL	EXPRI               ; Evaluar numero de funcion (0..255)
+	EXX
+	POP	AF                  ; A = dev_id
+	LD	D, A                ; D = dev_id
+	LD	E, L                ; E = func
+	PUSH	DE                  ; Guardar DE = (dev_id, func) en pila
+
+	; 1. Limpiar SCRAP+0..+15 a 0 antes de cargar argumentos opcionales
+	LD	HL, SCRAP
+	LD	DE, SCRAP + 1
+	LD	BC, 15
+	LD	(HL), 0
+	LDIR
+
+	; 2. Evaluar argumentos opcionales (, arg1, ..., arg8) en SCRAP
+	LD	IX, SCRAP
+	LD	B, 8                ; Maximo 8 argumentos de 16 bits (16 bytes)
+@SYS_ARGLP:
+	CALL	NXT
+	CP	','
+	JR	NZ, @SYS_EXEC
+	INC	IY                  ; Saltar ','
+	PUSH	BC
+	PUSH	IX
+	CALL	EXPRI
+	EXX                         ; HL = valor entero 16 bits
+	POP	IX
+	POP	BC
+	LD	(IX+0), L
+	LD	(IX+1), H
+	INC	IX
+	INC	IX
+	DJNZ	@SYS_ARGLP
+
+@SYS_EXEC:
+	POP	DE                  ; Recuperar D = dev_id, E = func
+	PUSH	IX
+	PUSH	IY
+	LD	HL, SCRAP           ; HL = buffer de entrada/salida en Pagina 0
+	XOR	A                   ; A = 0 (permite detectar presencia en func 0)
+	CALL	EXTBIO
+	POP	IY
+	POP	IX
+
+	; 3. Comprobar si existe clausula opcional TO var1, ..., var8
+	CALL	NXT
+	CP	TTO                 ; Token 'TO' (0B8h)?
+	JP	NZ, XEQ
+	INC	IY                  ; Saltar token 'TO'
+	LD	IX, SCRAP
+	LD	B, 8                ; Maximo 8 variables de retorno
+@SYS_TOLP:
+	PUSH	BC
+	PUSH	IX
+	CALL	NXT
+	CALL	VAR                 ; Evaluar lvalue de variable destino
+	POP	IX
+	LD	L, (IX+0)
+	LD	H, (IX+1)           ; HL = resultado 16 bits desde SCRAP
+	INC	IX
+	INC	IX
+	PUSH	IX
+	CALL	STOREI              ; Guardar entero 16 bits en la variable
+	POP	IX
+	POP	BC
+	CALL	NXT
+	CP	','
+	JP	NZ, XEQ
+	INC	IY                  ; Saltar ','
+	DJNZ	@SYS_TOLP
+	JP	XEQ
 ;
 
                                                           

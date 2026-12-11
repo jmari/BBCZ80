@@ -27,6 +27,8 @@
 	PUBLIC	TRAP
 	PUBLIC	OSKEY
 	PUBLIC	OSCALL
+	PUBLIC	PAGEMODE
+	PUBLIC	PAGECNT
 ;
 	EXTERN	BYE
 	EXTERN	GETKEY
@@ -1571,19 +1573,29 @@ ABORT:	LD	HL,FLAGS	;ACKNOWLEDGE
 ; Destroys: A,F
 ;
 TEST20:	LD	(HL),20
-TEST:	PUSH	DE
+TEST:	LD	A,(NEWKEY+7)	; Comprobar tecla STOP de MSX (fila 7, bit 4 = 0)
+	BIT	4,A
+	JR	Z,PAUSE_STOP
+	PUSH	DE
 	LD	A,06H
 	LD	E,0FFH
 	CALL	BDOS0
 	POP	DE
 	OR	A
 	RET	Z
-	CP	'S' & 1FH	;PAUSE DISPLAY?
+	CP	'S' & 1FH	; PAUSE DISPLAY (CTRL+S)?
 	JR	Z,OSRDCH
 	CP	ESC
 	JR	Z,ESCSET
 	LD	(INKEY),A
 	RET
+;
+PAUSE_STOP:
+	; Esperar a soltar STOP antes de pausar para evitar rebotes
+	LD	A,(NEWKEY+7)
+	BIT	4,A
+	JR	Z,PAUSE_STOP
+	JP	OSRDCH		; Pausar hasta pulsar cualquier tecla (o ESC)
 ;
 ;OSRDCH - Read from the current input stream (keyboard).
 ;  Outputs: A = character
@@ -1644,6 +1656,13 @@ EXECIN1:	POP	HL		;RESTORE REGISTERS
 ; Destroys: A,H,L,F (preserves BC, DE, IX, IY)
 ;
 NEWKEY		EQU	0FBE5H		; Matriz de teclado MSX (11 filas en Pagina 3)
+CALSLT		EQU	001CH		; Llamada inter-slot a ROM BIOS
+RDVRM		EQU	004AH		; Leer byte de VRAM (HL=dir -> A=dato)
+EXPTBL		EQU	0FCC1H		; Tabla de slots (byte 0 = slot ROM BIOS)
+SCRMOD		EQU	0FCAFH		; Modo de pantalla actual (0 = MODE 0/1 texto)
+LINLEN		EQU	0F3B0H		; Ancho actual de linea en texto (40 u 80)
+TXTNAM		EQU	0F3B3H		; Direccion base Name Table en VRAM (2 bytes)
+CSRY		EQU	0F3DCH		; Fila actual del cursor (1..24)
 ;
 OSKEY:	BIT	7,H			; Argumento negativo: INKEY(-n)?
 	JR	NZ,OSKEY_NEG
@@ -1762,6 +1781,35 @@ OSWRCH:
 	LD	E,A
 	CALL	TEST
 	CALL	EDPUT
+	LD	A,E
+	CP	14			; VDU 14: Activar modo paginado
+	JR	Z,@PAGE_ON
+	CP	15			; VDU 15: Desactivar modo paginado
+	JR	Z,@PAGE_OFF
+	CP	12			; VDU 12 (CLS): Reiniciar contador de lineas
+	JR	Z,@PAGE_RST
+	CP	LF			; Salto de linea: descontar si paginado activo
+	JR	NZ,@WRCH_DONE
+	LD	A,(PAGEMODE)
+	OR	A
+	JR	Z,@WRCH_DONE
+	LD	HL,PAGECNT
+	DEC	(HL)
+	JR	NZ,@WRCH_DONE
+	LD	(HL),22			; Recargar (22 lineas por pantalla)
+	CALL	OSRDCH			; Pausar hasta pulsar cualquier tecla
+	JR	@WRCH_DONE
+@PAGE_ON:
+	LD	A,1
+	LD	(PAGEMODE),A
+@PAGE_RST:
+	LD	A,22
+	LD	(PAGECNT),A
+	JR	@WRCH_DONE
+@PAGE_OFF:
+	XOR	A
+	LD	(PAGEMODE),A
+@WRCH_DONE:
 	POP	HL
 	POP	DE
 	POP	AF
@@ -1823,7 +1871,9 @@ INSERT:	LD	A,(FLAGS)
 ;           A=0.
 ; Destroys: A,B,C,D,E,H,L,F
 ;
-OSLINE:	LD	IX, KEY_TAB_END
+OSLINE:	LD	A,22
+	LD	(PAGECNT),A
+	LD	IX, KEY_TAB_END
 	LD	A,(FLAGS)
 	BIT	3,A		;EDIT MODE?
 	JR	Z,OSLIN1
@@ -1872,9 +1922,9 @@ LIMIT:	CALL	Z,KEYGET	;READ KEYBOARD
 	CP	'P' & 1FH
 	JP	Z,TOGGLE
 	CP	(IX-11)		;CURSOR UP     (IX-11)
-	JP	Z,LEFT
+	JP	Z,SCR_UP
 	CP	(IX-10)		;CURSOR DOWN   (IX-10)
-	JP	Z,RIGHT
+	JP	Z,SCR_DN
 	LD	B,0
 	CP	(IX-5)		;CLEAR LEFT    (IX-5)
 	JR	Z,BACK
@@ -2017,6 +2067,183 @@ WONTGO:	DEC	L
 STOP:	LD	C,0		;STOP REPEAT
 	RET
 ;
+; =============================================================================
+; EDITOR DE PANTALLA ESTILO MSX-BASIC PARA MODE 0 (40x24) Y MODE 1 (80x24)
+; Se activa al pulsar Cursor Arriba/Abajo cuando SCRMOD == 0.
+; Permite moverse libremente por el listado, sobreescribir y pulsar ENTER
+; para leer la linea fisica directamente desde la Name Table de VRAM.
+; =============================================================================
+SCR_UP:
+	LD	A,(SCRMOD)
+	OR	A
+	JP	NZ,LEFT			; En modos graficos, comportamiento original
+	POP	DE			; Descartar direccion de retorno OSWAIT
+	LD	A,VT			; VDU 11 = Cursor arriba
+	JR	SCR_EDIT_GO
+;
+SCR_DN:
+	LD	A,(SCRMOD)
+	OR	A
+	JP	NZ,RIGHT		; En modos graficos, comportamiento original
+	POP	DE			; Descartar direccion de retorno OSWAIT
+	LD	A,LF			; VDU 10 = Cursor abajo
+;
+SCR_EDIT_GO:
+	CALL	OSWRCH			; Ejecutar primer movimiento de cursor
+SCR_LOOP:
+	CALL	KEYGET			; Leer siguiente tecla
+	LD	C,A
+	LD	A,(FLAGS)
+	OR	A			; Comprobar ESCAPE
+	JP	M,SCR_ABORT
+	LD	A,C
+	CP	CR			; ENTER -> capturar linea desde VRAM
+	JR	Z,SCR_ENTER
+	CP	(IX-11)			; CURSOR UP
+	JR	NZ,@SE_DN
+	LD	A,VT
+	JR	@SE_OUT
+@SE_DN:
+	CP	(IX-10)			; CURSOR DOWN
+	JR	NZ,@SE_LT
+	LD	A,LF
+	JR	@SE_OUT
+@SE_LT:
+	CP	(IX-4)			; CURSOR LEFT
+	JR	NZ,@SE_RT
+	LD	A,BS
+	JR	@SE_OUT
+@SE_RT:
+	CP	(IX-3)			; CURSOR RIGHT
+	JR	NZ,@SE_BS
+	LD	A,HT
+	JR	@SE_OUT
+@SE_BS:
+	CP	(IX-6)			; BACKSPACE / DELETE LEFT
+	JR	NZ,@SE_DEL
+	LD	A,BS
+	CALL	OSWRCH
+	LD	A,' '
+	CALL	OSWRCH
+	LD	A,BS
+	JR	@SE_OUT
+@SE_DEL:
+	CP	(IX-2)			; DELETE RIGHT (borra caracter bajo cursor)
+	JR	NZ,@SE_CHR
+	LD	A,' '
+	CALL	OSWRCH
+	LD	A,BS
+	JR	@SE_OUT
+@SE_CHR:
+	CP	' '			; Caracter imprimible (32..255)
+	JR	C,SCR_LOOP
+@SE_OUT:
+	CALL	OSWRCH
+	JR	SCR_LOOP
+;
+SCR_ABORT:
+	LD	A,CR
+	CALL	OSWRCH
+	LD	A,LF
+	CALL	OSWRCH
+	JP	ABORT
+;
+; --- Capturar la fila actual (CSRY-1) desde VRAM (TXTNAM) en el buffer (H:00) ---
+SCR_ENTER:
+	LD	L,0			; HL = inicio del buffer destino (ACCS)
+	PUSH	HL			; Guardar inicio del buffer
+	PUSH	IX
+	PUSH	IY
+	; Calcular direccion VRAM = (TXTNAM) + (CSRY - 1) * LINLEN
+	LD	A,(CSRY)
+	OR	A
+	JR	Z,@SE_ROW0
+	DEC	A
+@SE_ROW0:
+	LD	B,A			; B = fila 0..23
+	LD	A,(LINLEN)
+	LD	E,A
+	LD	D,0			; DE = ancho de linea (40 u 80)
+	LD	HL,(TXTNAM)		; HL = base Name Table en VRAM
+	LD	A,B
+	OR	A
+	JR	Z,@SE_ADDR_OK
+@SE_MUL:
+	ADD	HL,DE
+	DJNZ	@SE_MUL
+@SE_ADDR_OK:
+	; Leer LINLEN bytes de VRAM a la cola en buffer destino
+	LD	A,(LINLEN)
+	LD	B,A			; B = numero de columnas (40 u 80)
+	POP	IY
+	POP	IX
+	POP	DE			; DE = buffer destino (H:00)
+	PUSH	DE			; Conservar inicio del buffer
+	PUSH	IX
+	PUSH	IY
+@SE_RD_LP:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	IX,RDVRM
+	LD	IY,(EXPTBL-1)
+	CALL	CALSLT			; A = byte leido de VRAM en (HL)
+	POP	HL
+	POP	DE
+	POP	BC
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	@SE_RD_LP
+	POP	IY
+	POP	IX
+	POP	HL			; HL = inicio del buffer (L = 0)
+;
+	; 1. Quitar espacios finales (desde el final hacia atras)
+	LD	A,(LINLEN)
+	LD	B,A
+	LD	L,A			; HL apunta justo tras el ultimo caracter
+@SE_TRIM:
+	LD	A,B
+	OR	A
+	JR	Z,@SE_TRIM_OK
+	DEC	L
+	LD	A,(HL)
+	CP	' '
+	JR	NZ,@SE_TRIM_END
+	DEC	B
+	JR	@SE_TRIM
+@SE_TRIM_END:
+	INC	L
+@SE_TRIM_OK:
+	LD	(HL),CR			; Terminar linea con CR
+	LD	L,0			; Volver al inicio del buffer
+;
+	; 2. Si empieza por el prompt '>' de BBC BASIC, quitarlo desplazando a la izq.
+	LD	A,(HL)
+	CP	'>'
+	JR	NZ,@SE_DONE
+	LD	D,H
+	LD	E,L
+	INC	HL
+@SE_SHIFT:
+	LD	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	CP	CR
+	JR	NZ,@SE_SHIFT
+;
+@SE_DONE:
+	LD	A,CR
+	CALL	OSWRCH
+	LD	A,LF
+	CALL	OSWRCH
+	XOR	A
+	LD	L,A
+	LD	(EDPTR),HL
+	RET
+;
 ;
 EDITST:	DEFM	"EDIT"
 LISTST:	DEFM	"LIST"
@@ -2040,6 +2267,8 @@ FLAGS:		DEFB	0
 INKEY:		DEFB	0
 EDPTR:		DEFW	0
 OPTVAL:		DEFB	0
+PAGEMODE:	DEFB	0		; 1 = VDU 14 (modo paginado activo)
+PAGECNT:	DEFB	22		; Lineas restantes antes de pausar
 VARLEN		EQU	$-FLAGS
 ;
 IOBYTE:		DEFB	0		; Buffer 1 byte para OSBGET / OSBPUT
