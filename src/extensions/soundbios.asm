@@ -26,11 +26,12 @@ SCC_REG_ENABLE  EQU 988Fh       ; Habilitacion de canales A..E (bits 0..4)
 ;   E = 1 : FUNC_WRITE_SCC -> Escribe A en direccion SCC (HL), Carry=0 OK / 1 error
 ;   E = 2 : FUNC_READ_SCC  -> Lee byte desde direccion SCC (HL) en A, Carry=0 OK / 1 error
 ;   E = 3 : FUNC_BBC_SOUND -> Lee 4 palabras (8 bytes) desde buffer en HL (ch, amp, pitch, dur)
-;                             Canal 15 = comando especial de tempo (SOUND 15, div, 0, 0)
+;                             Canal 15 = tempo (SOUND 15, div, 0, 0) o pausa (SOUND 15, 0, 1/0, 0)
 ;   E = 4 : FUNC_BBC_ENVEL -> Guarda 14 bytes de envolvente BBC BASIC desde buffer en HL
 ;   E = 5 : FUNC_WRITE_AY  -> Escribe A en registro AY (C = 0..13)
 ;   E = 6 : FUNC_READ_AY   -> Lee registro AY (C = 0..13) en A
 ;   E = 7 : FUNC_SET_TEMPO -> A = divisor tempo (1..255; 0 = consultar actual), devuelve A
+;   E = 8 : FUNC_FIFO_COUNT-> A = canal BBC (0..8), devuelve A = notas en cola (0..128)
 
 MAX_ENVELOPES   EQU 64          ; 64 envolventes 
 ENV_ENTRY_SIZE  EQU 14
@@ -81,6 +82,10 @@ CH_ENV_IDX:     DEFS NUM_CHANS, 0               ; Fase ADSR actual (0=Atk, 1=Dec
 ; Preserva IX, IY y el estado de Pagina 1; restaura Pagina 2 (RAMAD2) si toca SCC.
 ; ------------------------------------------------------------------------------
 TICK_CHANNELS_P1:
+                LD      A, (SND_PAUSED)
+                OR      A
+                RET     NZ                      ; En pausa: congelar duraciones, FIFO y envolventes
+
                 PUSH    IX
 
                 ; Pre-escalador de tempo global para duraciones y cola FIFO
@@ -737,6 +742,8 @@ SHP_DONE:
 EXEC_SCC_FUNCTION:
                 PUSH    AF
                 LD      A, E
+                CP      8
+                JP      Z, FUNC_FIFO_COUNT
                 CP      7
                 JP      Z, FUNC_SET_TEMPO
                 CP      6
@@ -771,8 +778,9 @@ SND_DUR_LO:         DB 0
 SND_DUR_HI:         DB 0
 SCC_EN_MIRROR:      DB 0                ; Copia en RAM de SCC_REG_ENABLE (988Fh es W/O)
 
-; Variables de tempo, envolvente completa y control FIFO
+; Variables de tempo, pausa, envolvente completa y control FIFO
 TEMPO_DIV:          DB 1                ; Divisor de tempo (1 = 50Hz normal, >1 mas lento)
+SND_PAUSED:         DB 0                ; 0 = reproduciendo, 1 = en pausa
 TEMPO_CNT:          DB 1                ; Contador actual del divisor de tempo
 TCK_DO_DUR:         DB 0                ; Flag temporal de tick de duracion en ISR
 CH_ENV_AMP:         DEFS NUM_CHANS, 0   ; Amplitud interna ADSR (0..126) por canal
@@ -1060,16 +1068,62 @@ BBC_SND_ERR_NO_EI:
 
 BBC_SET_TEMPO_CMD:
                 INC     HL
-                INC     HL                      ; Apunta al 2o parametro (+2 = tempo)
+                INC     HL                      ; Apunta al 2o parametro (+2 = tempo; 0 = PAUSE/RESUME)
                 LD      A, (HL)
                 OR      A
-                JR      NZ, BBC_TEMPO_OK
-                INC     A                       ; Si pasan 0, forzar minimo 1
-BBC_TEMPO_OK:
+                JR      Z, BBC_PAUSE_CMD
                 LD      (TEMPO_DIV), A
                 LD      (TEMPO_CNT), A
                 POP     HL                      ; Restaura HL = SCRAP
                 XOR     A                       ; A = 0, Carry = 0
+                RET
+
+BBC_PAUSE_CMD:
+                INC     HL
+                INC     HL                      ; Apunta al 3er parametro (+4 = 1 PAUSE, 0 RESUME)
+                LD      A, (HL)
+                OR      A
+                JR      Z, BBC_DO_RESUME
+                LD      A, 1
+BBC_DO_RESUME:
+                LD      B, A                    ; B = nuevo estado (0 = resume, 1 = pause)
+                LD      A, I
+                PUSH    AF                      ; Guardar IFF2
+                DI
+                LD      A, B
+                LD      (SND_PAUSED), A
+                CALL    APPLY_PAUSE_VOL         ; A = 1 silencia HW, A = 0 restaura CH_VOL
+                POP     AF
+                JP      PO, BBC_PAUSE_NO_EI
+                EI
+BBC_PAUSE_NO_EI:
+                POP     HL                      ; Restaura HL = SCRAP
+                XOR     A                       ; A = 0, Carry = 0
+                RET
+
+; ------------------------------------------------------------------------------
+; APPLY_PAUSE_VOL: Silencia hardware (A=1) o restaura CH_VOL[0..7] (A=0)
+; Llamar siempre con DI activo. Preserva IX.
+; ------------------------------------------------------------------------------
+APPLY_PAUSE_VOL:
+                LD      D, A                    ; D = 1 (mute) o 0 (restore)
+                LD      B, 0                    ; B = canal interno (0..7)
+APV_LOOP:
+                LD      A, D
+                OR      A
+                LD      C, 0
+                JR      NZ, APV_SET
+                LD      E, B                    ; D == 0 aqui -> DE = canal (0..7)
+                LD      HL, CH_VOL
+                ADD     HL, DE
+                LD      C, (HL)                 ; C = volumen guardado del canal
+APV_SET:
+                LD      A, B
+                CALL    SET_HW_VOL              ; Preserva BC, DE, HL e IX
+                INC     B
+                LD      A, B
+                CP      NUM_CHANS
+                JR      C, APV_LOOP
                 RET
 
 ; ------------------------------------------------------------------------------
@@ -1445,7 +1499,6 @@ SCC_DIV_READY:
                 LD      A, 3Fh                  ; Activar ventana de registros SCC en 9800h
                 LD      (SCC_BANK0), A
 
-                CALL    INIT_CHANNEL_WAVE
                 POP     DE                      ; DE = divisor SCC de 12 bits
 
                 ; Frecuencia SCC (12 bits): SCC_REG_FREQ + (ch * 2)
@@ -1643,6 +1696,39 @@ TEMPO_READ_ONLY:
                 RET
 
 ; ------------------------------------------------------------------------------
+; E = 8 : FUNC_FIFO_COUNT
+; Entrada: A = canal BBC (0=ruido, 1..3=AY, 4..8=SCC)
+; Salida:  A = notas en espera en la FIFO (0..128), Carry = 0 (Carry = 1 si invalido)
+; ------------------------------------------------------------------------------
+FUNC_FIFO_COUNT:
+                POP     AF                      ; Recupera A = canal BBC
+                PUSH    DE
+                PUSH    HL
+                AND     0Fh
+                OR      A
+                JR      NZ, FFC_NOT0
+                LD      A, 3                    ; Canal 0 comparte slot interno 2
+FFC_NOT0:
+                DEC     A                       ; 1..8 -> 0..7
+                CP      NUM_CHANS
+                JR      NC, FFC_ERR
+                LD      E, A
+                LD      D, 0
+                LD      HL, FIFO_COUNT
+                ADD     HL, DE
+                LD      A, (HL)
+                POP     HL
+                POP     DE
+                OR      A                       ; Carry = 0
+                RET
+FFC_ERR:
+                POP     HL
+                POP     DE
+                XOR     A
+                SCF
+                RET
+
+; ------------------------------------------------------------------------------
 ; Rutinas auxiliares PSG (AY-3-8910)
 ; ------------------------------------------------------------------------------
 WRITE_AY_REG:
@@ -1767,6 +1853,9 @@ NO_SCC_EXIT:
 
 SCC_FOUND:
                 LD      (SCC_SLOT_ID), A
+                LD      A, 3Fh
+                LD      (SCC_BANK0), A
+                CALL    INIT_ALL_SCC_WAVES      ; Carga onda cuadrada inicial en los 4 bancos
                 LD      A, (RAMAD2)
                 LD      H, 080h
                 CALL    ENASLT
@@ -1844,33 +1933,26 @@ NOT_SCC_EARLY:
                 SCF
                 RET
 
-INIT_CHANNEL_WAVE:
-                LD      A, (SND_SCC_CH)
-                CP      4                       ; Canales SCC 3 y 4 comparten onda en 9860h
-                JR      C, WAVE_CH_OK
-                LD      A, 3                    ; Evita desbordar sobre 9880h (frecuencias/vol)
-WAVE_CH_OK:
-                RLCA
-                RLCA
-                RLCA
-                RLCA
-                RLCA
-                LD      C, A
-                LD      B, 0
-                LD      HL, SCC_DATA
-                ADD     HL, BC
-
+; ------------------------------------------------------------------------------
+; INIT_ALL_SCC_WAVES: Inicializa los 4 bancos de onda SCC (9800h..987Fh) una
+; sola vez al detectar el cartucho, sin sobrescribir ondas cargadas por usuario.
+; ------------------------------------------------------------------------------
+INIT_ALL_SCC_WAVES:
+                LD      HL, SCC_DATA            ; 9800h (4 ondas x 32 bytes = 128 bytes)
+                LD      C, 4
+IAW_CH:
                 LD      B, 16
-WAVE_POS:
+IAW_POS:
                 LD      (HL), 60
                 INC     HL
-                DJNZ    WAVE_POS
-
+                DJNZ    IAW_POS
                 LD      B, 16
-WAVE_NEG:
+IAW_NEG:
                 LD      (HL), -60
                 INC     HL
-                DJNZ    WAVE_NEG
+                DJNZ    IAW_NEG
+                DEC     C
+                JR      NZ, IAW_CH
                 RET
 
 ; ------------------------------------------------------------------------------
