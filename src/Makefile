@@ -9,11 +9,14 @@ SRCSA = ./extensions/soundbios.asm mapper.asm
 SRCSB = ./extensions/grxextbios.asm ./extensions/luttables.asm ./extensions/vdpsub.asm ./extensions/vduemu.asm 
 SRCSC = ./extensions/ld.asm mapper.asm 
 SRCSD = ./extensions/ppibios.asm 
+SRCSE = ./extensions/gamebios.asm 
 
 bbcbasic.com: $(SRCS)
 	$(AS) -s -m -l -mz80 -b $(SRCS) -o$@ 
 	mv ./$@ $(BINFOLDER)
-
+game.lib: $(SRCSE)
+	$(AS) -s -m -l -mz80 -b $(SRCSE) -o$@
+	mv ./$@ $(BINFOLDER)
 ppi.lib: $(SRCSD)
 	$(AS) -s -m -l -mz80 -b $(SRCSD) -o$@
 	mv ./$@ $(BINFOLDER)
@@ -23,6 +26,7 @@ grx.lib: $(SRCSB)
 sound.lib: $(SRCSA)
 	$(AS) -s -m -l -mz80 -b $(SRCSA) -o$@
 	mv ./$@ $(BINFOLDER)
+
 #load extension cmd 
 ld.com: $(SRCSC)
 	$(AS) -s -m -l -mz80 -b $(SRCSC) -o$@

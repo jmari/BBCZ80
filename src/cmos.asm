@@ -1603,8 +1603,6 @@ PAUSE_STOP:
 ;
 KEYGET:	LD	B,(IX-12)	;SCREEN WIDTH
 	CALL	OSRDCH
-	CP	DEL
-	JR	Z,KEYDEL
 	CP	224
 	RET	NZ
 	CALL	OSRDCH
@@ -1614,6 +1612,7 @@ KEYGET:	LD	B,(IX-12)	;SCREEN WIDTH
 KEYDEL:	LD	A,BS
 	RET
 ;
+
 OSRDCH:	LD	A,(FLAGS)
 	RRA			;*EXEC ACTIVE?
 	JR	C,EXECIN
@@ -1663,6 +1662,8 @@ SCRMOD		EQU	0FCAFH		; Modo de pantalla actual (0 = MODE 0/1 texto)
 LINLEN		EQU	0F3B0H		; Ancho actual de linea en texto (40 u 80)
 TXTNAM		EQU	0F3B3H		; Direccion base Name Table en VRAM (2 bytes)
 CSRY		EQU	0F3DCH		; Fila actual del cursor (1..24)
+CHPUT		EQU	00A2H		; Salida de caracter / ESC en ROM BIOS
+
 ;
 OSKEY:	BIT	7,H			; Argumento negativo: INKEY(-n)?
 	JR	NZ,OSKEY_NEG
@@ -2067,99 +2068,43 @@ WONTGO:	DEC	L
 STOP:	LD	C,0		;STOP REPEAT
 	RET
 ;
+
 ; =============================================================================
-; EDITOR DE PANTALLA ESTILO MSX-BASIC PARA MODE 0 (40x24) Y MODE 1 (80x24)
-; Se activa al pulsar Cursor Arriba/Abajo cuando SCRMOD == 0.
-; Permite moverse libremente por el listado, sobreescribir y pulsar ENTER
-; para leer la linea fisica directamente desde la Name Table de VRAM.
+; NAVEGACION DE PANTALLA EN MODO TEXTO (SCRMOD == 0) INTEGRADA EN OSLINE
+; Mueve el cursor a la fila superior/inferior, carga esa fila desde VRAM en el
+; buffer de OSLINE (H:00) y devuelve el control a OSWAIT para editarla con el
+; editor nativo (insercion por defecto, INS/Ctrl+R, BS, DEL, RETURN).
 ; =============================================================================
 SCR_UP:
 	LD	A,(SCRMOD)
 	OR	A
 	JP	NZ,LEFT			; En modos graficos, comportamiento original
-	POP	DE			; Descartar direccion de retorno OSWAIT
 	LD	A,VT			; VDU 11 = Cursor arriba
-	JR	SCR_EDIT_GO
+	JR	SCR_LOAD_ROW
 ;
 SCR_DN:
 	LD	A,(SCRMOD)
 	OR	A
 	JP	NZ,RIGHT		; En modos graficos, comportamiento original
-	POP	DE			; Descartar direccion de retorno OSWAIT
 	LD	A,LF			; VDU 10 = Cursor abajo
 ;
-SCR_EDIT_GO:
-	CALL	OSWRCH			; Ejecutar primer movimiento de cursor
-SCR_LOOP:
-	CALL	KEYGET			; Leer siguiente tecla
-	LD	C,A
-	LD	A,(FLAGS)
-	OR	A			; Comprobar ESCAPE
-	JP	M,SCR_ABORT
-	LD	A,C
-	CP	CR			; ENTER -> capturar linea desde VRAM
-	JR	Z,SCR_ENTER
-	CP	(IX-11)			; CURSOR UP
-	JR	NZ,@SE_DN
-	LD	A,VT
-	JR	@SE_OUT
-@SE_DN:
-	CP	(IX-10)			; CURSOR DOWN
-	JR	NZ,@SE_LT
-	LD	A,LF
-	JR	@SE_OUT
-@SE_LT:
-	CP	(IX-4)			; CURSOR LEFT
-	JR	NZ,@SE_RT
-	LD	A,BS
-	JR	@SE_OUT
-@SE_RT:
-	CP	(IX-3)			; CURSOR RIGHT
-	JR	NZ,@SE_BS
-	LD	A,HT
-	JR	@SE_OUT
-@SE_BS:
-	CP	(IX-6)			; BACKSPACE / DELETE LEFT
-	JR	NZ,@SE_DEL
-	LD	A,BS
-	CALL	OSWRCH
-	LD	A,' '
-	CALL	OSWRCH
-	LD	A,BS
-	JR	@SE_OUT
-@SE_DEL:
-	CP	(IX-2)			; DELETE RIGHT (borra caracter bajo cursor)
-	JR	NZ,@SE_CHR
-	LD	A,' '
-	CALL	OSWRCH
-	LD	A,BS
-	JR	@SE_OUT
-@SE_CHR:
-	CP	' '			; Caracter imprimible (32..255)
-	JR	C,SCR_LOOP
-@SE_OUT:
-	CALL	OSWRCH
-	JR	SCR_LOOP
-;
-SCR_ABORT:
+SCR_LOAD_ROW:
+	CALL	OSWRCH			; Mover cursor a la fila destino
 	LD	A,CR
-	CALL	OSWRCH
-	LD	A,LF
-	CALL	OSWRCH
-	JP	ABORT
+	CALL	OSWRCH			; Situar cursor en columna 0
 ;
-; --- Capturar la fila actual (CSRY-1) desde VRAM (TXTNAM) en el buffer (H:00) ---
-SCR_ENTER:
-	LD	L,0			; HL = inicio del buffer destino (ACCS)
-	PUSH	HL			; Guardar inicio del buffer
-	PUSH	IX
-	PUSH	IY
+	; Ocultar cursor en ROM BIOS (ESC x 5) para que restaure el byte real en VRAM
+	LD	B,'x'
+	CALL	SCR_CUR_BIOS
+;
 	; Calcular direccion VRAM = (TXTNAM) + (CSRY - 1) * LINLEN
+	LD	L,0			; HL = inicio del buffer de OSLINE (H:00)
+	PUSH	HL			; Guardar H:00 en pila
 	LD	A,(CSRY)
 	OR	A
-	JR	Z,@SE_ROW0
+	JR	Z,@SLR_R0
 	DEC	A
-@SE_ROW0:
+@SLR_R0:
 	LD	B,A			; B = fila 0..23
 	LD	A,(LINLEN)
 	LD	E,A
@@ -2167,21 +2112,18 @@ SCR_ENTER:
 	LD	HL,(TXTNAM)		; HL = base Name Table en VRAM
 	LD	A,B
 	OR	A
-	JR	Z,@SE_ADDR_OK
-@SE_MUL:
+	JR	Z,@SLR_ADDR_OK
+@SLR_MUL:
 	ADD	HL,DE
-	DJNZ	@SE_MUL
-@SE_ADDR_OK:
-	; Leer LINLEN bytes de VRAM a la cola en buffer destino
+	DJNZ	@SLR_MUL
+@SLR_ADDR_OK:
+	POP	DE			; DE = buffer destino (H:00)
+	PUSH	DE			; Conservar H:00 en pila
 	LD	A,(LINLEN)
 	LD	B,A			; B = numero de columnas (40 u 80)
-	POP	IY
-	POP	IX
-	POP	DE			; DE = buffer destino (H:00)
-	PUSH	DE			; Conservar inicio del buffer
 	PUSH	IX
 	PUSH	IY
-@SE_RD_LP:
+@SLR_RD_LP:
 	PUSH	BC
 	PUSH	DE
 	PUSH	HL
@@ -2191,58 +2133,101 @@ SCR_ENTER:
 	POP	HL
 	POP	DE
 	POP	BC
+	CP	0FFH			; Filtro extra: nunca dejar &FF (token OSCLI)
+	JR	Z,@SLR_SPC
+	CP	' '
+	JR	NC,@SLR_PUT
+@SLR_SPC:
+	LD	A,' '
+@SLR_PUT:
 	LD	(DE),A
 	INC	HL
 	INC	DE
-	DJNZ	@SE_RD_LP
+	DJNZ	@SLR_RD_LP
 	POP	IY
 	POP	IX
-	POP	HL			; HL = inicio del buffer (L = 0)
 ;
-	; 1. Quitar espacios finales (desde el final hacia atras)
+	; Volver a mostrar el cursor en ROM BIOS (ESC y 5)
+	LD	B,'y'
+	CALL	SCR_CUR_BIOS
+;
+	POP	HL			; HL = inicio del buffer (H:00)
+;
+	; 1. Quitar espacios finales y terminar con CR
 	LD	A,(LINLEN)
 	LD	B,A
 	LD	L,A			; HL apunta justo tras el ultimo caracter
-@SE_TRIM:
+@SLR_TRIM:
 	LD	A,B
 	OR	A
-	JR	Z,@SE_TRIM_OK
+	JR	Z,@SLR_TRIM_OK
 	DEC	L
 	LD	A,(HL)
 	CP	' '
-	JR	NZ,@SE_TRIM_END
+	JR	NZ,@SLR_TRIM_END
 	DEC	B
-	JR	@SE_TRIM
-@SE_TRIM_END:
+	JR	@SLR_TRIM
+@SLR_TRIM_END:
 	INC	L
-@SE_TRIM_OK:
-	LD	(HL),CR			; Terminar linea con CR
-	LD	L,0			; Volver al inicio del buffer
+@SLR_TRIM_OK:
+	LD	(HL),CR
+	LD	L,0			; Volver al inicio del buffer (H:00)
 ;
-	; 2. Si empieza por el prompt '>' de BBC BASIC, quitarlo desplazando a la izq.
+	; 2. Si empieza por '>', quitarlo del buffer y avanzar cursor 1 col en pantalla
 	LD	A,(HL)
 	CP	'>'
-	JR	NZ,@SE_DONE
+	JR	NZ,@SLR_DONE
 	LD	D,H
 	LD	E,L
 	INC	HL
-@SE_SHIFT:
+@SLR_SHIFT:
 	LD	A,(HL)
 	LD	(DE),A
 	INC	HL
 	INC	DE
 	CP	CR
-	JR	NZ,@SE_SHIFT
+	JR	NZ,@SLR_SHIFT
+	LD	L,0			; HL = H:00
+	LD	A,HT			; VDU 9 = Cursor derecha (saltar '>' en pantalla)
+	CALL	OSWRCH
+@SLR_DONE:
+	LD	C,0			; Inhibir autorrepeticion en OSWAIT
+	RET				; Retorno directo a OSWAIT (ya en pila)
 ;
-@SE_DONE:
-	LD	A,CR
-	CALL	OSWRCH
-	LD	A,LF
-	CALL	OSWRCH
-	XOR	A
-	LD	L,A
-	LD	(EDPTR),HL
+; SCR_CUR_BIOS: Envia ESC, B ('x'=ocultar, 'y'=mostrar), '5' via CHPUT (00A2h)
+; Preserva HL, DE, IX, IY.
+SCR_CUR_BIOS:
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	PUSH	IX
+	PUSH	IY
+	LD	A,ESC
+	CALL	@SCB_CH
+	POP	IY
+	POP	IX
+	POP	BC
+	PUSH	BC
+	PUSH	IX
+	PUSH	IY
+	LD	A,B
+	CALL	@SCB_CH
+	POP	IY
+	POP	IX
+	POP	BC
+	PUSH	IX
+	PUSH	IY
+	LD	A,'5'
+	CALL	@SCB_CH
+	POP	IY
+	POP	IX
+	POP	DE
+	POP	HL
 	RET
+@SCB_CH:
+	LD	IX,CHPUT
+	LD	IY,(EXPTBL-1)
+	JP	CALSLT
 ;
 ;
 EDITST:	DEFM	"EDIT"

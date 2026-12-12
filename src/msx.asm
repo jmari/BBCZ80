@@ -2037,21 +2037,21 @@ SYS:
 	CP	TTO                 ; Token 'TO' (0B8h)?
 	JP	NZ, XEQ
 	INC	IY                  ; Saltar token 'TO'
-	LD	IX, SCRAP
+	LD	HL, SCRAP
 	LD	B, 8                ; Maximo 8 variables de retorno
 @SYS_TOLP:
+	LD	E, (HL)
+	INC	HL
+	LD	D, (HL)             ; DE = resultado 16 bits desde SCRAP
+	INC	HL
 	PUSH	BC
-	PUSH	IX
+	PUSH	HL                  ; Guardar puntero al siguiente word de SCRAP
+	PUSH	DE                  ; Guardar valor a almacenar
 	CALL	NXT
-	CALL	VAR                 ; Evaluar lvalue de variable destino
-	POP	IX
-	LD	L, (IX+0)
-	LD	H, (IX+1)           ; HL = resultado 16 bits desde SCRAP
-	INC	IX
-	INC	IX
-	PUSH	IX
-	CALL	STOREI              ; Guardar entero 16 bits en la variable
-	POP	IX
+	CALL	VAR                 ; Devuelve IX = direccion de variable, A = tipo
+	POP	HL                  ; HL = valor 16 bits a guardar (IX intacto!)
+	CALL	STOREI              ; Guardar entero 16 bits en (IX)
+	POP	HL                  ; Restaurar puntero SCRAP
 	POP	BC
 	CALL	NXT
 	CP	','
