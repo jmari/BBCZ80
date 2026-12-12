@@ -1353,7 +1353,7 @@ FUNC_DISK_LOAD_VRAM:
     OR      L
     JR      Z, @DLV_SETUP_VDP
     CALL    DISK_SKIP_BYTES
-    JR      C, @DLV_ERR_CL
+    JP      C, @DLV_ERR_CL
 
 @DLV_SETUP_VDP:
     ; Configurar puntero inicial de escritura VRAM (17 bits)
@@ -1378,6 +1378,11 @@ FUNC_DISK_LOAD_VRAM:
     SBC     HL, DE
     JR      C, @DLV_RD_REM          ; restante < 128
     LD      (DK_MAX_LEN), HL
+    LD      A, H
+    OR      L
+    JR      NZ, @DLV_RD128          ; aun quedan bytes tras este bloque
+    LD      HL, 128                 ; exactamente 128 restantes -> ultimo bloque
+    JR      @DLV_MARK_LAST
 @DLV_RD128:
     LD      HL, 128
     JR      @DLV_DO_RD
@@ -1385,6 +1390,7 @@ FUNC_DISK_LOAD_VRAM:
     ADD     HL, DE                  ; HL = restante (1..127)
     LD      DE, 0
     LD      (DK_MAX_LEN), DE
+@DLV_MARK_LAST:
     LD      A, 1
     LD      (DK_LAST_BLK), A
     JR      @DLV_DO_RD2
@@ -1392,6 +1398,7 @@ FUNC_DISK_LOAD_VRAM:
 @DLV_DO_RD:
     XOR     A
     LD      (DK_LAST_BLK), A
+
 @DLV_DO_RD2:
     ; Leer bloque en DMA_BUF (0080h en Pagina 0)
     LD      A, (DK_HANDLE)
@@ -1847,9 +1854,18 @@ DO_SPR_FLUSH_RAW:
 
     OUTI
     NOP
-    OUTI
+    NOP
+    NOP
     NOP
     OUTI
+    NOP
+    NOP
+    NOP
+    NOP
+    OUTI
+    NOP
+    NOP
+    NOP
     NOP
     OUTI
 
@@ -1897,6 +1913,7 @@ DO_SPR_FLUSH_RAW:
     LD      B, 16
 @SCT_OUT:
     OUTI
+    NOP
     JR      NZ, @SCT_OUT
 
     INC     E
