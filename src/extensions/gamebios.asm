@@ -6,7 +6,7 @@
 ;                 SYS 153, func [, arg1..arg8] [TO var1..var8]
 ;
 ; --- Bloque 1 (v1.0): VSYNC + Shadow SAT/SCT con rotacion de sprites ---
-;   E = 0  : FUNC_PRESENCE  -> Estandar EXTBIO (A=153, BC=0120h, nombre en KFUNC)
+;   E = 0  : FUNC_PRESENCE  -> Estandar EXTBIO (A=153, BC=0130h, nombre en KFUNC)
 ;   E = 1  : GAME_INIT      -> Inicializa motor, Shadow SAT/SCT y limpia sprites
 ;                              Args: [max_sprites (0=defecto)], [rot_mode (0..2)]
 ;                              Ret:  TO ver%, scrmod%, spr_count%
@@ -66,6 +66,22 @@
 ;   E = 22 : VRAM_UPLOAD    -> Copia rapida RAM -> VRAM (17 bits) con OUTI
 ;                              Args: [src_addr (0=INTERNAL_MAP_BUF)], vram_lo,
 ;                                    vram_hi (0..1), length
+;
+; --- Bloque 4 (v1.3): Paleta V9938 (Fade/Rotacion) + Split-Screen R#19 ---
+;   E = 23 : PAL_SET        -> Fija color (0..15) en PAL_BASE (R,G,B 0..7)
+;                              Args: col, r, g, b, [apply (0/1)]
+;   E = 24 : PAL_LOAD       -> Carga 32B a PAL_BASE (0=BUF+off, 1=VRAM, 2=DEF, 3=RAM)
+;                              Args: mode, arg2, arg3, [apply (0/1)]
+;   E = 25 : PAL_FADE       -> Fade en rango [first..first+count-1] (0=negro,7=norm,14=blc)
+;                              Args: target_lvl, first, count (0=16), speed (0=inmed)
+;   E = 26 : PAL_ROTATE     -> Rota ciclicamente colores en PAL_BASE (+ VDP opcional)
+;                              Args: first, count (2..16), dir (0=der,1=izq), [apply]
+;   E = 27 : SPLIT_ON       -> Activa split-screen R#19 (SCREEN 5..8, respeta sprites P1)
+;                              Args: split_y, top_pg, top_sy, bot_pg, bot_vy, flags, bot_bg
+;                              Ret:  TO st% (0=OK, 1=clamped por sprites P1, 2=modo<5)
+;   E = 28 : SPLIT_UPDATE   -> Actualiza parametros split (-1 = mantener actual)
+;                              Args: top_sy, top_pg, split_y, bot_vy -> Ret: TO st%
+;   E = 29 : SPLIT_OFF      -> Desactiva IE1, restaura VDP y desengancha H.KEYI/H.TIMI
 ; ==============================================================================
 
 ; --- Constantes del sistema MSX / BIOS / BDOS / VDP ---
@@ -84,12 +100,39 @@ ATRBAS              EQU 0F928H      ; Direccion base SAT en VRAM (16 bits bajos)
 
 VDP_DATA_PORT       EQU 98H         ; Puerto de datos VRAM
 VDP_CTRL_PORT       EQU 99H         ; Puerto de control / estado VDP
+VDP_PAL_PORT        EQU 9AH         ; Puerto de paleta VDP V9938/V9958 (MSX2)
 VDP_INDR_PORT       EQU 9BH         ; Puerto de registros indirectos VDP (MSX2)
 VDP_CMD_HMMM        EQU 0D0H        ; Comando VDP High-Speed Move VRAM->VRAM
 
 MAX_SPR_LIMIT       EQU 32          ; Maximo fisico de planos de sprites MSX
 INT_MAP_SIZE        EQU 8192        ; 8 KB de buffer interno para mapas / assets
 
+; --- Constantes BIOS / Hooks / Stub Residente Pagina 3 (Bloque 4) ---
+RG0SAV              EQU 0F3DFH      ; Copia BIOS VDP R#0 (bit 4 = IE1)
+RG2SAV              EQU 0F3E1H      ; Copia BIOS VDP R#2 (Display Page)
+RG7SAV              EQU 0F3E6H      ; Copia BIOS VDP R#7 (Backdrop)
+RG8SAV              EQU 0FFE7H      ; Copia BIOS VDP R#8 (bit 1 = SPD)
+RG23SAV             EQU 0FFF6H      ; Copia BIOS VDP R#23 (Scroll Y)
+H_KEYI              EQU 0FD9AH      ; Hook IRQ general (5 bytes)
+H_TIMI              EQU 0FD9FH      ; Hook VBlank (5 bytes)
+
+; Area residente en Pagina 3 (BUF de ROM BASIC 0F55Eh..0F65Fh, libre en DOS2;
+; no pisa KBUF 0F41Fh..0F55Ch usado por ld.com para trampolines EXTBIO)
+SPL_P3_BASE         EQU 0F560H      ; Base del bloque de control + stub (256 B disp.)
+P3_ACTIVE           EQU SPL_P3_BASE + 0
+P3_FLAGS            EQU SPL_P3_BASE + 1
+P3_SPLIT_Y          EQU SPL_P3_BASE + 2   ; Almacena (split_y - 1)
+P3_TOP_R2           EQU SPL_P3_BASE + 3
+P3_TOP_R23          EQU SPL_P3_BASE + 4
+P3_TOP_R8           EQU SPL_P3_BASE + 5
+P3_TOP_R7           EQU SPL_P3_BASE + 6
+P3_BOT_R2           EQU SPL_P3_BASE + 7
+P3_BOT_R23          EQU SPL_P3_BASE + 8
+P3_BOT_R8           EQU SPL_P3_BASE + 9
+P3_BOT_R7           EQU SPL_P3_BASE + 10
+P3_OLD_KEYI         EQU SPL_P3_BASE + 11  ; Copia 5 bytes H.KEYI original
+P3_OLD_TIMI         EQU SPL_P3_BASE + 16  ; Copia 5 bytes H.TIMI original
+P3_CODE_ORG         EQU SPL_P3_BASE + 21  ; Entrada P3_HKEYI (0F575h)
     ORG     4000H
 
 ; ==============================================================================
@@ -102,11 +145,11 @@ DEVICE_ID:
 DEVICE_NAME:
     DEFM    "BBC Game Engine", 0    ; +3..+12h (16 bytes)
 DEVICE_VERSION:
-    DEFW    0120H                   ; Version 1.2 (Bloques 1 + 2 + 3)
+    DEFW    0131H                   ; Version 1.31 (Bloques 1 + 2 + 3 + 4 fixes)
 
 ; ==============================================================================
 ; DESPACHADOR PRINCIPAL EXTBIO
-; Entrada: D = 153, E = numero de funcion (0..22), HL = SCRAP (Pagina 0)
+; Entrada: D = 153, E = numero de funcion (0..29), HL = SCRAP (Pagina 0)
 ; ==============================================================================
 EXEC_GAME_FUNCTION:
     PUSH    AF
@@ -158,6 +201,13 @@ GAME_JUMP_TABLE:
     DEFW    FUNC_DISK_LOAD_VRAM     ; E = 20 : Streaming directo Disco -> VRAM
     DEFW    FUNC_ZX0_DECOMP         ; E = 21 : Descompresor ZX0 RAM -> RAM
     DEFW    FUNC_VRAM_UPLOAD        ; E = 22 : Copia rapida RAM -> VRAM (OUTI)
+    DEFW    FUNC_PAL_SET            ; E = 23 : Fijar color RGB (0..7) en PAL_BASE
+    DEFW    FUNC_PAL_LOAD           ; E = 24 : Cargar paleta (BUF/VRAM/DEF/RAM)
+    DEFW    FUNC_PAL_FADE           ; E = 25 : Fade de paleta (0=negro,7=norm,14=blc)
+    DEFW    FUNC_PAL_ROTATE         ; E = 26 : Rotacion ciclica de rango de paleta
+    DEFW    FUNC_SPLIT_ON           ; E = 27 : Activar split-screen R#19 (P1 safe)
+    DEFW    FUNC_SPLIT_UPDATE       ; E = 28 : Actualizar parametros split (-1=igual)
+    DEFW    FUNC_SPLIT_OFF          ; E = 29 : Desactivar split y restaurar VDP/hooks
 NUM_GAME_FUNCS      EQU ($ - GAME_JUMP_TABLE) / 2
 
 ; ==============================================================================
@@ -1835,6 +1885,31 @@ DO_SPR_FLUSH_RAW:
     DI
     CALL    VDP_SET_VRAM_WR
 
+    ; Calcular Y oculto seguro frente a scroll R#23 (MSX2: 212 + R#23, evitar 216=D8h)
+    LD      A, (SCRMOD)
+    CP      4
+    JR      C, @FL_HY_MSX1
+    LD      A, (SPL_HOOKED)
+    OR      A
+    JR      Z, @FL_HY_BIOS
+    LD      A, (P3_ACTIVE)
+    OR      A
+    JR      Z, @FL_HY_BIOS
+    LD      A, (P3_TOP_R23)
+    JR      @FL_HY_ADD
+@FL_HY_BIOS:
+    LD      A, (RG23SAV)
+@FL_HY_ADD:
+    ADD     A, 212
+    CP      0D8H                    ; 216 = terminador SAT Sprite Mode 2
+    JR      NZ, @FL_HY_STORE
+    INC     A                       ; 217 = fuera de pantalla, sin cortar SAT
+    JR      @FL_HY_STORE
+@FL_HY_MSX1:
+    LD      A, (SPR_Y_HIDDEN)
+@FL_HY_STORE:
+    LD      (FL_HIDE_Y), A
+
     LD      A, (SPR_COUNT)
     LD      (FL_REM), A
     LD      A, (FL_START_IDX)
@@ -1852,22 +1927,30 @@ DO_SPR_FLUSH_RAW:
     ADD     HL, DE
     POP     DE
 
-    OUTI
+    ; Byte 0 (Y): si es SPR_Y_HIDDEN, escribir FL_HIDE_Y (inmune a R#23)
+    LD      A, (SPR_Y_HIDDEN)
+    CP      (HL)
+    LD      A, (HL)
+    JR      NZ, @SAT_Y_OUT
+    LD      A, (FL_HIDE_Y)
+@SAT_Y_OUT:
+    OUT     (C), A                  ; 12 T
+    INC     HL                      ;  6 T
+    NOP                             ;  4 T
+    NOP                             ;  4 T
+    NOP                             ;  4 T
+    NOP                             ;  4 T (>= 34 T antes del siguiente OUTI)
+    OUTI                            ; Byte 1 (X)
     NOP
     NOP
     NOP
     NOP
-    OUTI
+    OUTI                            ; Byte 2 (PAT)
     NOP
     NOP
     NOP
     NOP
-    OUTI
-    NOP
-    NOP
-    NOP
-    NOP
-    OUTI
+    OUTI                            ; Byte 3 (COL)
 
     INC     E
     LD      A, (SPR_COUNT)
@@ -2299,6 +2382,1179 @@ VDP_SET_VRAM_WR_17:
     OUT     (VDP_CTRL_PORT), A
     RET
 
+
+; ==============================================================================
+; BLOQUE 4A: MOTOR DE PALETA V9938 (E = 23..26)
+; Convencion de entrada de handlers: DE = SCRAP (Pagina 0)
+; ==============================================================================
+
+; ==============================================================================
+; E = 23 : FUNC_PAL_SET
+; Modifica un color en PAL_BASE (R,G,B 0..7) y opcionalmente lo envia al VDP.
+; Entrada (DE = SCRAP):
+;   +0..+1 : col   (0..15)
+;   +2..+3 : R     (0..7)
+;   +4..+5 : G     (0..7)
+;   +6..+7 : B     (0..7)
+;   +8..+9 : apply (0 = solo PAL_BASE, != 0 = volcar al VDP)
+; ==============================================================================
+FUNC_PAL_SET:
+    PUSH    IX
+    PUSH    DE
+    POP     IX
+
+    LD      A, (IX+0)
+    AND     0FH
+    LD      C, A                    ; C = col (0..15)
+    ADD     A, A                    ; col * 2
+    LD      E, A
+    LD      D, 0
+    LD      HL, PAL_BASE
+    ADD     HL, DE
+
+    LD      A, (IX+2)               ; R (0..7)
+    AND     07H
+    RLCA
+    RLCA
+    RLCA
+    RLCA
+    LD      B, A                    ; R << 4
+    LD      A, (IX+6)               ; B (0..7)
+    AND     07H
+    OR      B                       ; (R << 4) | B
+    LD      (HL), A
+    INC     HL
+    LD      A, (IX+4)               ; G (0..7)
+    AND     07H
+    LD      (HL), A
+
+    LD      A, (IX+8)               ; apply?
+    OR      (IX+9)
+    JR      Z, @PS_DONE
+
+    DEC     HL                      ; HL = PAL_BASE + col*2
+    LD      B, 1                    ; 1 entrada
+    LD      A, C                    ; indice inicial = col
+    CALL    PAL_FLUSH_RANGE
+
+@PS_DONE:
+    POP     IX
+    RET
+
+; ==============================================================================
+; E = 24 : FUNC_PAL_LOAD
+; Carga 32 bytes (16 colores V9938) en PAL_BASE y opcionalmente al VDP.
+; Entrada (DE = SCRAP):
+;   +0..+1 : mode  (0=INTERNAL_MAP_BUF+arg2, 1=VRAM 17-bit, 2=MSX2 def, 3=RAM)
+;   +2..+3 : arg2  (offset en buffer / vram_lo / ram_addr en P0/P2/P3)
+;   +4..+5 : arg3  (vram_hi bit 16: 0 o 1 si mode=1)
+;   +6..+7 : apply (0 = solo PAL_BASE, != 0 = volcar al VDP)
+; ==============================================================================
+FUNC_PAL_LOAD:
+    PUSH    IX
+    PUSH    DE
+    POP     IX
+
+    LD      A, (IX+0)
+    OR      A
+    JR      Z, @PL_FROM_BUF
+    DEC     A
+    JR      Z, @PL_FROM_VRAM
+    DEC     A
+    JR      Z, @PL_DEFAULT
+
+    ; mode = 3: 32 bytes desde direccion RAM directa (P0/P2/P3)
+    LD      L, (IX+2)
+    LD      H, (IX+3)
+    LD      DE, PAL_BASE
+    LD      BC, 32
+    LDIR
+    JR      @PL_MAYBE_APPLY
+
+@PL_DEFAULT:
+    ; mode = 2: paleta MSX2 estandar
+    LD      HL, PAL_MSX2_DEF
+    LD      DE, PAL_BASE
+    LD      BC, 32
+    LDIR
+    JR      @PL_MAYBE_APPLY
+
+@PL_FROM_BUF:
+    ; mode = 0: 32 bytes desde INTERNAL_MAP_BUF + offset (clamp <= 8160)
+    LD      L, (IX+2)
+    LD      H, (IX+3)
+    LD      DE, INT_MAP_SIZE - 32 + 1
+    OR      A
+    SBC     HL, DE
+    ADD     HL, DE
+    JR      C, @PL_OFF_OK
+    LD      HL, INT_MAP_SIZE - 32
+@PL_OFF_OK:
+    LD      DE, INTERNAL_MAP_BUF
+    ADD     HL, DE
+    LD      DE, PAL_BASE
+    LD      BC, 32
+    LDIR
+    JR      @PL_MAYBE_APPLY
+
+@PL_FROM_VRAM:
+    ; mode = 1: leer 32 bytes desde VRAM 17 bits (ej. &7680 en SC5)
+    LD      E, (IX+2)               ; A0..A7
+    LD      D, (IX+3)               ; A8..A15
+    LD      A, (IX+4)               ; A16 (bit 0)
+    AND     01H
+    LD      HL, PAL_BASE
+    CALL    PAL_READ_VRAM32
+
+@PL_MAYBE_APPLY:
+    LD      A, 7
+    LD      (PAL_CUR_LVL), A        ; Nivel de referencia = brillo normal (7)
+
+    LD      A, (IX+6)
+    OR      (IX+7)
+    JR      Z, @PL_DONE
+
+    LD      HL, PAL_BASE
+    XOR     A                       ; col inicial = 0
+    LD      B, 16                   ; 16 colores
+    CALL    PAL_FLUSH_RANGE
+
+@PL_DONE:
+    POP     IX
+    RET
+
+; ==============================================================================
+; E = 25 : FUNC_PAL_FADE
+; Aplica fade aditivo/sustractivo al rango [first_col..first_col+count-1].
+; Entrada (DE = SCRAP):
+;   +0..+1 : target_lvl (0=negro, 1..6=oscurecer, 7=normal, 8..14=blanco)
+;   +2..+3 : first_col  (0..15)
+;   +4..+5 : count      (1..16; 0 => 16)
+;   +6..+7 : speed      (0=inmediato; 1..255=VBlanks entre pasos)
+; ==============================================================================
+FUNC_PAL_FADE:
+    PUSH    IX
+    PUSH    DE
+    POP     IX
+
+    ; Clamp target_lvl a [0..14] (valores negativos -> 0)
+    BIT     7, (IX+1)
+    JR      Z, @PF_POS_LVL
+    XOR     A
+    JR      @PF_LVL_OK
+@PF_POS_LVL:
+    LD      A, (IX+1)
+    OR      A
+    JR      NZ, @PF_LVL_MAX
+    LD      A, (IX+0)
+    CP      15
+    JR      C, @PF_LVL_OK
+@PF_LVL_MAX:
+    LD      A, 14
+@PF_LVL_OK:
+    LD      (PF_TGT_LVL), A
+
+    ; Normalizar rango [first_col, count]
+    LD      A, (IX+2)
+    AND     0FH
+    LD      (PF_FIRST), A
+    LD      B, A
+    LD      A, (IX+4)
+    OR      A
+    JR      NZ, @PF_CNT_NZ
+    LD      A, 16
+@PF_CNT_NZ:
+    LD      C, A
+    LD      A, 16
+    SUB     B                       ; max_count = 16 - first_col
+    CP      C
+    JR      NC, @PF_CNT_OK          ; max_count >= count
+    LD      C, A                    ; clamp count
+@PF_CNT_OK:
+    LD      A, C
+    LD      (PF_COUNT), A
+
+    ; Modo inmediato (speed == 0)?
+    LD      A, (IX+6)
+    OR      A
+    JR      NZ, @PF_SMOOTH
+
+    LD      A, (PF_TGT_LVL)
+    LD      (PAL_CUR_LVL), A
+    CALL    PAL_APPLY_FADE_LVL
+    POP     IX
+    RET
+
+@PF_SMOOTH:
+    LD      (PF_SPEED), A
+    ; Si ya estamos en el nivel destino, aplicar una vez y salir
+    LD      A, (PAL_CUR_LVL)
+    LD      HL, PF_TGT_LVL
+    CP      (HL)
+    JR      NZ, @PF_STEP_LOOP
+    CALL    PAL_APPLY_FADE_LVL
+    POP     IX
+    RET
+
+@PF_STEP_LOOP:
+    LD      A, (PAL_CUR_LVL)
+    LD      HL, PF_TGT_LVL
+    CP      (HL)
+    JR      Z, @PF_DONE
+    JR      C, @PF_INC_LVL
+    DEC     A
+    JR      @PF_STORE_LVL
+@PF_INC_LVL:
+    INC     A
+@PF_STORE_LVL:
+    LD      (PAL_CUR_LVL), A
+
+    ; Esperar PF_SPEED VBlanks (EI activo: SOUND.LIB y Split siguen vivos)
+    LD      A, (PF_SPEED)
+    LD      B, A
+    CALL    WAIT_B_VBLANKS
+
+    LD      A, (PAL_CUR_LVL)
+    CALL    PAL_APPLY_FADE_LVL
+    JR      @PF_STEP_LOOP
+
+@PF_DONE:
+    POP     IX
+    RET
+
+; ==============================================================================
+; E = 26 : FUNC_PAL_ROTATE
+; Rota ciclicamente un subrango de PAL_BASE (agua, lava, neon) y opcionalmente
+; lo vuelca al VDP.
+; Entrada (DE = SCRAP):
+;   +0..+1 : first_col (0..15)
+;   +2..+3 : count     (2..16)
+;   +4..+5 : dir       (0 = derecha, != 0 = izquierda)
+;   +6..+7 : apply     (0 = solo PAL_BASE, != 0 = volcar rango al VDP)
+; ==============================================================================
+FUNC_PAL_ROTATE:
+    PUSH    IX
+    PUSH    DE
+    POP     IX
+
+    LD      A, (IX+0)
+    AND     0FH
+    LD      (PF_FIRST), A
+    LD      B, A
+
+    LD      A, (IX+2)
+    LD      C, A
+    LD      A, 16
+    SUB     B
+    CP      C
+    JR      NC, @PR_CNT_OK
+    LD      C, A
+@PR_CNT_OK:
+    LD      A, C
+    CP      2
+    JR      C, @PR_DONE             ; Necesita al menos 2 colores
+    LD      (PF_COUNT), A
+
+    ; first_ptr = PAL_BASE + first_col * 2
+    LD      A, (PF_FIRST)
+    ADD     A, A
+    LD      E, A
+    LD      D, 0
+    LD      HL, PAL_BASE
+    ADD     HL, DE
+    PUSH    HL                      ; Guardar first_ptr
+
+    ; bytes_to_move = (count - 1) * 2
+    LD      A, (PF_COUNT)
+    DEC     A
+    ADD     A, A
+    LD      C, A
+    LD      B, 0                    ; BC = (count - 1) * 2
+
+    LD      A, (IX+4)               ; dir
+    OR      (IX+5)
+    JR      NZ, @PR_LEFT
+
+    ; --- Rotacion a la derecha (dir = 0) ---
+    POP     HL                      ; HL = first_ptr
+    PUSH    HL
+    ADD     HL, BC                  ; HL = last_ptr
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)                 ; DE = ultima entrada
+    PUSH    DE                      ; Guardar ultima entrada
+
+    ; LDDR desde (last_ptr - 1) hacia (last_ptr + 1), BC bytes
+    LD      D, H
+    LD      E, L                    ; DE = last_ptr + 1
+    DEC     HL
+    DEC     HL                      ; HL = last_ptr - 1
+    LDDR
+
+    POP     DE                      ; DE = ultima entrada guardada
+    POP     HL                      ; HL = first_ptr
+    LD      (HL), E
+    INC     HL
+    LD      (HL), D
+    DEC     HL                      ; HL = first_ptr
+    JR      @PR_MAYBE_APPLY
+
+@PR_LEFT:
+    ; --- Rotacion a la izquierda (dir = 1) ---
+    POP     HL                      ; HL = first_ptr
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)                 ; DE = primera entrada
+    DEC     HL
+    PUSH    HL                      ; Guardar first_ptr
+    PUSH    DE                      ; Guardar primera entrada
+
+    ; LDIR desde (first_ptr + 2) hacia first_ptr, BC bytes
+    LD      D, H
+    LD      E, L                    ; DE = first_ptr
+    INC     HL
+    INC     HL                      ; HL = first_ptr + 2
+    LDIR                            ; Al terminar, DE = last_ptr
+
+    POP     HL                      ; HL = primera entrada guardada
+    EX      DE, HL                  ; HL = last_ptr, DE = entrada
+    LD      (HL), E
+    INC     HL
+    LD      (HL), D
+    POP     HL                      ; HL = first_ptr
+
+@PR_MAYBE_APPLY:
+    LD      A, (IX+6)
+    OR      (IX+7)
+    JR      Z, @PR_DONE
+
+    ; HL ya apunta a PAL_BASE + first_col * 2
+    LD      A, (PF_COUNT)
+    LD      B, A
+    LD      A, (PF_FIRST)
+    CALL    PAL_FLUSH_RANGE
+
+@PR_DONE:
+    POP     IX
+    RET
+
+; ------------------------------------------------------------------------------
+; Helper: PAL_APPLY_FADE_LVL
+; Entrada: A = nivel (0..14), usa PF_FIRST y PF_COUNT.
+; Genera PAL_WORK para el rango y lo vuelca al VDP (puerto 9Ah).
+; ------------------------------------------------------------------------------
+PAL_APPLY_FADE_LVL:
+    CP      7
+    JR      Z, @PAF_DIRECT
+    JR      C, @PAF_DARKEN
+
+    ; Aclarar hacia blanco: delta = lvl - 7 (1..7)
+    SUB     7
+    LD      (PF_DELTA), A
+    LD      A, 1
+    LD      (PF_MODE), A
+    JR      @PAF_COMPUTE
+
+@PAF_DARKEN:
+    ; Oscurecer hacia negro: delta = 7 - lvl (1..7)
+    LD      B, A
+    LD      A, 7
+    SUB     B
+    LD      (PF_DELTA), A
+    XOR     A
+    LD      (PF_MODE), A
+
+@PAF_COMPUTE:
+    LD      A, (PF_FIRST)
+    ADD     A, A
+    LD      C, A
+    LD      B, 0
+    LD      HL, PAL_BASE
+    ADD     HL, BC                  ; HL = PAL_BASE + first*2
+    LD      DE, PAL_WORK
+    EX      DE, HL
+    ADD     HL, BC                  ; HL = PAL_WORK + first*2
+    EX      DE, HL                  ; HL = PAL_BASE + f*2, DE = PAL_WORK + f*2
+    PUSH    DE                      ; Guardar inicio en PAL_WORK para flush
+
+    LD      A, (PF_COUNT)
+    LD      B, A
+
+@PAF_LOOP:
+    PUSH    BC
+    ; Byte 0: (R << 4) | B
+    LD      A, (HL)
+    LD      C, A
+    ; Canal R (nibble alto)
+    RRCA
+    RRCA
+    RRCA
+    RRCA
+    AND     07H
+    CALL    @PAF_COMP
+    RLCA
+    RLCA
+    RLCA
+    RLCA
+    LD      B, A                    ; R' << 4
+    ; Canal B (nibble bajo)
+    LD      A, C
+    AND     07H
+    CALL    @PAF_COMP
+    OR      B
+    LD      (DE), A
+    INC     HL
+    INC     DE
+
+    ; Byte 1: G (0..7)
+    LD      A, (HL)
+    AND     07H
+    CALL    @PAF_COMP
+    LD      (DE), A
+    INC     HL
+    INC     DE
+
+    POP     BC
+    DJNZ    @PAF_LOOP
+
+    POP     HL                      ; HL = PAL_WORK + first*2
+    LD      A, (PF_COUNT)
+    LD      B, A
+    LD      A, (PF_FIRST)
+    JP      PAL_FLUSH_RANGE
+
+@PAF_DIRECT:
+    ; Nivel 7: enviar directamente desde PAL_BASE sin calculo
+    LD      A, (PF_FIRST)
+    ADD     A, A
+    LD      E, A
+    LD      D, 0
+    LD      HL, PAL_BASE
+    ADD     HL, DE
+    LD      A, (PF_COUNT)
+    LD      B, A
+    LD      A, (PF_FIRST)
+    JP      PAL_FLUSH_RANGE
+
+; Sub-helper @PAF_COMP: A = componente (0..7). Preserva BC, DE, HL.
+@PAF_COMP:
+    PUSH    BC
+    LD      C, A                    ; C = componente (0..7)
+    LD      A, (PF_DELTA)
+    LD      B, A                    ; B = delta (1..7)
+    LD      A, (PF_MODE)
+    OR      A                       ; Z=1 -> darken, Z=0 -> brighten
+    LD      A, C                    ; No altera flags
+    JR      NZ, @PAFC_ADD
+    ; Darken: max(0, A - B)
+    SUB     B
+    JR      NC, @PAFC_RET
+    XOR     A
+    JR      @PAFC_RET
+@PAFC_ADD:
+    ; Brighten: min(7, A + B)
+    ADD     A, B
+    CP      8
+    JR      C, @PAFC_RET
+    LD      A, 7
+@PAFC_RET:
+    POP     BC
+    RET
+
+; ------------------------------------------------------------------------------
+; Helper: PAL_FLUSH_RANGE
+; Entrada: A = indice inicial (0..15), B = nro colores (1..16), HL = ptr datos
+; ------------------------------------------------------------------------------
+PAL_FLUSH_RANGE:
+    DI
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 90H                  ; R#16 = indice inicial de paleta
+    OUT     (VDP_CTRL_PORT), A
+
+    LD      C, VDP_PAL_PORT
+@PFR_LOOP:
+    OUTI                            ; Byte 0: (R<<4)|B (decrementa B)
+    INC     B                       ; Restaurar contador de colores
+    NOP
+    NOP
+    OUTI                            ; Byte 1: G (decrementa B; Z=1 si B==0)
+    JR      NZ, @PFR_LOOP
+    EI
+    RET
+
+; ------------------------------------------------------------------------------
+; Helper: PAL_READ_VRAM32
+; Entrada: DE = VRAM A0..A15, A = A16 (0/1), HL = destino RAM
+; Lee 32 bytes de VRAM con espaciado >= 41 T-states (seguro fuera de VBlank)
+; ------------------------------------------------------------------------------
+PAL_READ_VRAM32:
+    PUSH    AF
+    PUSH    DE
+    PUSH    HL
+    CALL    WAIT_VDP_READY
+    POP     HL
+    POP     DE
+    POP     AF
+
+    LD      C, A                    ; C = A16
+    DI
+
+    ; R#14 = (A16 << 2) | (D >> 6)
+    LD      A, C
+    RLCA
+    RLCA
+    AND     04H
+    LD      B, A
+    LD      A, D
+    RLCA
+    RLCA
+    AND     03H
+    OR      B
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8EH                  ; R#14
+    OUT     (VDP_CTRL_PORT), A
+
+    LD      A, E
+    OUT     (VDP_CTRL_PORT), A      ; A0..A7
+    LD      A, D
+    AND     3FH                     ; bit 6 = 0 (lectura VRAM)
+    OUT     (VDP_CTRL_PORT), A
+
+    LD      B, 32
+    NOP                             ; Margen prefetch V9938
+    NOP
+@PRV_LOOP:
+    IN      A, (VDP_DATA_PORT)      ; 11 T
+    LD      (HL), A                 ;  7 T
+    INC     HL                      ;  6 T
+    NOP                             ;  4 T
+    DJNZ    @PRV_LOOP               ; 13 T -> 41 T-states entre lecturas
+
+    ; Restaurar R#14 = 0 por limpieza
+    XOR     A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8EH
+    OUT     (VDP_CTRL_PORT), A
+    EI
+    RET
+
+; ------------------------------------------------------------------------------
+; Helper: WAIT_B_VBLANKS (B = 1..255)
+; ------------------------------------------------------------------------------
+WAIT_B_VBLANKS:
+    EI
+    LD      HL, JIFFY
+@WBV_OUTER:
+    LD      A, (HL)
+@WBV_SPIN:
+    HALT
+    CP      (HL)
+    JR      Z, @WBV_SPIN
+    DJNZ    @WBV_OUTER
+    RET
+
+; ==============================================================================
+; BLOQUE 4B: SPLIT-SCREEN POR INTERRUPCION DE LINEA R#19 (E = 27..29)
+; Respeta integramente las tablas de sprites en Pagina 1 de GRX.LIB v2.6:
+;   - Nunca modifica R#5, R#6 ni R#11.
+;   - Guarda automatica SPL_CLAMP_P1: SC5/6 <= linea 231, SC7/8 <= linea 239.
+;   - Stub autocontenido en Pagina 3 (0F560h..0F65Fh), sin tocar KBUF de ld.com.
+;   - Siempre restaura R#15 = 0 y nunca lee S#0 en H.KEYI.
+; ==============================================================================
+
+; ==============================================================================
+; E = 27 : FUNC_SPLIT_ON
+; Entrada (DE = SCRAP):
+;   +0..+1 : split_y      (8..203)
+;   +2..+3 : top_page     (0..3 en SC5/6, 0..1 en SC7/8)
+;   +4..+5 : top_scroll_y (0..255)
+;   +6..+7 : bot_page     (0..3 en SC5/6, 0..1 en SC7/8)
+;   +8..+9 : bot_vram_y   (0..255)
+;  +10..+11: flags        (bit0=ocultar sprites abajo, bit1=bot_bg, bit2=sin guarda P1)
+;  +12..+13: bot_bg_color (valor R#7 si flags bit 1 = 1)
+; Salida (SCRAP+0, TO st%):
+;   0 = OK, 1 = bot_vram_y recortado por sprites P1, 2 = modo < SCREEN 5
+; ==============================================================================
+FUNC_SPLIT_ON:
+    PUSH    IX
+    PUSH    DE
+    POP     IX
+
+    ; Solo valido en modos bitmap MSX2 (SCREEN 5..8)
+    LD      A, (SCRMOD)
+    CP      5
+    JR      NC, @SO_MODE_OK
+    LD      (IX+0), 2
+    LD      (IX+1), 0
+    POP     IX
+    RET
+
+@SO_MODE_OK:
+    ; 1. Clamp split_y a [8..203]
+    LD      A, (IX+0)
+    CP      8
+    JR      NC, @SO_Y_LO_OK
+    LD      A, 8
+@SO_Y_LO_OK:
+    CP      204
+    JR      C, @SO_Y_HI_OK
+    LD      A, 203
+@SO_Y_HI_OK:
+    LD      (SPL_CUR_Y), A
+
+    ; 2. Validar paginas segun SCRMOD (SC5/6 -> 0..3; SC7/8 -> 0..1)
+    LD      A, (SCRMOD)
+    CP      7
+    LD      C, 03H
+    JR      C, @SO_PGMASK
+    LD      C, 01H
+@SO_PGMASK:
+    LD      A, (IX+2)               ; top_page
+    AND     C
+    LD      (SPL_CUR_TOP_PG), A
+    LD      A, (IX+6)               ; bot_page
+    AND     C
+    LD      (SPL_CUR_BOT_PG), A
+
+    LD      A, (IX+4)               ; top_scroll_y
+    LD      (SPL_CUR_TOP_SY), A
+    LD      A, (IX+10)              ; flags
+    LD      (SPL_CUR_FLAGS), A
+    LD      A, (IX+12)              ; bot_bg_color
+    LD      (SPL_CUR_BOT_BG), A
+
+    ; 3. Aplicar guarda de tablas de sprites en Pagina 1 de GRX.LIB
+    LD      A, (IX+8)               ; bot_vram_y solicitado
+    LD      (SPL_CUR_BOT_VY), A
+    CALL    SPL_CLAMP_P1            ; A = bot_vy seguro, D = status (0/1)
+    LD      (SPL_CUR_BOT_VY), A
+    LD      (IX+0), D               ; Devolver status en SCRAP+0
+    LD      (IX+1), 0
+
+    ; 4. Instalar stub en Pagina 3 (idempotente: solo si SPL_HOOKED == 0)
+    DI
+    LD      A, (SPL_HOOKED)
+    OR      A
+    JR      NZ, @SO_WRITE_PARAMS
+
+    ; Copiar codigo ISR a Pagina 3 (P3_CODE_ORG)
+    LD      HL, SPL_HKEYI_SRC
+    LD      DE, P3_CODE_ORG
+    LD      BC, SPL_STUB_END - SPL_HKEYI_SRC
+    LDIR
+
+    ; Guardar hooks originales (5 bytes cada uno)
+    LD      HL, H_KEYI
+    LD      DE, P3_OLD_KEYI
+    LD      BC, 5
+    LDIR
+    LD      HL, H_TIMI
+    LD      DE, P3_OLD_TIMI
+    LD      BC, 5
+    LDIR
+
+    ; Inicializar P3_ACTIVE = 0 antes de parchear los hooks
+    XOR     A
+    LD      (P3_ACTIVE), A
+
+    ; Instalar JP P3_CODE_ORG en H.KEYI (FD9Ah)
+    LD      A, 0C3H
+    LD      (H_KEYI), A
+    LD      HL, P3_CODE_ORG
+    LD      (H_KEYI + 1), HL
+
+    ; Instalar JP P3_HTIMI_AD en H.TIMI (FD9Fh)
+    LD      (H_TIMI), A
+    LD      HL, P3_HTIMI_AD
+    LD      (H_TIMI + 1), HL
+
+    LD      A, 1
+    LD      (SPL_HOOKED), A
+
+@SO_WRITE_PARAMS:
+    CALL    SPL_SYNC_P3_BLOCK
+
+    ; Limpiar posible FH pendiente leyendo S#1 y restaurar R#15 = 0
+    LD      A, 1
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8FH
+    OUT     (VDP_CTRL_PORT), A
+    IN      A, (VDP_CTRL_PORT)
+    XOR     A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8FH
+    OUT     (VDP_CTRL_PORT), A
+
+    ; Programar R#19 inicial = (split_y - 1 + top_sy) & FFh
+    LD      A, (P3_SPLIT_Y)
+    LD      HL, P3_TOP_R23
+    ADD     A, (HL)
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 93H                  ; R#19
+    OUT     (VDP_CTRL_PORT), A
+
+    ; Activar IE1 (bit 4) en RG0SAV y VDP R#0
+    LD      A, (RG0SAV)
+    OR      10H
+    LD      (RG0SAV), A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 80H                  ; R#0
+    OUT     (VDP_CTRL_PORT), A
+
+    LD      A, 1
+    LD      (P3_ACTIVE), A
+    EI
+
+    POP     IX
+    RET
+
+; ==============================================================================
+; E = 28 : FUNC_SPLIT_UPDATE
+; Actualizacion atomica por fotograma (-1 / &FFFF mantiene el valor actual).
+; Entrada (DE = SCRAP):
+;   +0..+1 : top_scroll_y (-1 mantener)
+;   +2..+3 : top_page     (-1 mantener)
+;   +4..+5 : split_y      (-1 mantener)
+;   +6..+7 : bot_vram_y   (-1 mantener)
+; Salida (SCRAP+0, TO st%): 0 = OK, 1 = bot_vram_y recortado por sprites P1
+; ==============================================================================
+FUNC_SPLIT_UPDATE:
+    PUSH    IX
+    PUSH    DE
+    POP     IX
+
+    ; arg1: top_scroll_y
+    LD      A, (IX+1)
+    INC     A                       ; FFh -> 0 (valor -1)
+    JR      Z, @SU_CHK_PG
+    LD      A, (IX+0)
+    LD      (SPL_CUR_TOP_SY), A
+
+@SU_CHK_PG:
+    ; arg2: top_page
+    LD      A, (IX+3)
+    INC     A
+    JR      Z, @SU_CHK_Y
+    LD      A, (SCRMOD)
+    CP      7
+    LD      C, 03H
+    JR      C, @SU_PGM
+    LD      C, 01H
+@SU_PGM:
+    LD      A, (IX+2)
+    AND     C
+    LD      (SPL_CUR_TOP_PG), A
+
+@SU_CHK_Y:
+    ; arg3: split_y
+    LD      A, (IX+5)
+    INC     A
+    JR      Z, @SU_CHK_BVY
+    LD      A, (IX+4)
+    CP      8
+    JR      NC, @SU_Y_LO
+    LD      A, 8
+@SU_Y_LO:
+    CP      204
+    JR      C, @SU_Y_HI
+    LD      A, 203
+@SU_Y_HI:
+    LD      (SPL_CUR_Y), A
+
+@SU_CHK_BVY:
+    ; arg4: bot_vram_y
+    LD      A, (IX+7)
+    INC     A
+    JR      Z, @SU_RECLAMP
+    LD      A, (IX+6)
+    LD      (SPL_CUR_BOT_VY), A
+
+@SU_RECLAMP:
+    ; Revalidar siempre contra sprites de Pagina 1 (por si cambio split_y)
+    LD      A, (SPL_CUR_BOT_VY)
+    CALL    SPL_CLAMP_P1
+    LD      (SPL_CUR_BOT_VY), A
+    LD      (IX+0), D
+    LD      (IX+1), 0
+
+    ; Volcado atomico al bloque de control de Pagina 3
+    DI
+    CALL    SPL_SYNC_P3_BLOCK
+    EI
+
+    POP     IX
+    RET
+
+; ==============================================================================
+; E = 29 : FUNC_SPLIT_OFF
+; Desactiva IE1, limpia FH, restaura R#15=0/R#2/R#23/R#8/R#7 y desengancha hooks
+; ==============================================================================
+FUNC_SPLIT_OFF:
+    DI
+    ; 1. Detener ejecucion en los stubs de Pagina 3
+    LD      A, (SPL_HOOKED)
+    OR      A
+    JR      Z, @SOFF_VDP
+    XOR     A
+    LD      (P3_ACTIVE), A
+
+@SOFF_VDP:
+    ; 2. Desactivar IE1 (bit 4) en RG0SAV y R#0
+    LD      A, (RG0SAV)
+    AND     0EFH
+    LD      (RG0SAV), A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 80H                  ; R#0
+    OUT     (VDP_CTRL_PORT), A
+
+    ; 3. Limpiar posible FH pendiente y garantizar R#15 = 0
+    LD      A, 1
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8FH
+    OUT     (VDP_CTRL_PORT), A
+    IN      A, (VDP_CTRL_PORT)
+    XOR     A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8FH
+    OUT     (VDP_CTRL_PORT), A
+
+    ; 4. Restaurar R#2, R#23=0, R#8, R#7 desde copias BIOS (R#5/6/11 intactos)
+    LD      A, (RG2SAV)
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 82H                  ; R#2
+    OUT     (VDP_CTRL_PORT), A
+
+    XOR     A
+    LD      (RG23SAV), A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 97H                  ; R#23 = 0
+    OUT     (VDP_CTRL_PORT), A
+
+    LD      A, (RG8SAV)
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 88H                  ; R#8
+    OUT     (VDP_CTRL_PORT), A
+
+    LD      A, (RG7SAV)
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 87H                  ; R#7
+    OUT     (VDP_CTRL_PORT), A
+
+    ; 5. Desenganchar solo si H.KEYI y H.TIMI siguen apuntando a nuestro stub
+    LD      A, (SPL_HOOKED)
+    OR      A
+    JR      Z, @SOFF_DONE
+
+    LD      A, (H_KEYI)
+    CP      0C3H
+    JR      NZ, @SOFF_DONE
+    LD      HL, (H_KEYI + 1)
+    LD      DE, P3_CODE_ORG
+    OR      A
+    SBC     HL, DE
+    JR      NZ, @SOFF_DONE
+
+    LD      A, (H_TIMI)
+    CP      0C3H
+    JR      NZ, @SOFF_DONE
+    LD      HL, (H_TIMI + 1)
+    LD      DE, P3_HTIMI_AD
+    OR      A
+    SBC     HL, DE
+    JR      NZ, @SOFF_DONE
+
+    ; Restaurar hooks originales
+    LD      HL, P3_OLD_KEYI
+    LD      DE, H_KEYI
+    LD      BC, 5
+    LDIR
+    LD      HL, P3_OLD_TIMI
+    LD      DE, H_TIMI
+    LD      BC, 5
+    LDIR
+    XOR     A
+    LD      (SPL_HOOKED), A
+
+@SOFF_DONE:
+    EI
+    RET
+
+; ------------------------------------------------------------------------------
+; Helper: SPL_CLAMP_P1
+; Protege las tablas de sprites de GRX.LIB v2.6 al final de Pagina 1:
+;   SCREEN 5/6: SCT=F400h (linea 232), SAT=F600h, SPT=F800h..FFFFh
+;   SCREEN 7/8: SPT=1F000h (linea 240), SCT=1F800h, SAT=1FA00h
+; Entrada: A = bot_vram_y solicitado
+; Salida:  A = bot_vram_y seguro, D = 0 (OK) o 1 (recortado)
+; ------------------------------------------------------------------------------
+SPL_CLAMP_P1:
+    LD      H, A                    ; H = bot_vram_y solicitado
+    LD      D, 0                    ; status = 0 (OK)
+
+    LD      A, (SPL_CUR_BOT_PG)
+    CP      1
+    JR      NZ, @SCLP_OK            ; Solo Pagina 1 aloja sprites de GRX.LIB
+
+    LD      A, (SPL_CUR_FLAGS)
+    BIT     2, A                    ; ALLOW_P1_UNSAFE?
+    JR      NZ, @SCLP_OK
+
+    ; max_safe_y = 232 (SC5/6) o 240 (SC7/8)
+    LD      A, (SCRMOD)
+    CP      7
+    LD      E, 232
+    JR      C, @SCLP_GOT_MAX
+    LD      E, 240
+@SCLP_GOT_MAX:
+    ; bot_height = 212 - split_y (9..204)
+    LD      A, (SPL_CUR_Y)
+    LD      B, A
+    LD      A, 212
+    SUB     B
+    LD      L, A
+
+    ; max_start = max_safe_y - bot_height (28..231, sin underflow)
+    LD      A, E
+    SUB     L                       ; A = max_start
+    CP      H                       ; max_start - bot_vram_y
+    JR      NC, @SCLP_OK            ; bot_vram_y <= max_start -> seguro
+
+    ; Excede zona segura: recortar a max_start (ya esta en A)
+    LD      D, 1                    ; status = 1 (clamped)
+    RET
+
+@SCLP_OK:
+    LD      A, H
+    RET
+
+; ------------------------------------------------------------------------------
+; Helper: SPL_SYNC_P3_BLOCK (llamar siempre bajo DI)
+; Traduce parametros de GAME.LIB al bloque de control residente en Pagina 3
+; ------------------------------------------------------------------------------
+SPL_SYNC_P3_BLOCK:
+    LD      A, (SPL_CUR_FLAGS)
+    LD      (P3_FLAGS), A
+
+    ; P3_SPLIT_Y = split_y - 1 (disparo en linea previa para latch en H-Blank)
+    LD      A, (SPL_CUR_Y)
+    DEC     A
+    LD      (P3_SPLIT_Y), A
+
+    ; P3_TOP_R2 = (top_page << 5) | 1Fh
+    LD      A, (SPL_CUR_TOP_PG)
+    CALL    @SSP_MAKE_R2
+    LD      (P3_TOP_R2), A
+
+    LD      A, (SPL_CUR_TOP_SY)
+    LD      (P3_TOP_R23), A
+
+    ; P3_BOT_R2 = (bot_page << 5) | 1Fh
+    LD      A, (SPL_CUR_BOT_PG)
+    CALL    @SSP_MAKE_R2
+    LD      (P3_BOT_R2), A
+
+    ; P3_BOT_R23 = (bot_vram_y - split_y) & FFh
+    LD      A, (SPL_CUR_Y)
+    LD      B, A
+    LD      A, (SPL_CUR_BOT_VY)
+    SUB     B
+    LD      (P3_BOT_R23), A
+
+    ; P3_TOP_R8 / P3_BOT_R8 preservando todos los bits de RG8SAV
+    LD      A, (RG8SAV)
+    LD      (P3_TOP_R8), A
+    LD      B, A
+    LD      A, (SPL_CUR_FLAGS)
+    BIT     0, A                    ; HIDE_SPR_BOT?
+    LD      A, B
+    JR      Z, @SSP_ST_R8
+    OR      02H                     ; bit 1 (SPD) = 1 -> ocultar sprites abajo
+@SSP_ST_R8:
+    LD      (P3_BOT_R8), A
+
+    ; Colores de fondo/borde opcionales (R#7)
+    LD      A, (RG7SAV)
+    LD      (P3_TOP_R7), A
+    LD      A, (SPL_CUR_BOT_BG)
+    LD      (P3_BOT_R7), A
+    RET
+
+@SSP_MAKE_R2:
+    ; Entrada: A = pagina (0..3) -> Salida: A = (page << 5) | 1Fh
+    RRCA
+    RRCA
+    RRCA                            ; bits 1..0 -> bits 6..5
+    AND     60H
+    OR      1FH
+    RET
+
+; ==============================================================================
+; STUB ISR RESIDENTE EN PAGINA 3 (COPIADO A P3_CODE_ORG = 0F575h)
+; 100% independiente de posicion: solo JR/DJNZ y direcciones absolutas P3_*.
+; ==============================================================================
+SPL_HKEYI_SRC:
+    LD      A, (P3_ACTIVE)
+    OR      A
+    JP      Z, P3_OLD_KEYI
+
+    ; Comprobar S#1 bit 0 (FH) sin tocar jamas S#0
+    LD      A, 1
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8FH                  ; R#15 = 1
+    OUT     (VDP_CTRL_PORT), A
+    IN      A, (VDP_CTRL_PORT)      ; Lee S#1 y limpia FH si estaba activo
+    LD      B, A
+
+    ; Restaurar R#15 = 0 inmediatamente (invariante BIOS MSX)
+    XOR     A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8FH                  ; R#15 = 0
+    OUT     (VDP_CTRL_PORT), A
+
+    BIT     0, B                    ; Interrupcion de linea R#19?
+    JP      Z, P3_OLD_KEYI          ; No -> encadenar normalmente
+
+    ; Si el usuario salio a MODE 0..4 sin SPLIT_OFF, autodesactivar limpiamente
+    LD      A, (SCRMOD)
+    CP      5
+    JR      C, @P3_KILL_KEYI
+
+    ; Esperar Horizontal Retrace (S#2 bit 5 = HR) para latch limpio Z80/R800
+    LD      A, 2
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8FH                  ; R#15 = 2 (S#2)
+    OUT     (VDP_CTRL_PORT), A
+    LD      B, 64                   ; Timeout de seguridad
+@P3_WAIT_HR:
+    IN      A, (VDP_CTRL_PORT)
+    AND     20H                     ; bit 5 = HR
+    JR      NZ, @P3_LATCH_BOT
+    DJNZ    @P3_WAIT_HR
+
+@P3_LATCH_BOT:
+    ; Restaurar R#15 = 0 de nuevo antes de escribir registros
+    XOR     A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8FH
+    OUT     (VDP_CTRL_PORT), A
+
+    ; Conmutar a zona inferior (sin tocar R#5, R#6 ni R#11)
+    LD      HL, P3_BOT_R2
+    LD      C, VDP_CTRL_PORT
+
+    LD      A, (HL)                 ; P3_BOT_R2
+    OUT     (C), A
+    LD      A, 82H                  ; R#2
+    OUT     (C), A
+    INC     HL
+
+    LD      A, (HL)                 ; P3_BOT_R23
+    LD      B, A                    ; Guardar BOT_R23 para aparcar R#19
+    OUT     (C), A
+    LD      A, 97H                  ; R#23
+    OUT     (C), A
+    INC     HL
+
+    LD      A, (HL)                 ; P3_BOT_R8
+    OUT     (C), A
+    LD      A, 88H                  ; R#8
+    OUT     (C), A
+    INC     HL
+
+    LD      A, (P3_FLAGS)
+    BIT     1, A                    ; Cambiar R#7 en zona inferior?
+    JR      Z, @P3_PARK_R19
+    LD      A, (HL)                 ; P3_BOT_R7
+    OUT     (C), A
+    LD      A, 87H                  ; R#7
+    OUT     (C), A
+
+@P3_PARK_R19:
+    ; Aparcar R#19 en linea 230 (VBlank) respecto a BOT_R23 para evitar
+    ; un segundo disparo de R#19 dentro del HUD cuando top_sy = 81..116
+    LD      A, B
+    ADD     A, 230
+    OUT     (C), A
+    LD      A, 93H                  ; R#19
+    OUT     (C), A
+    RET                             ; Vuelve a BIOS 0038h (S#0 intacto)
+
+@P3_KILL_KEYI:
+    XOR     A
+    LD      (P3_ACTIVE), A
+    LD      A, (RG0SAV)
+    AND     0EFH
+    LD      (RG0SAV), A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 80H                  ; R#0: IE1 = 0
+    OUT     (VDP_CTRL_PORT), A
+    RET
+
+; --- Hook VBlank (H.TIMI) residente en Pagina 3 ---
+SPL_HTIMI_SRC:
+    LD      A, (P3_ACTIVE)
+    OR      A
+    JP      Z, P3_OLD_TIMI
+
+    ; Proteccion automatica: si SCRMOD < 5 (ej. MODE 0), desactivar split
+    LD      A, (SCRMOD)
+    CP      5
+    JR      NC, @P3_TIMI_GO
+    XOR     A
+    LD      (P3_ACTIVE), A
+    LD      A, (RG0SAV)
+    AND     0EFH
+    LD      (RG0SAV), A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 80H                  ; R#0: IE1 = 0
+    OUT     (VDP_CTRL_PORT), A
+    JP      P3_OLD_TIMI
+
+@P3_TIMI_GO:
+    ; Restaurar zona superior al inicio de cada cuadro
+    LD      HL, P3_TOP_R2
+    LD      C, VDP_CTRL_PORT
+
+    LD      A, (HL)                 ; P3_TOP_R2
+    OUT     (C), A
+    LD      A, 82H                  ; R#2
+    OUT     (C), A
+    INC     HL
+
+    LD      A, (HL)                 ; P3_TOP_R23
+    LD      B, A                    ; B = TOP_R23 para compensar R#19
+    OUT     (C), A
+    LD      A, 97H                  ; R#23
+    OUT     (C), A
+    INC     HL
+
+    LD      A, (HL)                 ; P3_TOP_R8
+    OUT     (C), A
+    LD      A, 88H                  ; R#8
+    OUT     (C), A
+    INC     HL
+
+    LD      A, (P3_FLAGS)
+    BIT     1, A
+    JR      Z, @P3_UPD_R19
+    LD      A, (HL)                 ; P3_TOP_R7
+    OUT     (C), A
+    LD      A, 87H                  ; R#7
+    OUT     (C), A
+
+@P3_UPD_R19:
+    ; R#19 = ((split_y - 1) + TOP_R23) & FFh
+    LD      A, (P3_SPLIT_Y)
+    ADD     A, B
+    OUT     (C), A
+    LD      A, 93H                  ; R#19
+    OUT     (C), A
+
+    JP      P3_OLD_TIMI             ; Encadena con AUDIO_ISR_P0 (SOUND.LIB) y BIOS
+SPL_STUB_END:
+
+P3_HTIMI_AD         EQU P3_CODE_ORG + (SPL_HTIMI_SRC - SPL_HKEYI_SRC)
+
 ; ==============================================================================
 ; VARIABLES Y BUFFERS EN RAM DEL DRIVER (PAGINA 1)
 ; ==============================================================================
@@ -2312,6 +3568,7 @@ SPR_Y_HIDDEN:       DEFB 212
 SPR_VRAM_A16:       DEFB 0
 FL_START_IDX:       DEFB 0
 FL_REM:             DEFB 0
+FL_HIDE_Y:          DEFB 212
 LAST_JIFFY:         DEFW 0
 
 ; --- Bloque 2: Tilemap y Blitter HMMM ---
@@ -2369,6 +3626,40 @@ DK_TOTAL:           DEFW 0
 DK_DST_PTR:         DEFW 0
 DK_REM_LEN:         DEFW 0
 DK_ZX0_SRC:         DEFW 0
+
+
+; --- Bloque 4: Paleta V9938 y Split-Screen R#19 ---
+PAL_CUR_LVL:        DEFB 7
+PF_TGT_LVL:         DEFB 7
+PF_FIRST:           DEFB 0
+PF_COUNT:           DEFB 16
+PF_SPEED:           DEFB 0
+PF_DELTA:           DEFB 0
+PF_MODE:            DEFB 0
+
+SPL_HOOKED:         DEFB 0
+SPL_CUR_Y:          DEFB 176
+SPL_CUR_TOP_PG:     DEFB 0
+SPL_CUR_TOP_SY:     DEFB 0
+SPL_CUR_BOT_PG:     DEFB 1
+SPL_CUR_BOT_VY:     DEFB 0
+SPL_CUR_FLAGS:      DEFB 0
+SPL_CUR_BOT_BG:     DEFB 0
+
+; Paleta MSX2 estandar (16 entradas x 2 bytes: (R<<4)|B, G)
+PAL_MSX2_DEF:
+    DEFB    00H, 00H, 00H, 00H, 11H, 06H, 33H, 07H
+    DEFB    17H, 01H, 27H, 03H, 51H, 01H, 27H, 06H
+    DEFB    71H, 01H, 73H, 03H, 61H, 06H, 64H, 06H
+    DEFB    11H, 04H, 65H, 02H, 55H, 05H, 77H, 07H
+
+PAL_BASE:
+    DEFB    00H, 00H, 00H, 00H, 11H, 06H, 33H, 07H
+    DEFB    17H, 01H, 27H, 03H, 51H, 01H, 27H, 06H
+    DEFB    71H, 01H, 73H, 03H, 61H, 06H, 64H, 06H
+    DEFB    11H, 04H, 65H, 02H, 55H, 05H, 77H, 07H
+
+PAL_WORK:           DEFS 32
 
 ; --- Tablas sombra de sprites (Pagina 1) ---
 SHADOW_SAT:         DEFS 128        ; 32 sprites x 4 bytes
