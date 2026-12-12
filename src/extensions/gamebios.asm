@@ -6,7 +6,7 @@
 ;                 SYS 153, func [, arg1..arg8] [TO var1..var8]
 ;
 ; --- Bloque 1 (v1.0): VSYNC + Shadow SAT/SCT con rotacion de sprites ---
-;   E = 0  : FUNC_PRESENCE  -> Estandar EXTBIO (A=153, BC=0130h, nombre en KFUNC)
+;   E = 0  : FUNC_PRESENCE  -> Estandar EXTBIO (A=153, BC=0133h, nombre en KFUNC)
 ;   E = 1  : GAME_INIT      -> Inicializa motor, Shadow SAT/SCT y limpia sprites
 ;                              Args: [max_sprites (0=defecto)], [rot_mode (0..2)]
 ;                              Ret:  TO ver%, scrmod%, spr_count%
@@ -82,6 +82,8 @@
 ;   E = 28 : SPLIT_UPDATE   -> Actualiza parametros split (-1 = mantener actual)
 ;                              Args: top_sy, top_pg, split_y, bot_vy -> Ret: TO st%
 ;   E = 29 : SPLIT_OFF      -> Desactiva IE1, restaura VDP y desengancha H.KEYI/H.TIMI
+;   E = 30 : SET_ADJUST     -> Ajuste fino VDP R#18 (dx, [dy]: -8..+7 o 0..15)
+;                              Compatible con Split-Screen (HUD inferior fijo)
 ; ==============================================================================
 
 ; --- Constantes del sistema MSX / BIOS / BDOS / VDP ---
@@ -112,6 +114,7 @@ RG0SAV              EQU 0F3DFH      ; Copia BIOS VDP R#0 (bit 4 = IE1)
 RG2SAV              EQU 0F3E1H      ; Copia BIOS VDP R#2 (Display Page)
 RG7SAV              EQU 0F3E6H      ; Copia BIOS VDP R#7 (Backdrop)
 RG8SAV              EQU 0FFE7H      ; Copia BIOS VDP R#8 (bit 1 = SPD)
+RG18SAV             EQU 0FFF1H      ; Copia BIOS VDP R#18 (Ajuste H/V)
 RG23SAV             EQU 0FFF6H      ; Copia BIOS VDP R#23 (Scroll Y)
 H_KEYI              EQU 0FD9AH      ; Hook IRQ general (5 bytes)
 H_TIMI              EQU 0FD9FH      ; Hook VBlank (5 bytes)
@@ -125,14 +128,16 @@ P3_SPLIT_Y          EQU SPL_P3_BASE + 2   ; Almacena (split_y - 1)
 P3_TOP_R2           EQU SPL_P3_BASE + 3
 P3_TOP_R23          EQU SPL_P3_BASE + 4
 P3_TOP_R8           EQU SPL_P3_BASE + 5
-P3_TOP_R7           EQU SPL_P3_BASE + 6
-P3_BOT_R2           EQU SPL_P3_BASE + 7
-P3_BOT_R23          EQU SPL_P3_BASE + 8
-P3_BOT_R8           EQU SPL_P3_BASE + 9
-P3_BOT_R7           EQU SPL_P3_BASE + 10
-P3_OLD_KEYI         EQU SPL_P3_BASE + 11  ; Copia 5 bytes H.KEYI original
-P3_OLD_TIMI         EQU SPL_P3_BASE + 16  ; Copia 5 bytes H.TIMI original
-P3_CODE_ORG         EQU SPL_P3_BASE + 21  ; Entrada P3_HKEYI (0F575h)
+P3_TOP_R18          EQU SPL_P3_BASE + 6   ; R#18 zona superior (scroll H)
+P3_TOP_R7           EQU SPL_P3_BASE + 7
+P3_BOT_R2           EQU SPL_P3_BASE + 8
+P3_BOT_R23          EQU SPL_P3_BASE + 9
+P3_BOT_R8           EQU SPL_P3_BASE + 10
+P3_BOT_R18          EQU SPL_P3_BASE + 11  ; R#18 zona inferior (HUD fijo)
+P3_BOT_R7           EQU SPL_P3_BASE + 12
+P3_OLD_KEYI         EQU SPL_P3_BASE + 13  ; Copia 5 bytes H.KEYI original
+P3_OLD_TIMI         EQU SPL_P3_BASE + 18  ; Copia 5 bytes H.TIMI original
+P3_CODE_ORG         EQU SPL_P3_BASE + 23  ; Entrada P3_HKEYI (0F577h)
     ORG     4000H
 
 ; ==============================================================================
@@ -145,11 +150,11 @@ DEVICE_ID:
 DEVICE_NAME:
     DEFM    "BBC Game Engine", 0    ; +3..+12h (16 bytes)
 DEVICE_VERSION:
-    DEFW    0131H                   ; Version 1.31 (Bloques 1 + 2 + 3 + 4 fixes)
+    DEFW    0133H                   ; Version 1.33 (Bloques 1..4 + IE1-gated Split)
 
 ; ==============================================================================
 ; DESPACHADOR PRINCIPAL EXTBIO
-; Entrada: D = 153, E = numero de funcion (0..29), HL = SCRAP (Pagina 0)
+; Entrada: D = 153, E = numero de funcion (0..30), HL = SCRAP (Pagina 0)
 ; ==============================================================================
 EXEC_GAME_FUNCTION:
     PUSH    AF
@@ -208,6 +213,7 @@ GAME_JUMP_TABLE:
     DEFW    FUNC_SPLIT_ON           ; E = 27 : Activar split-screen R#19 (P1 safe)
     DEFW    FUNC_SPLIT_UPDATE       ; E = 28 : Actualizar parametros split (-1=igual)
     DEFW    FUNC_SPLIT_OFF          ; E = 29 : Desactivar split y restaurar VDP/hooks
+    DEFW    FUNC_SET_ADJUST         ; E = 30 : Ajuste fino VDP R#18 (scroll H/V)
 NUM_GAME_FUNCS      EQU ($ - GAME_JUMP_TABLE) / 2
 
 ; ==============================================================================
@@ -267,6 +273,10 @@ FUNC_GAME_INIT:
 
     LD      HL, (JIFFY)
     LD      (LAST_JIFFY), HL
+
+    ; Sincronizar ajuste R#18 por defecto con RG18SAV
+    LD      A, (RG18SAV)
+    LD      (SPL_CUR_R18), A
 
     ; Por defecto apuntar MAP_ADDR al buffer interno de 8 KB
     LD      HL, INTERNAL_MAP_BUF
@@ -3240,6 +3250,12 @@ FUNC_SPLIT_OFF:
     LD      A, 87H                  ; R#7
     OUT     (VDP_CTRL_PORT), A
 
+    LD      A, (RG18SAV)
+    LD      (SPL_CUR_R18), A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 92H                  ; R#18 = RG18SAV
+    OUT     (VDP_CTRL_PORT), A
+
     ; 5. Desenganchar solo si H.KEYI y H.TIMI siguen apuntando a nuestro stub
     LD      A, (SPL_HOOKED)
     OR      A
@@ -3276,6 +3292,65 @@ FUNC_SPLIT_OFF:
     LD      (SPL_HOOKED), A
 
 @SOFF_DONE:
+    EI
+    RET
+
+
+; ==============================================================================
+; E = 30 : FUNC_SET_ADJUST
+; Configura el registro de ajuste VDP R#18 (scroll horizontal/vertical fino).
+; Entrada (DE = SCRAP):
+;   +0..+1 : dx (-8..+7 con signo, o 0..15; -3..+4 ideal para scroll 8 px)
+;   +2..+3 : dy (opcional, defecto 0; -8..+7 o 0..15, bits 7..4 de R#18)
+; Comportamiento:
+;   - Si Split-Screen esta activo (P3_ACTIVE != 0): actualiza P3_TOP_R18 de
+;     forma atomica (se aplica en el siguiente VBlank junto a R#2 y R#23),
+;     manteniendo el HUD inferior quieto en P3_BOT_R18 (RG18SAV).
+;   - Si Split-Screen NO esta activo: escribe VDP R#18 inmediatamente.
+; ==============================================================================
+FUNC_SET_ADJUST:
+    EX      DE, HL
+    LD      A, (HL)                 ; dx (bits 3..0)
+    AND     0FH
+    LD      B, A
+    INC     HL
+    INC     HL
+    LD      A, (HL)                 ; dy (bits 3..0 -> 7..4)
+    AND     0FH
+    RLCA
+    RLCA
+    RLCA
+    RLCA
+    OR      B                       ; A = (dy << 4) | (dx & 0Fh)
+    LD      (SPL_CUR_R18), A
+
+    DI
+    LD      B, A
+    LD      A, (SPL_HOOKED)
+    OR      A
+    JR      Z, @SA_DIRECT
+    LD      A, (P3_ACTIVE)
+    OR      A
+    JR      Z, @SA_DIRECT
+
+    ; Split activo: actualizar zona superior (HUD inferior sigue en P3_BOT_R18)
+    LD      A, B
+    LD      (P3_TOP_R18), A
+    LD      A, (SPL_CUR_FLAGS)
+    BIT     3, A                    ; Bit 3: aplicar R#18 tambien al HUD?
+    JR      Z, @SA_DONE
+    LD      A, B
+    LD      (P3_BOT_R18), A
+    JR      @SA_DONE
+
+@SA_DIRECT:
+    ; Sin split activo: escribir directamente a VDP R#18
+    LD      A, B
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 92H                  ; R#18
+    OUT     (VDP_CTRL_PORT), A
+
+@SA_DONE:
     EI
     RET
 
@@ -3372,6 +3447,20 @@ SPL_SYNC_P3_BLOCK:
 @SSP_ST_R8:
     LD      (P3_BOT_R8), A
 
+    ; Ajuste fino R#18: zona superior = SPL_CUR_R18, HUD inferior = RG18SAV
+    ; (salvo flags bit 3 = 1, que aplica SPL_CUR_R18 a toda la pantalla)
+    LD      A, (SPL_CUR_R18)
+    LD      (P3_TOP_R18), A
+    LD      B, A
+    LD      A, (SPL_CUR_FLAGS)
+    BIT     3, A
+    JR      NZ, @SSP_BOT_R18
+    LD      A, (RG18SAV)
+    LD      B, A
+@SSP_BOT_R18:
+    LD      A, B
+    LD      (P3_BOT_R18), A
+
     ; Colores de fondo/borde opcionales (R#7)
     LD      A, (RG7SAV)
     LD      (P3_TOP_R7), A
@@ -3389,7 +3478,7 @@ SPL_SYNC_P3_BLOCK:
     RET
 
 ; ==============================================================================
-; STUB ISR RESIDENTE EN PAGINA 3 (COPIADO A P3_CODE_ORG = 0F575h)
+; STUB ISR RESIDENTE EN PAGINA 3 (COPIADO A P3_CODE_ORG = 0F577h)
 ; 100% independiente de posicion: solo JR/DJNZ y direcciones absolutas P3_*.
 ; ==============================================================================
 SPL_HKEYI_SRC:
@@ -3398,96 +3487,98 @@ SPL_HKEYI_SRC:
     JP      Z, P3_OLD_KEYI
 
     ; Comprobar S#1 bit 0 (FH) sin tocar jamas S#0
+    LD      BC, 8F00H + VDP_CTRL_PORT ; B = 8Fh (R#15), C = 99h
     LD      A, 1
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 8FH                  ; R#15 = 1
-    OUT     (VDP_CTRL_PORT), A
-    IN      A, (VDP_CTRL_PORT)      ; Lee S#1 y limpia FH si estaba activo
-    LD      B, A
+    OUT     (C), A
+    OUT     (C), B                  ; R#15 = 1 (S#1)
+    IN      D, (C)                  ; D = S#1 (limpia FH si estaba activo)
 
     ; Restaurar R#15 = 0 inmediatamente (invariante BIOS MSX)
     XOR     A
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 8FH                  ; R#15 = 0
-    OUT     (VDP_CTRL_PORT), A
+    OUT     (C), A
+    OUT     (C), B                  ; R#15 = 0
 
-    BIT     0, B                    ; Interrupcion de linea R#19?
+    BIT     0, D                    ; Interrupcion de linea R#19?
     JP      Z, P3_OLD_KEYI          ; No -> encadenar normalmente
 
     ; Si el usuario salio a MODE 0..4 sin SPLIT_OFF, autodesactivar limpiamente
     LD      A, (SCRMOD)
     CP      5
-    JR      C, @P3_KILL_KEYI
+    JR      C, SPL_P3_KILL
 
     ; Esperar Horizontal Retrace (S#2 bit 5 = HR) para latch limpio Z80/R800
     LD      A, 2
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 8FH                  ; R#15 = 2 (S#2)
-    OUT     (VDP_CTRL_PORT), A
-    LD      B, 64                   ; Timeout de seguridad
+    OUT     (C), A
+    OUT     (C), B                  ; R#15 = 2 (S#2)
+    LD      E, 64                   ; Timeout de seguridad
 @P3_WAIT_HR:
-    IN      A, (VDP_CTRL_PORT)
+    IN      A, (C)
     AND     20H                     ; bit 5 = HR
     JR      NZ, @P3_LATCH_BOT
-    DJNZ    @P3_WAIT_HR
+    DEC     E
+    JR      NZ, @P3_WAIT_HR
 
 @P3_LATCH_BOT:
-    ; Restaurar R#15 = 0 de nuevo antes de escribir registros
-    XOR     A
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 8FH
-    OUT     (VDP_CTRL_PORT), A
-
-    ; Conmutar a zona inferior (sin tocar R#5, R#6 ni R#11)
+    ; Conmutar a zona inferior en H-Blank (R#5/6/11 intactos)
     LD      HL, P3_BOT_R2
-    LD      C, VDP_CTRL_PORT
+    CALL    P3_WRZ_AD
 
-    LD      A, (HL)                 ; P3_BOT_R2
+    ; Desactivar IE1 (R#0 bit 4 = 0) hasta el proximo VBlank:
+    ; impide 100% cualquier 2o disparo de R#19 en el HUD o en VBlank
+    LD      A, (RG0SAV)
+    AND     0EFH
     OUT     (C), A
-    LD      A, 82H                  ; R#2
-    OUT     (C), A
-    INC     HL
-
-    LD      A, (HL)                 ; P3_BOT_R23
-    LD      B, A                    ; Guardar BOT_R23 para aparcar R#19
-    OUT     (C), A
-    LD      A, 97H                  ; R#23
-    OUT     (C), A
-    INC     HL
-
-    LD      A, (HL)                 ; P3_BOT_R8
-    OUT     (C), A
-    LD      A, 88H                  ; R#8
-    OUT     (C), A
-    INC     HL
-
-    LD      A, (P3_FLAGS)
-    BIT     1, A                    ; Cambiar R#7 en zona inferior?
-    JR      Z, @P3_PARK_R19
-    LD      A, (HL)                 ; P3_BOT_R7
-    OUT     (C), A
-    LD      A, 87H                  ; R#7
+    LD      A, 80H                  ; R#0: IE1 = 0 (RG0SAV intacto)
     OUT     (C), A
 
-@P3_PARK_R19:
-    ; Aparcar R#19 en linea 230 (VBlank) respecto a BOT_R23 para evitar
-    ; un segundo disparo de R#19 dentro del HUD cuando top_sy = 81..116
-    LD      A, B
-    ADD     A, 230
+    ; Restaurar R#15 = 0 antes de volver a BIOS 0038h (OUTI modifico B)
+    XOR     A
     OUT     (C), A
-    LD      A, 93H                  ; R#19
+    LD      A, 8FH
     OUT     (C), A
     RET                             ; Vuelve a BIOS 0038h (S#0 intacto)
 
-@P3_KILL_KEYI:
+; Subrutina compartida en Pagina 3: vuelca R#2, R#23, R#8, R#18 y R#7 (opt)
+; Entrada: HL = P3_TOP_R2 o P3_BOT_R2, C = VDP_CTRL_PORT. Salida: D = R#23
+SPL_P3_WR_ZONE:
+    OUTI                            ; R#2
+    LD      A, 82H
+    OUT     (C), A
+
+    LD      D, (HL)                 ; Guardar R#23 en D (usado en H.TIMI)
+    OUTI                            ; R#23
+    LD      A, 97H
+    OUT     (C), A
+
+    OUTI                            ; R#8
+    LD      A, 88H
+    OUT     (C), A
+
+    OUTI                            ; R#18
+    LD      A, 92H
+    OUT     (C), A
+
+    LD      A, (P3_FLAGS)
+    BIT     1, A                    ; Cambiar R#7?
+    RET     Z
+    OUTI                            ; R#7
+    LD      A, 87H
+    OUT     (C), A
+    RET
+
+SPL_P3_KILL:
     XOR     A
     LD      (P3_ACTIVE), A
     LD      A, (RG0SAV)
     AND     0EFH
     LD      (RG0SAV), A
-    OUT     (VDP_CTRL_PORT), A
+    OUT     (C), A
     LD      A, 80H                  ; R#0: IE1 = 0
-    OUT     (VDP_CTRL_PORT), A
+    OUT     (C), A
+    LD      A, (RG18SAV)
+    OUT     (C), A
+    LD      A, 92H                  ; R#18 = RG18SAV
+    OUT     (C), A
     RET
 
 ; --- Hook VBlank (H.TIMI) residente en Pagina 3 ---
@@ -3496,63 +3587,49 @@ SPL_HTIMI_SRC:
     OR      A
     JP      Z, P3_OLD_TIMI
 
+    LD      C, VDP_CTRL_PORT
     ; Proteccion automatica: si SCRMOD < 5 (ej. MODE 0), desactivar split
     LD      A, (SCRMOD)
     CP      5
-    JR      NC, @P3_TIMI_GO
-    XOR     A
-    LD      (P3_ACTIVE), A
-    LD      A, (RG0SAV)
-    AND     0EFH
-    LD      (RG0SAV), A
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 80H                  ; R#0: IE1 = 0
-    OUT     (VDP_CTRL_PORT), A
-    JP      P3_OLD_TIMI
+    JR      C, @P3_KILL_TIMI
 
-@P3_TIMI_GO:
-    ; Restaurar zona superior al inicio de cada cuadro
+    ; 1. Restaurar zona superior al inicio de cada cuadro (IE1 sigue a 0)
     LD      HL, P3_TOP_R2
-    LD      C, VDP_CTRL_PORT
+    CALL    P3_WRZ_AD               ; Devuelve D = TOP_R23
 
-    LD      A, (HL)                 ; P3_TOP_R2
-    OUT     (C), A
-    LD      A, 82H                  ; R#2
-    OUT     (C), A
-    INC     HL
-
-    LD      A, (HL)                 ; P3_TOP_R23
-    LD      B, A                    ; B = TOP_R23 para compensar R#19
-    OUT     (C), A
-    LD      A, 97H                  ; R#23
-    OUT     (C), A
-    INC     HL
-
-    LD      A, (HL)                 ; P3_TOP_R8
-    OUT     (C), A
-    LD      A, 88H                  ; R#8
-    OUT     (C), A
-    INC     HL
-
-    LD      A, (P3_FLAGS)
-    BIT     1, A
-    JR      Z, @P3_UPD_R19
-    LD      A, (HL)                 ; P3_TOP_R7
-    OUT     (C), A
-    LD      A, 87H                  ; R#7
-    OUT     (C), A
-
-@P3_UPD_R19:
-    ; R#19 = ((split_y - 1) + TOP_R23) & FFh
+    ; 2. Programar R#19 = ((split_y - 1) + TOP_R23) & FFh con IE1=0
     LD      A, (P3_SPLIT_Y)
-    ADD     A, B
+    ADD     A, D
     OUT     (C), A
     LD      A, 93H                  ; R#19
     OUT     (C), A
 
+    ; 3. Limpiar cualquier FH residual leyendo S#1 y restaurar R#15 = 0
+    LD      B, 8FH
+    LD      A, 1
+    OUT     (C), A
+    OUT     (C), B                  ; R#15 = 1
+    IN      A, (C)                  ; Limpia FH (S#1 bit 0)
+    XOR     A
+    OUT     (C), A
+    OUT     (C), B                  ; R#15 = 0
+
+    ; 4. Re-armar IE1 (R#0 bit 4 = 1) para el siguiente cuadro
+    LD      A, (RG0SAV)
+    OR      10H
+    OUT     (C), A
+    LD      A, 80H                  ; R#0: IE1 = 1
+    OUT     (C), A
+
     JP      P3_OLD_TIMI             ; Encadena con AUDIO_ISR_P0 (SOUND.LIB) y BIOS
+
+@P3_KILL_TIMI:
+    CALL    P3_KILL_AD
+    JP      P3_OLD_TIMI
 SPL_STUB_END:
 
+P3_WRZ_AD           EQU P3_CODE_ORG + (SPL_P3_WR_ZONE - SPL_HKEYI_SRC)
+P3_KILL_AD          EQU P3_CODE_ORG + (SPL_P3_KILL - SPL_HKEYI_SRC)
 P3_HTIMI_AD         EQU P3_CODE_ORG + (SPL_HTIMI_SRC - SPL_HKEYI_SRC)
 
 ; ==============================================================================
@@ -3645,6 +3722,7 @@ SPL_CUR_BOT_PG:     DEFB 1
 SPL_CUR_BOT_VY:     DEFB 0
 SPL_CUR_FLAGS:      DEFB 0
 SPL_CUR_BOT_BG:     DEFB 0
+SPL_CUR_R18:        DEFB 0
 
 ; Paleta MSX2 estandar (16 entradas x 2 bytes: (R<<4)|B, G)
 PAL_MSX2_DEF:
