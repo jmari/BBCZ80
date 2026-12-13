@@ -9,12 +9,13 @@ SRCSA = ./extensions/soundbios.asm mapper.asm
 SRCSB = ./extensions/grxextbios.asm ./extensions/luttables.asm ./extensions/vdpsub.asm ./extensions/vduemu.asm 
 SRCSC = ./extensions/ld.asm mapper.asm 
 SRCSD = ./extensions/ppibios.asm 
-SRCSE = ./extensions/gamebios.asm 
+#ADVANCED GAMING EXTENSION
+SRCSE = ./extensions/agxbios.asm 
 
 bbcbasic.com: $(SRCS)
 	$(AS) -s -m -l -mz80 -b $(SRCS) -o$@ 
 	mv ./$@ $(BINFOLDER)
-game.lib: $(SRCSE)
+agx.lib: $(SRCSE)
 	$(AS) -s -m -l -mz80 -b $(SRCSE) -o$@
 	mv ./$@ $(BINFOLDER)
 ppi.lib: $(SRCSD)

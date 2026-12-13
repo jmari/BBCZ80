@@ -1,12 +1,12 @@
 ; ==============================================================================
-; game-v3.asm (GAME.LIB) - Motor de Juegos de Alto Rendimiento para BBC BASIC V3
+; agxbios.asm (AGX.LIB) - Advanced Gaming Extension para BBC BASIC MSX-DOS 2
 ; Plataforma:   MSX1 / MSX2 / MSX2+ (MSX-DOS 2 / Nextor)
 ; Ensamblador:  z88dk-z80asm (ORG 4000h, Pagina 1, cargado con ld.com)
 ; Interfaz:     EXTBIO (DEVICE_ID = 153) via instruccion SYS de BBC BASIC:
 ;                 SYS 153, func [, arg1..arg8] [TO var1..var8]
 ;
 ; --- Bloque 1 (v1.0): VSYNC + Shadow SAT/SCT con rotacion de sprites ---
-;   E = 0  : FUNC_PRESENCE  -> Estandar EXTBIO (A=153, BC=0140h, nombre en KFUNC)
+;   E = 0  : FUNC_PRESENCE  -> Estandar EXTBIO (A=153, BC=0162h, nombre en KFUNC)
 ;   E = 1  : GAME_INIT      -> Inicializa motor, Shadow SAT/SCT y limpia sprites
 ;                              Args: [max_sprites (0=defecto)], [rot_mode (0..2)]
 ;                              Ret:  TO ver%, scrmod%, spr_count%
@@ -101,6 +101,16 @@
 ;   E = 36 : DISK_SAVE_MEM  -> Guarda RAM (o buffer interno 8KB) a disco MSX-DOS 2
 ;                              Args: [name_addr (0=&80)], [src_addr (0=BUF)], length
 ;                              Ret:  TO err% (0=OK), bytes_written%
+;
+; --- Bloque 5B (v1.6): Motor Unificado 3 Scrolls (Y R#23 + X MSX2 / MSX2+) ---
+;   E = 37 : SCROLL_INIT    -> Inicializa camara 2D (X,Y en px)
+;                              Args: page_a, page_b, view_rows, cam_x, cam_y [, h_mode]
+;                                    h_mode: 0=MSX2 (R#18+Pre-Blit HMMM),
+;                                            1=MSX2+ auto (V9958 R#25..27, fallback MSX2),
+;                                            2=MSX2+ forzado (V9958 R#25..27)
+;                              Ret:  TO cam_x%, cam_y%, active_h_mode%
+;   E = 38 : SCROLL_SET     -> Mueve camara 2D (cam_x, cam_y en px) en los 3 modos
+;                              Args: cam_x, cam_y -> Ret: TO cam_x%, cam_y%
 ; ==============================================================================
 
 ; --- Constantes del sistema MSX / BIOS / BDOS / VDP ---
@@ -155,21 +165,33 @@ H_TIMI              EQU 0FD9FH      ; Hook VBlank (5 bytes)
 ; no pisa KBUF 0F41Fh..0F55Ch usado por ld.com para trampolines EXTBIO)
 SPL_P3_BASE         EQU 0F560H      ; Base del bloque de control + stub (256 B disp.)
 P3_ACTIVE           EQU SPL_P3_BASE + 0
-P3_FLAGS            EQU SPL_P3_BASE + 1
-P3_SPLIT_Y          EQU SPL_P3_BASE + 2   ; Almacena (split_y - 1)
-P3_TOP_R2           EQU SPL_P3_BASE + 3
-P3_TOP_R23          EQU SPL_P3_BASE + 4
-P3_TOP_R8           EQU SPL_P3_BASE + 5
-P3_TOP_R18          EQU SPL_P3_BASE + 6   ; R#18 zona superior (scroll H)
-P3_TOP_R7           EQU SPL_P3_BASE + 7
-P3_BOT_R2           EQU SPL_P3_BASE + 8
-P3_BOT_R23          EQU SPL_P3_BASE + 9
-P3_BOT_R8           EQU SPL_P3_BASE + 10
-P3_BOT_R18          EQU SPL_P3_BASE + 11  ; R#18 zona inferior (HUD fijo)
-P3_BOT_R7           EQU SPL_P3_BASE + 12
-P3_OLD_KEYI         EQU SPL_P3_BASE + 13  ; Copia 5 bytes H.KEYI original
-P3_OLD_TIMI         EQU SPL_P3_BASE + 18  ; Copia 5 bytes H.TIMI original
-P3_CODE_ORG         EQU SPL_P3_BASE + 23  ; Entrada P3_HKEYI (0F577h)
+P3_SPLIT_Y          EQU SPL_P3_BASE + 1   ; Almacena (split_y - 2)
+P3_P1_DESC          EQU SPL_P3_BASE + 2   ; Word: L=low(P3_BOT_R18/R27), H=len(2/4)
+P3_P2_DESC          EQU SPL_P3_BASE + 4   ; Word: L=low(P3_BOT_R2/R25),  H=len(8/10)
+P3_T_DESC           EQU SPL_P3_BASE + 6   ; Word: L=low(P3_TOP_R2/REGS), H=len(10/16)
+P3_T_LEN            EQU SPL_P3_BASE + 7   ; 10 (V9938) o 16 (V9958: bit 4 = 1)
+; Orden optimo 2 fases (todo en pagina 0F5h): R#27,R#26,R#25,R#2,R#23,R#8,R#7,R#18
+P3_TOP_REGS         EQU SPL_P3_BASE + 8   ; 0F568h..0F577h
+P3_TOP_R27          EQU P3_TOP_REGS + 0
+P3_TOP_R26          EQU P3_TOP_REGS + 2
+P3_TOP_R25          EQU P3_TOP_REGS + 4
+P3_TOP_R2           EQU P3_TOP_REGS + 6
+P3_TOP_R23          EQU P3_TOP_REGS + 8
+P3_TOP_R8           EQU P3_TOP_REGS + 10
+P3_TOP_R7           EQU P3_TOP_REGS + 12
+P3_TOP_R18          EQU P3_TOP_REGS + 14
+P3_BOT_REGS         EQU SPL_P3_BASE + 24  ; 0F578h..0F587h
+P3_BOT_R27          EQU P3_BOT_REGS + 0
+P3_BOT_R26          EQU P3_BOT_REGS + 2
+P3_BOT_R25          EQU P3_BOT_REGS + 4
+P3_BOT_R2           EQU P3_BOT_REGS + 6
+P3_BOT_R23          EQU P3_BOT_REGS + 8
+P3_BOT_R8           EQU P3_BOT_REGS + 10
+P3_BOT_R7           EQU P3_BOT_REGS + 12
+P3_BOT_R18          EQU P3_BOT_REGS + 14
+P3_OLD_KEYI         EQU SPL_P3_BASE + 40  ; Copia 5 bytes H.KEYI original (0F588h)
+P3_OLD_TIMI         EQU SPL_P3_BASE + 45  ; Copia 5 bytes H.TIMI original (0F58Dh)
+P3_CODE_ORG         EQU SPL_P3_BASE + 50  ; Entrada P3_HKEYI (0F592h)
     ORG     4000H
 
 ; ==============================================================================
@@ -178,15 +200,15 @@ P3_CODE_ORG         EQU SPL_P3_BASE + 23  ; Entrada P3_HKEYI (0F577h)
 START_OF_DEVICE_HANDLER:
     JR      EXEC_GAME_FUNCTION      ; +0..+1: Salto al despachador EXTBIO
 DEVICE_ID:
-    DEFB    153                     ; +2: ID de dispositivo (150=GRX, 151=SND, 152=PPI, 153=GAME)
+    DEFB    153                     ; +2: ID de dispositivo (150=GRX, 151=SND, 152=PPI, 153=AGX)
 DEVICE_NAME:
-    DEFM    "BBC Game Engine", 0    ; +3..+12h (16 bytes)
+    DEFM    "MSX AGX Engine", 0     ; +3..+11h (15 bytes, Advanced Gaming Extension)
 DEVICE_VERSION:
-    DEFW    0140H                   ; Version 1.40 (Bloques 1..5 completos)
+    DEFW    0162H                   ; Version 1.62 (Split 2-Fase H-Scroll + M2+ -8)
 
 ; ==============================================================================
 ; DESPACHADOR PRINCIPAL EXTBIO
-; Entrada: D = 153, E = numero de funcion (0..36), HL = SCRAP (Pagina 0)
+; Entrada: D = 153, E = numero de funcion (0..38), HL = SCRAP (Pagina 0)
 ; ==============================================================================
 EXEC_GAME_FUNCTION:
     PUSH    AF
@@ -252,6 +274,8 @@ GAME_JUMP_TABLE:
     DEFW    FUNC_TRIG_LUT           ; E = 34 : Seno/Coseno enteros (-127..+127)
     DEFW    FUNC_RND16              ; E = 35 : Generador Xorshift 16 bits
     DEFW    FUNC_DISK_SAVE_MEM      ; E = 36 : Guardar RAM/Buffer a disco DOS2
+    DEFW    FUNC_SCROLL_INIT        ; E = 37 : Inicializar scroll 2D (X,Y px)
+    DEFW    FUNC_SCROLL_SET         ; E = 38 : Actualizar scroll 2D (cam_x, cam_y)
 NUM_GAME_FUNCS      EQU ($ - GAME_JUMP_TABLE) / 2
 
 ; ==============================================================================
@@ -312,11 +336,22 @@ FUNC_GAME_INIT:
     LD      HL, (JIFFY)
     LD      (LAST_JIFFY), HL
 
-    ; Sincronizar ajuste R#18 y limpiar estado previo de mandos
+    ; Detectar VDP V9958 (MSX2+) leyendo S#1 bits 5..1 (ID = 2)
+    CALL    DETECT_VDP_V9958
+
+    ; Sincronizar ajuste R#18 y limpiar estado previo de mandos / scroll
     LD      A, (RG18SAV)
     LD      (SPL_CUR_R18), A
     LD      HL, 0
     LD      (INP_PREV), HL
+    XOR     A
+    LD      (SCR_ACTIVE), A
+    LD      (SCR_H_MODE), A
+    LD      (SCR_PREP_DIR), A
+    LD      (SCR_PREP_ROW), A
+    LD      (SCR_V25), A
+    LD      (SCR_V26), A
+    LD      (SCR_V27), A
 
     ; Por defecto apuntar MAP_ADDR al buffer interno de 8 KB
     LD      HL, INTERNAL_MAP_BUF
@@ -366,15 +401,7 @@ FUNC_GAME_VSYNC:
     LD      B, A
     LD      C, (HL)
 
-    EI
-    LD      HL, JIFFY
-@VS_LOOP:
-    LD      A, (HL)
-@VS_WAIT:
-    HALT
-    CP      (HL)
-    JR      Z, @VS_WAIT
-    DJNZ    @VS_LOOP
+    CALL    WAIT_B_VBLANKS
 
     LD      A, C
     OR      A
@@ -750,6 +777,7 @@ FUNC_MAP_DRAW:
     JP      NC, MD_DRAW_BITMAP
 
     ; MODO TILE NATIVO (SCREEN 2 / SCREEN 4)
+MD_DRAW_NAMETABLE:
     LD      A, (MD_ROWS)
     LD      B, A
     LD      A, (MD_DST_Y)
@@ -761,20 +789,9 @@ FUNC_MAP_DRAW:
     CP      24
     JR      NC, @MDT_NEXT_ROW
 
-    LD      L, A
-    LD      H, 0
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
-    LD      A, (MD_DST_X)
-    AND     1FH
     LD      E, A
-    LD      D, 0
-    ADD     HL, DE
-    LD      DE, 1800H
-    ADD     HL, DE
+    LD      A, (MD_DST_X)
+    CALL    CALC_NT_ADDR            ; HL = 1800h + ty*32 + (tx&1Fh), E = tx&1Fh
 
     LD      A, 32
     SUB     E
@@ -930,20 +947,9 @@ FUNC_MAP_SET_TILE:
     LD      A, (IX+10)
     CP      24
     RET     NC
-    LD      L, A
-    LD      H, 0
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
-    LD      A, (IX+8)
-    AND     1FH
     LD      E, A
-    LD      D, 0
-    ADD     HL, DE
-    LD      DE, 1800H
-    ADD     HL, DE
+    LD      A, (IX+8)
+    CALL    CALC_NT_ADDR
     DI
     CALL    VDP_SET_VRAM_WR
     LD      A, B
@@ -1382,26 +1388,16 @@ FUNC_DISK_LOAD_MAP:
     CALL    DISK_CLOSE_HANDLE
     POP     AF
 @DLM_ERR:
-    POP     HL                      ; HL = SCRAP
-    LD      (HL), A
-    INC     HL
-    LD      (HL), 0
-    INC     HL
-    LD      (HL), 0
-    INC     HL
-    LD      (HL), 0
-    RET
+    LD      DE, 0
+    POP     HL
+    JP      DK_RET_4B
 
 @DLM_OK:
-    POP     HL                      ; HL = SCRAP
-    LD      (HL), 0
-    INC     HL
-    LD      (HL), 0
-    INC     HL
-    LD      (HL), C
-    INC     HL
-    LD      (HL), B
-    RET
+    LD      D, B
+    LD      E, C
+    XOR     A
+    POP     HL
+    JP      DK_RET_4B
 
 ; ==============================================================================
 ; E = 20 : FUNC_DISK_LOAD_VRAM
@@ -1534,31 +1530,19 @@ FUNC_DISK_LOAD_VRAM:
 
 @DLV_EOF:
     CALL    DISK_CLOSE_HANDLE
-    POP     HL                      ; HL = SCRAP
-    LD      (HL), 0
-    INC     HL
-    LD      (HL), 0
-    INC     HL
+    XOR     A
     LD      DE, (DK_TOTAL)
-    LD      (HL), E
-    INC     HL
-    LD      (HL), D
-    RET
+    POP     HL
+    JP      DK_RET_4B
 
 @DLV_ERR_CL:
     PUSH    AF
     CALL    DISK_CLOSE_HANDLE
     POP     AF
 @DLV_ERR:
+    LD      DE, 0
     POP     HL
-    LD      (HL), A
-    INC     HL
-    LD      (HL), 0
-    INC     HL
-    LD      (HL), 0
-    INC     HL
-    LD      (HL), 0
-    RET
+    JP      DK_RET_4B
 
 ; ==============================================================================
 ; E = 21 : FUNC_ZX0_DECOMP
@@ -1777,7 +1761,7 @@ DISK_OPEN_PATH:
     LD      DE, DMA_BUF
     LD      A, 1                    ; Solo lectura
     LD      C, DOS_OPEN
-DOP_FINISH:
+DISK_OPEN_FINISH:
     CALL    BDOS_SAFE
     OR      A
     JR      NZ, @DOP_FAIL
@@ -1796,16 +1780,22 @@ DISK_CREATE_PATH:
     XOR     A                       ; Modo 0: lectura/escritura
     LD      B, 0                    ; Atributos normales (sobrescribe si existe)
     LD      C, DOS_CREATE
-    JR      DOP_FINISH
+    JR      DISK_OPEN_FINISH
 
 ; DISK_SKIP_BYTES: Salta HL bytes desde la posicion actual (DOS_SEEK A=1)
-DISK_SKIP_BYTES:
+; DISK_SEEK_A: A = metodo (0=abs, 1=rel, 2=eof), HL = offset_lo (DE=0)
+DISK_SEEK_A:
+    LD      C, A
     LD      A, (DK_HANDLE)
     LD      B, A
+    LD      A, C
     LD      DE, 0
-    LD      A, 1                    ; Metodo 1: relativo
     LD      C, DOS_SEEK
-    CALL    BDOS_SAFE
+    JP      BDOS_SAFE
+
+DISK_SKIP_BYTES:
+    LD      A, 1
+    CALL    DISK_SEEK_A
     OR      A
     RET     Z
     SCF
@@ -1813,36 +1803,21 @@ DISK_SKIP_BYTES:
 
 ; DISK_GET_REM_SIZE: Devuelve en HL los bytes restantes desde pos actual a EOF
 DISK_GET_REM_SIZE:
-    ; 1. Posicion actual
-    LD      A, (DK_HANDLE)
-    LD      B, A
-    LD      DE, 0
     LD      HL, 0
     LD      A, 1
-    LD      C, DOS_SEEK
-    CALL    BDOS_SAFE
-    PUSH    HL                      ; Guardar pos_lo
-    ; 2. Tamano total (EOF)
-    LD      A, (DK_HANDLE)
-    LD      B, A
-    LD      DE, 0
+    CALL    DISK_SEEK_A
+    PUSH    HL                      ; pos_lo
     LD      HL, 0
     LD      A, 2
-    LD      C, DOS_SEEK
-    CALL    BDOS_SAFE
+    CALL    DISK_SEEK_A
     POP     DE                      ; DE = pos_lo
-    PUSH    HL                      ; Guardar eof_lo
-    ; 3. Restaurar posicion actual (DE)
+    PUSH    HL                      ; eof_lo
     PUSH    DE
     EX      DE, HL                  ; HL = pos_lo
-    LD      DE, 0
-    LD      A, (DK_HANDLE)
-    LD      B, A
-    XOR     A                       ; Metodo 0: absoluto
-    LD      C, DOS_SEEK
-    CALL    BDOS_SAFE
-    POP     DE                      ; DE = pos_lo
-    POP     HL                      ; HL = eof_lo
+    XOR     A
+    CALL    DISK_SEEK_A
+    POP     DE
+    POP     HL
     OR      A
     SBC     HL, DE                  ; HL = eof - pos
     RET
@@ -1905,6 +1880,17 @@ DISK_CLOSE_HANDLE:
     LD      C, DOS_CLOSE
     JP      BDOS_SAFE
 
+; DK_RET_4B: Escribe A (err_lo), 0, E, D en (HL = SCRAP) y retorna
+DK_RET_4B:
+    LD      (HL), A
+    INC     HL
+    LD      (HL), 0
+    INC     HL
+    LD      (HL), E
+    INC     HL
+    LD      (HL), D
+    RET
+
 ; ==============================================================================
 ; NUCLEO DE VOLCADO RAPIDO A VRAM (SHADOW SAT + SHADOW SCT CON ROTACION)
 ; ==============================================================================
@@ -1957,7 +1943,7 @@ DO_SPR_FLUSH_RAW:
     LD      A, (P3_ACTIVE)
     OR      A
     JR      Z, @FL_HY_BIOS
-    LD      A, (P3_FLAGS)
+    LD      A, (SPL_CUR_FLAGS)
     BIT     4, A                    ; HUD_TOP? (zona de juego abajo)
     LD      A, (P3_TOP_R23)
     JR      Z, @FL_HY_ADD
@@ -2156,20 +2142,23 @@ BLIT_SINGLE_TILE_HMMM:
     CALL    MUL_HL_TILESZ
     LD      (BLIT_DX), HL
 
+    LD      DE, VDP_CMD_HMMM        ; D = 0 (CLR), E = HMMM
+VDP_EXEC_CMD_12:
+    PUSH    DE                      ; Guardar D=CLR, E=CMD
     CALL    WAIT_VDP_READY
+    POP     DE
     DI
     LD      A, 32
     OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
+    LD      A, 128 + 17             ; R#17 = 32 (auto-incremento R#32..R#46)
     OUT     (VDP_CTRL_PORT), A
     LD      HL, BLIT_SX
     LD      BC, 12 * 256 + VDP_INDR_PORT
-    OTIR
+    OTIR                            ; R#32..R#43
+    OUT     (C), D                  ; R#44 = CLR
     XOR     A
-    OUT     (C), A
-    OUT     (C), A
-    LD      A, VDP_CMD_HMMM
-    OUT     (C), A
+    OUT     (C), A                  ; R#45 = ARG (0)
+    OUT     (C), E                  ; R#46 = CMR (comando)
     EI
     RET
 
@@ -2202,6 +2191,24 @@ IS_WIDE_MODE:
     CP      6
     RET     Z
     CP      7
+    RET
+
+; CALC_NT_ADDR: E = ty (0..23), A = tx -> HL = 1800h + ty*32 + (tx&1Fh), E = tx&1Fh
+CALC_NT_ADDR:
+    AND     1FH
+    LD      L, E
+    LD      H, 0
+    ADD     HL, HL
+    ADD     HL, HL
+    ADD     HL, HL
+    ADD     HL, HL
+    ADD     HL, HL
+    LD      E, A
+    LD      D, 0
+    ADD     HL, DE
+    LD      DE, 1800H
+    ADD     HL, DE
+    LD      E, A
     RET
 
 MAP_CALC_CELL_PTR:
@@ -3103,11 +3110,29 @@ FUNC_SPLIT_ON:
     OR      A
     JR      NZ, @SO_WRITE_PARAMS
 
-    ; Copiar codigo ISR a Pagina 3 (P3_CODE_ORG)
+    ; Copiar codigo ISR a Pagina 3 (P3_CODE_ORG) e inicializar codigos VDP
     LD      HL, SPL_HKEYI_SRC
     LD      DE, P3_CODE_ORG
     LD      BC, SPL_STUB_END - SPL_HKEYI_SRC
     LDIR
+
+    LD      HL, SPL_REG_CODES
+    LD      DE, P3_TOP_REGS + 1
+    LD      BC, P3_BOT_REGS + 1
+    LD      A, 8
+@SO_INIT_RC:
+    PUSH    AF
+    LD      A, (HL)
+    LD      (DE), A
+    LD      (BC), A
+    INC     HL
+    INC     DE
+    INC     DE
+    INC     BC
+    INC     BC
+    POP     AF
+    DEC     A
+    JR      NZ, @SO_INIT_RC
 
     ; Guardar hooks originales (5 bytes cada uno)
     LD      HL, H_KEYI
@@ -3141,31 +3166,20 @@ FUNC_SPLIT_ON:
     CALL    SPL_SYNC_P3_BLOCK
 
     ; Limpiar posible FH pendiente leyendo S#1 y restaurar R#15 = 0
-    LD      A, 1
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 8FH
-    OUT     (VDP_CTRL_PORT), A
-    IN      A, (VDP_CTRL_PORT)
-    XOR     A
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 8FH
-    OUT     (VDP_CTRL_PORT), A
+    CALL    VDP_READ_S1_RST
 
-    ; Programar R#19 inicial = (split_y - 1 + top_sy) & FFh
+    ; Programar R#19 inicial y activar IE1 (bit 4) en RG0SAV y VDP R#0
+    LD      C, VDP_CTRL_PORT
     LD      A, (P3_SPLIT_Y)
     LD      HL, P3_TOP_R23
     ADD     A, (HL)
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 93H                  ; R#19
-    OUT     (VDP_CTRL_PORT), A
-
-    ; Activar IE1 (bit 4) en RG0SAV y VDP R#0
+    LD      B, 93H
+    CALL    VDP_WR_REG_AB
     LD      A, (RG0SAV)
     OR      10H
     LD      (RG0SAV), A
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 80H                  ; R#0
-    OUT     (VDP_CTRL_PORT), A
+    LD      B, 80H
+    CALL    VDP_WR_REG_AB
 
     LD      A, 1
     LD      (P3_ACTIVE), A
@@ -3280,65 +3294,46 @@ FUNC_SPLIT_OFF:
     OUT     (VDP_CTRL_PORT), A
 
     ; 3. Limpiar posible FH pendiente y garantizar R#15 = 0
-    LD      A, 1
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 8FH
-    OUT     (VDP_CTRL_PORT), A
-    IN      A, (VDP_CTRL_PORT)
-    XOR     A
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 8FH
-    OUT     (VDP_CTRL_PORT), A
+    CALL    VDP_READ_S1_RST
 
-    ; 4. Restaurar R#2, R#23=0, R#8, R#7 desde copias BIOS (R#5/6/11 intactos)
+    ; 4. Restaurar R#2, R#23=0, R#8, R#7, R#18 desde copias BIOS (R#5/6/11 intactos)
+    LD      C, VDP_CTRL_PORT
     LD      A, (RG2SAV)
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 82H                  ; R#2
-    OUT     (VDP_CTRL_PORT), A
-
+    LD      B, 82H
+    CALL    VDP_WR_REG_AB
     XOR     A
     LD      (RG23SAV), A
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 97H                  ; R#23 = 0
-    OUT     (VDP_CTRL_PORT), A
-
+    LD      B, 97H
+    CALL    VDP_WR_REG_AB
     LD      A, (RG8SAV)
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 88H                  ; R#8
-    OUT     (VDP_CTRL_PORT), A
-
+    LD      B, 88H
+    CALL    VDP_WR_REG_AB
     LD      A, (RG7SAV)
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 87H                  ; R#7
-    OUT     (VDP_CTRL_PORT), A
-
+    LD      B, 87H
+    CALL    VDP_WR_REG_AB
     LD      A, (RG18SAV)
     LD      (SPL_CUR_R18), A
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 92H                  ; R#18 = RG18SAV
-    OUT     (VDP_CTRL_PORT), A
+    LD      B, 92H
+    CALL    VDP_WR_REG_AB
+
+    XOR     A
+    LD      (SCR_V25), A
+    LD      (SCR_V26), A
+    LD      (SCR_V27), A
+    CALL    SCR_FLUSH_V9958
 
     ; 5. Desenganchar solo si H.KEYI y H.TIMI siguen apuntando a nuestro stub
     LD      A, (SPL_HOOKED)
     OR      A
     JR      Z, @SOFF_DONE
 
-    LD      A, (H_KEYI)
-    CP      0C3H
-    JR      NZ, @SOFF_DONE
-    LD      HL, (H_KEYI + 1)
+    LD      HL, H_KEYI
     LD      DE, P3_CODE_ORG
-    OR      A
-    SBC     HL, DE
+    CALL    @SOFF_CHK_JP
     JR      NZ, @SOFF_DONE
-
-    LD      A, (H_TIMI)
-    CP      0C3H
-    JR      NZ, @SOFF_DONE
-    LD      HL, (H_TIMI + 1)
+    LD      HL, H_TIMI
     LD      DE, P3_HTIMI_AD
-    OR      A
-    SBC     HL, DE
+    CALL    @SOFF_CHK_JP
     JR      NZ, @SOFF_DONE
 
     ; Restaurar hooks originales
@@ -3355,6 +3350,19 @@ FUNC_SPLIT_OFF:
 
 @SOFF_DONE:
     EI
+    RET
+
+@SOFF_CHK_JP:
+    LD      A, (HL)
+    CP      0C3H
+    RET     NZ
+    INC     HL
+    LD      A, (HL)
+    CP      E
+    RET     NZ
+    INC     HL
+    LD      A, (HL)
+    CP      D
     RET
 
 
@@ -3384,6 +3392,10 @@ FUNC_SET_ADJUST:
     RLCA
     RLCA
     OR      B                       ; A = (dy << 4) | (dx & 0Fh)
+
+; Helper SET_ADJUST_RAW: Entrada A = valor R#18 ((dy<<4)|(dx&0Fh)).
+; Reutilizado por FUNC_SET_ADJUST, FUNC_SCROLL_INIT y FUNC_SCROLL_SET.
+SET_ADJUST_RAW:
     LD      (SPL_CUR_R18), A
 
     DI
@@ -3493,47 +3505,64 @@ SPL_CLAMP_P1:
 ; Traduce parametros de GAME.LIB al bloque de control residente en Pagina 3
 ; ------------------------------------------------------------------------------
 SPL_SYNC_P3_BLOCK:
-    LD      A, (SPL_CUR_FLAGS)
-    LD      (P3_FLAGS), A
+    ; Descriptores precalculados (L=low byte en pagina 0F5h, H=longitud OTIR)
+    ; H.TIMI: V9958 -> 16B desde P3_TOP_REGS; V9938 -> 10B desde P3_TOP_R2
+    LD      HL, 0A00H + (P3_TOP_R2 - 0F500H)
+    LD      A, (VDP_IS_V9958)
+    OR      A
+    JR      Z, @SSP_TD_OK
+    LD      HL, 1000H + (P3_TOP_REGS - 0F500H)
+@SSP_TD_OK:
+    LD      (P3_T_DESC), HL
 
-    ; P3_SPLIT_Y = split_y - 1 (disparo en linea previa para latch en H-Blank)
+    ; H.KEYI: MSX2 -> P1=R#18(2B), P2=R#2..R#7(8B); MSX2+ -> P1=R#27+R#26(4B), P2=R#25..R#7(10B)
+    LD      HL, 0200H + (P3_BOT_R18 - 0F500H)
+    LD      DE, 0800H + (P3_BOT_R2 - 0F500H)
+    LD      A, (SCR_ACTIVE)
+    OR      A
+    JR      Z, @SSP_KD_OK
+    LD      A, (SCR_H_MODE)
+    OR      A
+    JR      Z, @SSP_KD_OK
+    LD      HL, 0400H + (P3_BOT_R27 - 0F500H)
+    LD      DE, 0A00H + (P3_BOT_R25 - 0F500H)
+@SSP_KD_OK:
+    LD      (P3_P1_DESC), HL
+    LD      (P3_P2_DESC), DE
+
+    ; Disparar R#19 2 lineas antes (compensa prologo BIOS 0038h + S#1)
     LD      A, (SPL_CUR_Y)
-    DEC     A
+    SUB     2
     LD      (P3_SPLIT_Y), A
 
-    ; P3_TOP_R2 = (top_page << 5) | 1Fh
     LD      A, (SPL_CUR_TOP_PG)
-    CALL    @SSP_MAKE_R2
+    CALL    SSP_MAKE_R2
     LD      (P3_TOP_R2), A
 
     LD      A, (SPL_CUR_TOP_SY)
     LD      (P3_TOP_R23), A
 
-    ; P3_BOT_R2 = (bot_page << 5) | 1Fh
     LD      A, (SPL_CUR_BOT_PG)
-    CALL    @SSP_MAKE_R2
+    CALL    SSP_MAKE_R2
     LD      (P3_BOT_R2), A
 
-    ; P3_BOT_R23 = (bot_vram_y - split_y) & FFh
     LD      A, (SPL_CUR_Y)
     LD      B, A
     LD      A, (SPL_CUR_BOT_VY)
     SUB     B
     LD      (P3_BOT_R23), A
 
-    ; P3_TOP_R8 / P3_BOT_R8 preservando todos los bits de RG8SAV
-    ; Bit 0 (SPD en HUD): abajo si bit4=0, arriba si bit4=1 (HUD_TOP)
     LD      A, (RG8SAV)
     LD      (P3_TOP_R8), A
     LD      (P3_BOT_R8), A
     LD      B, A
     LD      A, (SPL_CUR_FLAGS)
-    BIT     0, A                    ; Ocultar sprites en el HUD?
+    BIT     0, A
     JR      Z, @SSP_R18
-    LD      C, A                    ; Guardar flags en C
+    LD      C, A
     LD      A, B
-    OR      02H                     ; bit 1 (SPD) = 1 -> ocultar sprites
-    BIT     4, C                    ; HUD_TOP?
+    OR      02H
+    BIT     4, C
     JR      NZ, @SSP_R8_TOP
     LD      (P3_BOT_R8), A
     JR      @SSP_R18
@@ -3541,17 +3570,15 @@ SPL_SYNC_P3_BLOCK:
     LD      (P3_TOP_R8), A
 
 @SSP_R18:
-    ; Ajuste fino R#18: zona juego = SPL_CUR_R18, HUD = RG18SAV
-    ; (salvo flags bit 3 = 1, que aplica SPL_CUR_R18 a ambas zonas)
     LD      A, (RG18SAV)
     LD      (P3_TOP_R18), A
     LD      (P3_BOT_R18), A
     LD      A, (SPL_CUR_R18)
     LD      B, A
     LD      A, (SPL_CUR_FLAGS)
-    BIT     3, A                    ; Aplicar a ambas zonas?
+    BIT     3, A
     JR      NZ, @SSP_R18_BOTH
-    BIT     4, A                    ; HUD_TOP? (zona de juego abajo)
+    BIT     4, A
     LD      A, B
     JR      NZ, @SSP_R18_BOT
     LD      (P3_TOP_R18), A
@@ -3565,184 +3592,205 @@ SPL_SYNC_P3_BLOCK:
     LD      (P3_BOT_R18), A
 
 @SSP_R7:
-    ; Colores de fondo/borde opcionales (R#7 si bit 1 = 1)
-    ; hud_bg (SPL_CUR_BOT_BG) va al HUD; RG7SAV va a la zona de juego
+    LD      A, (RG7SAV)
+    LD      (P3_TOP_R7), A
+    LD      (P3_BOT_R7), A
     LD      A, (SPL_CUR_FLAGS)
-    BIT     4, A                    ; HUD_TOP?
+    BIT     1, A
+    JR      Z, @SSP_V9958
+    BIT     4, A
+    LD      A, (SPL_CUR_BOT_BG)
     JR      NZ, @SSP_R7_TOP
-    LD      A, (RG7SAV)
-    LD      (P3_TOP_R7), A
-    LD      A, (SPL_CUR_BOT_BG)
     LD      (P3_BOT_R7), A
-    RET
+    JR      @SSP_V9958
 @SSP_R7_TOP:
-    LD      A, (SPL_CUR_BOT_BG)
     LD      (P3_TOP_R7), A
-    LD      A, (RG7SAV)
-    LD      (P3_BOT_R7), A
+
+@SSP_V9958:
+    ; R#27, R#26, R#25: 0 en HUD (y en juego si h_mode=0); SCR_V27..25 si h_mode=1
+    LD      HL, P3_TOP_R27
+    LD      DE, P3_BOT_R27
+    LD      B, 3
+    XOR     A
+@SSP_Z_LP:
+    LD      (HL), A
+    LD      (DE), A
+    INC     HL
+    INC     HL
+    INC     DE
+    INC     DE
+    DJNZ    @SSP_Z_LP
+    LD      A, (SCR_ACTIVE)
+    OR      A
+    RET     Z
+    LD      A, (SCR_H_MODE)
+    OR      A
+    RET     Z
+    LD      A, (SPL_CUR_FLAGS)
+    BIT     4, A
+    LD      DE, P3_TOP_R27
+    JR      Z, @SSP_V58_CP
+    LD      DE, P3_BOT_R27
+@SSP_V58_CP:
+    LD      HL, SCR_V27             ; Copia inversa: V27->R27, V26->R26, V25->R25
+    LD      B, 3
+@SSP_V58_LP:
+    LD      A, (HL)
+    LD      (DE), A
+    DEC     HL
+    INC     DE
+    INC     DE
+    DJNZ    @SSP_V58_LP
     RET
 
-@SSP_MAKE_R2:
-    ; Entrada: A = pagina (0..3) -> Salida: A = (page << 5) | 1Fh
+SPL_REG_CODES:
+    DEFB    9BH, 9AH, 99H, 82H, 97H, 88H, 87H, 92H
+
+SSP_MAKE_R2:
     RRCA
     RRCA
-    RRCA                            ; bits 1..0 -> bits 6..5
+    RRCA
     AND     60H
     OR      1FH
     RET
 
 ; ==============================================================================
-; STUB ISR RESIDENTE EN PAGINA 3 (COPIADO A P3_CODE_ORG = 0F577h)
-; 100% independiente de posicion: solo JR/DJNZ y direcciones absolutas P3_*.
+; STUB ISR RESIDENTE EN PAGINA 3 (COPIADO A P3_CODE_ORG = 0F592h)
+; Split en 2 fases sin saltos (0 lineas fijas en MSX2 y MSX2+):
+;   Fase 1 (HR==0 linea split_y-1): R#18 (MSX2) o R#27+R#26 (MSX2+)
+;   Fase 2 (flanco HR 0->1):        [R#25 si M2+,] R#2, R#23, R#8, R#7
 ; ==============================================================================
 SPL_HKEYI_SRC:
     LD      A, (P3_ACTIVE)
     OR      A
     JP      Z, P3_OLD_KEYI
 
-    ; Comprobar S#1 bit 0 (FH) sin tocar jamas S#0
-    LD      BC, 8F00H + VDP_CTRL_PORT ; B = 8Fh (R#15), C = 99h
+    LD      BC, 8F00H + VDP_CTRL_PORT
     LD      A, 1
     OUT     (C), A
     OUT     (C), B                  ; R#15 = 1 (S#1)
-    IN      D, (C)                  ; D = S#1 (limpia FH si estaba activo)
-
-    ; Restaurar R#15 = 0 inmediatamente (invariante BIOS MSX)
+    IN      A, (C)                  ; Lee S#1 (limpia FH)
+    RRA                             ; Bit 0 (FH) -> Carry
+    JR      C, @P3_IS_FH
     XOR     A
     OUT     (C), A
-    OUT     (C), B                  ; R#15 = 0
+    OUT     (C), B                  ; R#15 = 0 antes de encadenar
+    JP      P3_OLD_KEYI
 
-    BIT     0, D                    ; Interrupcion de linea R#19?
-    JP      Z, P3_OLD_KEYI          ; No -> encadenar normalmente
-
-    ; Si el usuario salio a MODE 0..4 sin SPLIT_OFF, autodesactivar limpiamente
+@P3_IS_FH:
     LD      A, (SCRMOD)
     CP      5
     JR      C, SPL_P3_KILL
 
-    ; Esperar Horizontal Retrace (S#2 bit 5 = HR) para latch limpio Z80/R800
     LD      A, 2
     OUT     (C), A
     OUT     (C), B                  ; R#15 = 2 (S#2)
-    LD      E, 64                   ; Timeout de seguridad
-@P3_WAIT_HR:
-    IN      A, (C)
-    AND     20H                     ; bit 5 = HR
-    JR      NZ, @P3_LATCH_BOT
-    DEC     E
-    JR      NZ, @P3_WAIT_HR
 
-@P3_LATCH_BOT:
-    ; Conmutar a zona inferior en H-Blank (R#5/6/11 intactos)
-    LD      HL, P3_BOT_R2
-    CALL    P3_WRZ_AD
+    ; 1. Esperar HR == 0 (display activo de linea split_y - 1)
+@P3_W_HR0:
+    IN      A, (VDP_CTRL_PORT)
+    AND     20H
+    JR      NZ, @P3_W_HR0
 
-    ; Desactivar IE1 (R#0 bit 4 = 0) hasta el proximo VBlank:
-    ; impide 100% cualquier 2o disparo de R#19 en el HUD o en VBlank
+    ; 2. Fase 1 (antes de H-Blank): R#18 (MSX2) o R#27+R#26 (MSX2+)
+    LD      HL, (P3_P1_DESC)
+    LD      B, H
+    LD      H, 0F5H
+    OTIR
+
+    ; Precargar Fase 2: HL = P3_BOT_R2 (MSX2) o P3_BOT_R25 (MSX2+), B = 8 o 10
+    LD      HL, (P3_P2_DESC)
+    LD      B, H
+    LD      H, 0F5H
+
+    ; 3. Esperar flanco HR 0 -> 1 (inicio exacto de H-Blank)
+@P3_W_HR1:
+    IN      A, (VDP_CTRL_PORT)
+    AND     20H
+    JR      Z, @P3_W_HR1
+
+    ; 4. Fase 2 inmediata en H-Blank (0 saltos): 4 OUTI + OTIR resto
+    OUTI                            ; [R#25 / R#2 ] val
+    OUTI                            ; [R#25 / R#2 ] reg
+    OUTI                            ; [R#2  / R#23] val
+    OUTI                            ; [R#2  / R#23] reg
+    OTIR                            ; Resto ([R#23,] R#8, R#7); deja B = 0
+
     LD      A, (RG0SAV)
     AND     0EFH
     OUT     (C), A
-    LD      A, 80H                  ; R#0: IE1 = 0 (RG0SAV intacto)
+    LD      A, 80H                  ; R#0: IE1 = 0 hasta proximo VBlank
     OUT     (C), A
 
-    ; Restaurar R#15 = 0 antes de volver a BIOS 0038h (OUTI modifico B)
-    XOR     A
-    OUT     (C), A
+    OUT     (C), B                  ; B = 0 -> R#15 = 0
     LD      A, 8FH
-    OUT     (C), A
-    RET                             ; Vuelve a BIOS 0038h (S#0 intacto)
-
-; Subrutina compartida en Pagina 3: vuelca R#2, R#23, R#8, R#18 y R#7 (opt)
-; Entrada: HL = P3_TOP_R2 o P3_BOT_R2, C = VDP_CTRL_PORT. Salida: D = R#23
-SPL_P3_WR_ZONE:
-    OUTI                            ; R#2
-    LD      A, 82H
-    OUT     (C), A
-
-    LD      D, (HL)                 ; Guardar R#23 en D (usado en H.TIMI)
-    OUTI                            ; R#23
-    LD      A, 97H
-    OUT     (C), A
-
-    OUTI                            ; R#8
-    LD      A, 88H
-    OUT     (C), A
-
-    OUTI                            ; R#18
-    LD      A, 92H
-    OUT     (C), A
-
-    LD      A, (P3_FLAGS)
-    BIT     1, A                    ; Cambiar R#7?
-    RET     Z
-    OUTI                            ; R#7
-    LD      A, 87H
     OUT     (C), A
     RET
 
 SPL_P3_KILL:
     XOR     A
     LD      (P3_ACTIVE), A
-    LD      A, (RG0SAV)
-    AND     0EFH
-    LD      (RG0SAV), A
     OUT     (C), A
-    LD      A, 80H                  ; R#0: IE1 = 0
+    LD      A, 8FH                  ; R#15 = 0
     OUT     (C), A
-    LD      A, (RG18SAV)
+    LD      HL, RG0SAV
+    RES     4, (HL)                 ; IE1 = 0 en RG0SAV
+    OUTI
+    LD      A, 80H
     OUT     (C), A
-    LD      A, 92H                  ; R#18 = RG18SAV
+    LD      A, (P3_T_LEN)
+    BIT     4, A                    ; V9958 (16 = 10h)?
+    RET     Z
+    XOR     A
+    OUT     (C), A
+    LD      A, 99H                  ; R#25 = 0
     OUT     (C), A
     RET
 
-; --- Hook VBlank (H.TIMI) residente en Pagina 3 ---
 SPL_HTIMI_SRC:
     LD      A, (P3_ACTIVE)
     OR      A
     JP      Z, P3_OLD_TIMI
 
     LD      C, VDP_CTRL_PORT
-    ; Proteccion automatica: si SCRMOD < 5 (ej. MODE 0), desactivar split
     LD      A, (SCRMOD)
     CP      5
     JR      C, @P3_KILL_TIMI
 
-    ; 1. Restaurar zona superior al inicio de cada cuadro (IE1 sigue a 0)
-    LD      HL, P3_TOP_R2
-    CALL    P3_WRZ_AD               ; Devuelve D = TOP_R23
+    LD      HL, (P3_T_DESC)
+    LD      B, H
+    LD      H, 0F5H
+    OTIR
 
-    ; 2. Programar R#19 = ((split_y - 1) + TOP_R23) & FFh con IE1=0
-    LD      A, (P3_SPLIT_Y)
-    ADD     A, D
+    LD      A, (P3_TOP_R23)
+    LD      HL, P3_SPLIT_Y
+    ADD     A, (HL)
     OUT     (C), A
     LD      A, 93H                  ; R#19
     OUT     (C), A
 
-    ; 3. Limpiar cualquier FH residual leyendo S#1 y restaurar R#15 = 0
     LD      B, 8FH
     LD      A, 1
     OUT     (C), A
-    OUT     (C), B                  ; R#15 = 1
-    IN      A, (C)                  ; Limpia FH (S#1 bit 0)
+    OUT     (C), B
+    IN      A, (C)                  ; Limpia FH residual
     XOR     A
     OUT     (C), A
     OUT     (C), B                  ; R#15 = 0
 
-    ; 4. Re-armar IE1 (R#0 bit 4 = 1) para el siguiente cuadro
     LD      A, (RG0SAV)
     OR      10H
     OUT     (C), A
-    LD      A, 80H                  ; R#0: IE1 = 1
+    LD      A, 80H                  ; R#0: re-armar IE1 = 1
     OUT     (C), A
 
-    JP      P3_OLD_TIMI             ; Encadena con AUDIO_ISR_P0 (SOUND.LIB) y BIOS
+    JP      P3_OLD_TIMI
 
 @P3_KILL_TIMI:
     CALL    P3_KILL_AD
     JP      P3_OLD_TIMI
 SPL_STUB_END:
 
-P3_WRZ_AD           EQU P3_CODE_ORG + (SPL_P3_WR_ZONE - SPL_HKEYI_SRC)
 P3_KILL_AD          EQU P3_CODE_ORG + (SPL_P3_KILL - SPL_HKEYI_SRC)
 P3_HTIMI_AD         EQU P3_CODE_ORG + (SPL_HTIMI_SRC - SPL_HKEYI_SRC)
 
@@ -3810,63 +3858,29 @@ FUNC_INPUT_READ:
     BIT     1, B
     JR      NZ, @IR_EDGE
 
-    ; Fila 8: RIGHT(7), DOWN(6), UP(5), LEFT(4), SPACE(0)
-    LD      A, (NEWKEY_ROW8)
-    BIT     5, A
-    JR      NZ, @IR_K1
-    SET     0, E                    ; UP
-@IR_K1:
-    BIT     6, A
-    JR      NZ, @IR_K2
-    SET     1, E                    ; DOWN
-@IR_K2:
-    BIT     4, A
-    JR      NZ, @IR_K3
-    SET     2, E                    ; LEFT
-@IR_K3:
-    BIT     7, A
-    JR      NZ, @IR_K4
-    SET     3, E                    ; RIGHT
-@IR_K4:
-    BIT     0, A
-    JR      NZ, @IR_K5
-    SET     4, E                    ; FIRE A (SPACE)
-
-@IR_K5:
-    ; Fila 5: Z(7) -> FIRE A, X(5) -> FIRE B
-    LD      A, (NEWKEY_ROW5)
-    BIT     7, A
-    JR      NZ, @IR_K6
-    SET     4, E                    ; FIRE A (Z)
-@IR_K6:
-    BIT     5, A
-    JR      NZ, @IR_K7
-    SET     5, E                    ; FIRE B (X)
-
-@IR_K7:
-    ; Fila 6: GRAPH(2) -> FIRE B, F1(5) -> PAUSE
-    LD      A, (NEWKEY_ROW6)
-    BIT     2, A
-    JR      NZ, @IR_K8
-    SET     5, E                    ; FIRE B (GRAPH)
-@IR_K8:
-    BIT     5, A
-    JR      NZ, @IR_K9
-    SET     6, E                    ; PAUSE (F1)
-
-@IR_K9:
-    ; Fila 4: P(5) -> PAUSE
-    LD      A, (NEWKEY_ROW4)
-    BIT     5, A
-    JR      NZ, @IR_K10
-    SET     6, E                    ; PAUSE (P)
-
-@IR_K10:
-    ; Fila 7: ESC(2) -> ESC
-    LD      A, (NEWKEY_ROW7)
-    BIT     2, A
-    JR      NZ, @IR_EDGE
-    SET     7, E                    ; ESC
+    ; Escanear 11 teclas via tabla compacta (low byte FBE9h..FBEDh, mask_in, mask_out)
+    PUSH    BC
+    LD      HL, IR_KEY_TAB
+    LD      B, 11
+@IR_KLP:
+    LD      A, (HL)                 ; Byte bajo de NEWKEY_ROW4..8 (E9h..EDh)
+    INC     HL
+    PUSH    HL
+    LD      L, A
+    LD      H, 0FBH                 ; HL = FBE9h..FBEDh (preserva E!)
+    LD      C, (HL)                 ; C = byte NEWKEY de la fila
+    POP     HL
+    LD      A, (HL)                 ; Mascara de bit de tecla
+    INC     HL
+    AND     C                       ; 0 = tecla pulsada
+    JR      NZ, @IR_KNEXT
+    LD      A, (HL)                 ; Mascara de bit en salida E
+    OR      E
+    LD      E, A
+@IR_KNEXT:
+    INC     HL
+    DJNZ    @IR_KLP
+    POP     BC
 
 @IR_EDGE:
     ; 3. Calcular flanco de subida independiente por puerto (INP_PREV[mode & 1])
@@ -3918,12 +3932,12 @@ FUNC_VDP_BLIT:
     JP      Z, @VB_DONE
     LD      A, (IX+10)
     OR      (IX+11)
-    JR      Z, @VB_DONE
+    JP      Z, @VB_DONE
 
     ; Validar op (0..3)
     LD      A, (IX+12)
     CP      4
-    JR      NC, @VB_DONE
+    JP      NC, @VB_DONE
     LD      B, A                    ; B = op
 
     ; Copiar 12 bytes (sx, sy, dx, dy, w, h) de SCRAP a BLIT_SX..BLIT_NY
@@ -3999,22 +4013,7 @@ FUNC_VDP_BLIT:
     LD      E, VDP_CMD_HMMV
 
 @VB_EXEC:
-    PUSH    DE                      ; Guardar D=CLR, E=CMD
-    CALL    WAIT_VDP_READY
-    POP     DE
-    DI
-    LD      A, 32
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17             ; R#17 = 32 (auto-incremento R#32..R#46)
-    OUT     (VDP_CTRL_PORT), A
-    LD      HL, BLIT_SX
-    LD      BC, 12 * 256 + VDP_INDR_PORT
-    OTIR                            ; R#32..R#43
-    OUT     (C), D                  ; R#44 = CLR
-    XOR     A
-    OUT     (C), A                  ; R#45 = ARG (0)
-    OUT     (C), E                  ; R#46 = CMR (comando)
-    EI
+    CALL    VDP_EXEC_CMD_12
 
 @VB_DONE:
     POP     IX
@@ -4106,23 +4105,12 @@ FUNC_HUD_NUM:
     ; --- Modo Tile Nativo (SCREEN 2 / SCREEN 4): Name Table 1800h ---
     LD      A, (HUD_TY)
     CP      24
-    JR      NC, @HN_DONE
+    JP      NC, @HN_DONE
     PUSH    HL                      ; Guardar puntero a primer digito
     PUSH    BC                      ; Guardar B = digits
-    LD      L, A
-    LD      H, 0
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL                  ; ty * 32
-    LD      A, (HUD_TX)
-    AND     1FH
     LD      E, A
-    LD      D, 0
-    ADD     HL, DE
-    LD      DE, 1800H
-    ADD     HL, DE                  ; HL = 1800h + ty*32 + tx
+    LD      A, (HUD_TX)
+    CALL    CALC_NT_ADDR            ; HL = 1800h + ty*32 + (tx&1Fh), E = tx&1Fh
 
     ; Limitar para no cruzar fin de fila (32 - tx)
     LD      A, 32
@@ -4384,34 +4372,33 @@ FUNC_DISK_SAVE_MEM:
 
 @DSM_OK:
     CALL    DISK_CLOSE_HANDLE
-    POP     HL                      ; HL = SCRAP
-    LD      (HL), 0
-    INC     HL
-    LD      (HL), 0
-    INC     HL
-    LD      DE, (DK_TOTAL)
-    LD      (HL), E
-    INC     HL
-    LD      (HL), D
-    RET
+    XOR     A
+    JR      @DSM_ERR
 
 @DSM_ERR_CL:
     PUSH    AF
     CALL    DISK_CLOSE_HANDLE
     POP     AF
 @DSM_ERR:
-    POP     HL                      ; HL = SCRAP
-    LD      (HL), A
-    INC     HL
-    LD      (HL), 0
-    INC     HL
     LD      DE, (DK_TOTAL)
-    LD      (HL), E
-    INC     HL
-    LD      (HL), D
-    RET
+    POP     HL
+    JP      DK_RET_4B
 
 ; Tabla de potencias de 10 (HUD_NUM) y cuarto de onda seno 0..64 -> 0..127 (TRIG_LUT)
+IR_KEY_TAB:
+    ; (low_byte_NEWKEY, key_bit_mask, out_bit_mask) -> FBE9h..FBEDh
+    DEFB    0EDH, 20H, 01H          ; Row8 (FBEDh) b5: UP
+    DEFB    0EDH, 40H, 02H          ; Row8 (FBEDh) b6: DOWN
+    DEFB    0EDH, 10H, 04H          ; Row8 (FBEDh) b4: LEFT
+    DEFB    0EDH, 80H, 08H          ; Row8 (FBEDh) b7: RIGHT
+    DEFB    0EDH, 01H, 10H          ; Row8 (FBEDh) b0: SPACE (FIRE A)
+    DEFB    0EAH, 80H, 10H          ; Row5 (FBEAh) b7: Z     (FIRE A)
+    DEFB    0EAH, 20H, 20H          ; Row5 (FBEAh) b5: X     (FIRE B)
+    DEFB    0EBH, 04H, 20H          ; Row6 (FBEBh) b2: GRAPH (FIRE B)
+    DEFB    0EBH, 20H, 40H          ; Row6 (FBEBh) b5: F1    (PAUSE)
+    DEFB    0E9H, 20H, 40H          ; Row4 (FBE9h) b5: P     (PAUSE)
+    DEFB    0ECH, 04H, 80H          ; Row7 (FBECh) b2: ESC
+
 HUD_POW10:
     DEFW    10000, 1000, 100, 10, 1
 
@@ -4425,6 +4412,1054 @@ SIN_QTR_LUT:
     DEFB    117, 118, 120, 121, 122, 122, 123, 124
     DEFB    125, 125, 126, 126, 126, 127, 127, 127
     DEFB    127
+
+
+; ==============================================================================
+; BLOQUE 5B (v1.60): MOTOR UNIFICADO 3 SCROLLS (Y R#23 + X MSX2 PRE-BLIT / MSX2+)
+; ==============================================================================
+
+; DETECT_VDP_V9958: Lee S#1 bits 5..1 (ID=2 -> V9958) bajo DI y restaura R#15=0
+; VDP_READ_S1_RST (llamar bajo DI): Lee S#1 -> B, limpia FH y restaura R#15 = 0
+VDP_WR_REG_AB:
+    OUT     (C), A
+    OUT     (C), B
+    RET
+
+VDP_READ_S1_RST:
+    LD      A, 1
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8FH
+    OUT     (VDP_CTRL_PORT), A
+    IN      A, (VDP_CTRL_PORT)      ; Puerto inmediato: solo A es valido en Z80
+    LD      B, A
+    XOR     A
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 8FH
+    OUT     (VDP_CTRL_PORT), A
+    RET
+
+; DETECT_VDP_V9958: Lee S#1 bits 5..1 (ID=2 -> V9958) bajo DI y restaura R#15=0
+DETECT_VDP_V9958:
+    DI
+    CALL    VDP_READ_S1_RST
+    EI
+    LD      A, B
+    AND     3EH
+    CP      04H                     ; ID == 2 (00010b) -> V9958
+    LD      A, 0
+    JR      NZ, @DVV_ST
+    INC     A
+@DVV_ST:
+    LD      (VDP_IS_V9958), A
+    RET
+
+; ==============================================================================
+; E = 37 : FUNC_SCROLL_INIT
+; Args: page_a, page_b, view_rows, cam_x, cam_y [, h_mode (0=MSX2,1=M2+ auto,2=M2+)]
+; Ret:  TO cam_x%, cam_y%, active_h_mode%
+; ==============================================================================
+FUNC_SCROLL_INIT:
+    LD      A, (SCRMOD)
+    CP      2
+    RET     C
+
+    PUSH    IX
+    PUSH    DE
+    POP     IX
+
+    ; 1. Resolver h_mode efectivo (0 = MSX2, 1 = MSX2+ V9958)
+    CP      5
+    JR      C, @SI_M0
+    LD      A, (IX+10)
+    OR      A
+    JR      Z, @SI_M0
+    CP      2
+    JR      Z, @SI_M2P
+    LD      A, (VDP_IS_V9958)
+    OR      A
+    JR      Z, @SI_M0
+@SI_M2P:
+    LD      A, 1
+    JR      @SI_MOK
+@SI_M0:
+    XOR     A
+@SI_MOK:
+    LD      (SCR_H_MODE), A
+
+    ; 2. Configurar paginas VRAM
+    LD      A, (SCRMOD)
+    CP      7
+    LD      C, 03H
+    JR      C, @SI_PGM
+    LD      C, 01H
+@SI_PGM:
+    LD      A, (SCR_H_MODE)
+    OR      A
+    JR      NZ, @SI_PG_M2P
+
+    LD      A, (IX+0)
+    AND     C
+    LD      (SCR_VIS_PG), A
+    LD      A, (IX+2)
+    AND     C
+    LD      (SCR_BAK_PG), A
+    JR      @SI_ROWS_INIT
+
+@SI_PG_M2P:
+    ; V9958 SP2=1: par contiguo (P0+P1 o P2+P3), R#2 bit 5 debe valer 1 (vis=pg_a+1)
+    LD      A, (SCRMOD)
+    CP      7
+    JR      NC, @SI_M2P_01
+    LD      A, (IX+0)
+    AND     02H                     ; 0 -> P0+P1, 2 -> P2+P3
+    JR      @SI_M2P_SET
+@SI_M2P_01:
+    XOR     A
+@SI_M2P_SET:
+    LD      (SCR_PG_A), A
+    INC     A                       ; 1 (R#2=3Fh) o 3 (R#2=7Fh)
+    LD      (SCR_VIS_PG), A
+    LD      (SCR_BAK_PG), A
+
+@SI_ROWS_INIT:
+    LD      A, (SCRMOD)
+    CP      5
+    LD      B, 24
+    JR      C, @SI_MAXR
+    LD      B, 26
+@SI_MAXR:
+    LD      A, (IX+4)
+    OR      A
+    JR      NZ, @SI_RNZ
+    LD      A, B
+@SI_RNZ:
+    CP      B
+    JR      C, @SI_ROK
+    LD      A, B
+@SI_ROK:
+    LD      (SCR_ROWS), A
+
+    ; SCR_DRAW_ROWS = min(SCR_ROWS + 1, MAP_H) en SC5..8 para borde inferior suave
+    LD      B, A
+    LD      A, (SCRMOD)
+    CP      5
+    JR      C, @SI_DR_OK
+    INC     B
+    LD      HL, (MAP_H)
+    LD      A, H
+    OR      A
+    JR      NZ, @SI_DR_OK
+    LD      A, L
+    CP      B
+    JR      NC, @SI_DR_OK
+    LD      B, A
+@SI_DR_OK:
+    LD      A, B
+    LD      (SCR_DRAW_ROWS), A
+
+    CALL    IS_WIDE_MODE
+    LD      A, 32
+    JR      NZ, @SI_COLS
+    LD      A, 64
+@SI_COLS:
+    LD      (SCR_COLS), A
+
+    ; Limites maximos en pixeles (en MSX2+ con MSK=1 hay SCR_COLS-1 visibles)
+    LD      HL, (MAP_W)
+    LD      A, (SCR_COLS)
+    LD      B, A
+    LD      A, (SCR_H_MODE)
+    OR      A
+    JR      Z, @SI_MX_GO
+    DEC     B
+@SI_MX_GO:
+    LD      A, B
+    CALL    SCR_CALC_MAX_PX
+    LD      (SCR_MAX_X), HL
+
+    LD      HL, (MAP_H)
+    LD      A, (SCR_ROWS)
+    CALL    SCR_CALC_MAX_PX
+    LD      (SCR_MAX_Y), HL
+
+    ; Leer cam_x/cam_y, inicializar SCR_PREV_X y limpiar cola pre-blit
+    PUSH    IX
+    POP     HL
+    LD      DE, 6
+    ADD     HL, DE
+    CALL    SCR_LOAD_CAM_HL
+    LD      HL, (SCR_CAM_X)
+    LD      (SCR_PREV_X), HL
+    CALL    SCR_SHR3_HL
+    LD      (SCR_TX), HL
+    LD      HL, (SCR_CAM_Y)
+    CALL    SCR_SHR3_HL
+    LD      (SCR_TY), HL
+
+    XOR     A
+    LD      (SCR_PREP_DIR), A
+    LD      (SCR_PREP_ROW), A
+
+    ; Pintar vista inicial
+    LD      A, (SCR_H_MODE)
+    OR      A
+    JR      NZ, @SI_PAINT_M2P
+    CALL    SCR_PAINT_VIS_FULL
+    JR      @SI_FINISH
+@SI_PAINT_M2P:
+    CALL    SCR_M2P_PAINT_FULL
+
+@SI_FINISH:
+    LD      A, 1
+    LD      (SCR_ACTIVE), A
+    CALL    SCR_APPLY_HW
+
+    CALL    SCR_STORE_CAM_RET
+    LD      A, (SCR_H_MODE)
+    LD      (IX+4), A
+    LD      (IX+5), 0
+    POP     IX
+    RET
+
+; ==============================================================================
+; E = 38 : FUNC_SCROLL_SET
+; Args: cam_x, cam_y -> Ret: TO cam_x%, cam_y%
+; ==============================================================================
+FUNC_SCROLL_SET:
+    LD      A, (SCR_ACTIVE)
+    OR      A
+    RET     Z
+
+    PUSH    IX
+    PUSH    DE
+    POP     IX
+
+    PUSH    IX
+    POP     HL
+    CALL    SCR_LOAD_CAM_HL
+
+    LD      HL, (SCR_CAM_X)
+    CALL    SCR_SHR3_HL
+    LD      (SCR_NEW_TX), HL
+    LD      HL, (SCR_CAM_Y)
+    CALL    SCR_SHR3_HL
+    LD      (SCR_NEW_TY), HL
+
+    ; SCREEN 2 / 4: Name Table directa
+    LD      A, (SCRMOD)
+    CP      5
+    JR      NC, @SS_BITMAP
+
+    LD      HL, (SCR_NEW_TX)
+    LD      DE, (SCR_TX)
+    OR      A
+    SBC     HL, DE
+    JR      NZ, @SS_T_REDRAW
+    LD      HL, (SCR_NEW_TY)
+    LD      DE, (SCR_TY)
+    OR      A
+    SBC     HL, DE
+    JP      Z, @SS_APPLY_RET
+@SS_T_REDRAW:
+    LD      HL, (SCR_NEW_TX)
+    LD      (SCR_TX), HL
+    LD      HL, (SCR_NEW_TY)
+    LD      (SCR_TY), HL
+    CALL    SCR_PAINT_VIS_FULL
+    JP      @SS_APPLY_RET
+
+@SS_BITMAP:
+    LD      A, (SCR_H_MODE)
+    OR      A
+    JP      NZ, @SS_M2P_BITMAP
+
+    ; ==========================================================================
+    ; RAMA MSX2 (h_mode = 0): Vertical R#23 + Horizontal R#18 con PRE-BLIT
+    ; ==========================================================================
+    LD      HL, (SCR_NEW_TY)
+    LD      DE, (SCR_TY)
+    CALL    SCR_DELTA_STEP
+    JR      Z, @SS_STEP_X
+
+    ; Cambio en Y: invalidar cualquier pre-blit horizontal en curso
+    PUSH    AF
+    XOR     A
+    LD      (SCR_PREP_DIR), A
+    LD      (SCR_PREP_ROW), A
+    POP     AF
+    CP      3
+    JR      Z, @SS_Y_FULL
+
+    LD      HL, (SCR_NEW_TY)
+    LD      (SCR_TY), HL
+    DEC     A
+    JR      NZ, @SS_Y_ROW_OK        ; delta == -1 -> fila superior = SCR_NEW_TY
+    LD      A, (SCR_ROWS)
+    LD      E, A
+    LD      D, 0
+    ADD     HL, DE                  ; delta == +1 -> fila extra = SCR_NEW_TY + SCR_ROWS
+@SS_Y_ROW_OK:
+    EX      DE, HL
+    LD      HL, (MAP_H)
+    OR      A
+    SBC     HL, DE
+    JR      C, @SS_STEP_X
+    JR      Z, @SS_STEP_X
+    EX      DE, HL                  ; HL = map_ty valido
+    LD      A, (SCR_VIS_PG)
+    LD      B, A
+    LD      DE, (SCR_TX)
+    LD      C, 1
+    CALL    SCR_BLIT_H_STRIP
+    JR      @SS_STEP_X
+
+@SS_Y_FULL:
+    LD      HL, (SCR_NEW_TY)
+    LD      (SCR_TY), HL
+    CALL    SCR_PAINT_VIS_FULL
+
+@SS_STEP_X:
+    ; Calcular delta en pixeles dx = SCR_CAM_X - SCR_PREV_X
+    LD      HL, (SCR_CAM_X)
+    LD      DE, (SCR_PREV_X)
+    LD      (SCR_PREV_X), HL
+    OR      A
+    SBC     HL, DE                  ; HL = dx con signo
+    LD      (SCR_DX_PX), HL
+
+    LD      HL, (SCR_NEW_TX)
+    LD      DE, (SCR_TX)
+    CALL    SCR_DELTA_STEP
+    JR      Z, @SS_PREBLIT          ; Mismo tile -> adelantar franja en bak_pg!
+    CP      3
+    JP      Z, @SS_X_FULL
+
+    ; Cruce de tile (+1 o -1): terminar filas restantes de bak_pg y conmutar
+    LD      B, A                    ; B = 1 (der) o 2 (izq)
+    LD      A, (SCR_PREP_DIR)
+    CP      B
+    JR      Z, @SS_FIN_PREP
+    LD      A, B
+    LD      (SCR_PREP_DIR), A
+    XOR     A
+    LD      (SCR_PREP_ROW), A
+@SS_FIN_PREP:
+    LD      A, 32                   ; Terminar todas las filas restantes (0 si ya acabo!)
+    CALL    SCR_PREP_SLICE
+
+    LD      HL, (SCR_NEW_TX)
+    LD      (SCR_TX), HL
+    CALL    WAIT_VDP_READY          ; Garantizar ultimo tile listo antes del swap
+
+    CALL    SCR_SWAP_VIS_BAK
+    JP      @SS_APPLY_RET
+
+@SS_PREBLIT:
+    ; Adelantar 4 filas (|dx|<=1) o 6 filas (|dx|>=2) en SCR_BAK_PG
+    LD      HL, (SCR_DX_PX)
+    LD      A, H
+    OR      L
+    JR      Z, @SS_PB_IDLE
+    BIT     7, H
+    JR      NZ, @SS_PB_LEFT
+
+    ; Moviendo a la derecha (dx > 0): cam_x < SCR_MAX_X garantizado aqui
+    LD      A, L
+    CP      2
+    LD      C, 4
+    JR      C, @SS_PB_R1
+    LD      C, 6
+@SS_PB_R1:
+    LD      B, 1
+    JR      @SS_PB_GO
+
+@SS_PB_LEFT:
+    ; Moviendo a la izquierda (dx < 0): no preparar si SCR_TX == 0
+    LD      A, L
+    NEG
+    CP      2
+    LD      C, 4
+    JR      C, @SS_PB_LCHK
+    LD      C, 6
+@SS_PB_LCHK:
+    LD      HL, (SCR_TX)
+    LD      A, H
+    OR      L
+    JP      Z, @SS_APPLY_RET
+    LD      B, 2
+    JR      @SS_PB_GO
+
+@SS_PB_IDLE:
+    LD      A, (SCR_PREP_DIR)
+    OR      A
+    JP      Z, @SS_APPLY_RET
+    LD      B, A
+    LD      C, 4
+
+@SS_PB_GO:
+    LD      A, (SCR_PREP_DIR)
+    CP      B
+    JR      Z, @SS_PB_RUN
+    LD      A, B
+    LD      (SCR_PREP_DIR), A
+    XOR     A
+    LD      (SCR_PREP_ROW), A
+@SS_PB_RUN:
+    LD      A, C                    ; Filas por cuadro (4 o 6)
+    CALL    SCR_PREP_SLICE
+    JP      @SS_APPLY_RET
+
+@SS_X_FULL:
+    LD      HL, (SCR_NEW_TX)
+    LD      (SCR_TX), HL
+    XOR     A
+    LD      (SCR_PREP_DIR), A
+    LD      (SCR_PREP_ROW), A
+    LD      A, (SCR_BAK_PG)
+    LD      B, A
+    LD      DE, (SCR_NEW_TX)
+    LD      HL, (SCR_TY)
+    LD      A, (SCR_DRAW_ROWS)
+    LD      C, A
+    CALL    SCR_BLIT_VIEW_FULL
+    CALL    WAIT_VDP_READY
+    CALL    SCR_SWAP_VIS_BAK
+    JP      @SS_APPLY_RET
+
+    ; ==========================================================================
+    ; RAMA MSX2+ V9958 (h_mode = 1): Toro de 2 paginas contiguas (R#25..27)
+    ; ==========================================================================
+@SS_M2P_BITMAP:
+    LD      HL, (SCR_NEW_TY)
+    LD      DE, (SCR_TY)
+    CALL    SCR_DELTA_STEP
+    JR      Z, @SM2P_STEP_X
+    CP      3
+    JP      Z, @SM2P_FULL_BOTH
+
+    LD      HL, (SCR_NEW_TY)
+    LD      (SCR_TY), HL
+    DEC     A
+    JR      NZ, @SM2P_Y_OK
+    LD      A, (SCR_ROWS)
+    LD      E, A
+    LD      D, 0
+    ADD     HL, DE                  ; Fila extra inferior = SCR_NEW_TY + SCR_ROWS
+@SM2P_Y_OK:
+    CALL    SCR_M2P_BLIT_ROW_AT
+
+@SM2P_STEP_X:
+    LD      HL, (SCR_NEW_TX)
+    LD      DE, (SCR_TX)
+    CALL    SCR_DELTA_STEP
+    JP      Z, @SS_APPLY_RET
+    CP      3
+    JP      Z, @SM2P_FULL_BOTH
+
+    LD      HL, (SCR_NEW_TX)
+    LD      (SCR_TX), HL
+    DEC     A
+    JR      NZ, @SM2P_XM1
+
+    ; delta_tx = +1: columna entrante derecha = new_tx + SCR_COLS + 1
+    LD      A, (SCR_COLS)
+    INC     A
+    LD      E, A
+    LD      D, 0
+    ADD     HL, DE
+    EX      DE, HL
+    CALL    SCR_M2P_BLIT_COL_AT
+    JP      @SS_APPLY_RET
+
+@SM2P_XM1:
+    DEC     HL                      ; delta_tx = -1: pre-pintar new_tx - 1 bajo MSK
+    EX      DE, HL
+    CALL    SCR_M2P_BLIT_COL_AT
+    JP      @SS_APPLY_RET
+
+@SM2P_FULL_BOTH:
+    LD      HL, (SCR_NEW_TY)
+    LD      (SCR_TY), HL
+    LD      HL, (SCR_NEW_TX)
+    LD      (SCR_TX), HL
+    CALL    SCR_M2P_PAINT_FULL
+
+@SS_APPLY_RET:
+    CALL    SCR_APPLY_HW
+    CALL    SCR_STORE_CAM_RET
+    POP     IX
+    RET
+
+; ------------------------------------------------------------------------------
+; Helpers del motor de scroll 2D
+; ------------------------------------------------------------------------------
+
+; SCR_DELTA_STEP: HL = new, DE = old -> A = 0 (Z=1), 1 (+1, Z=0), 2 (-1, Z=0), 3 (salto, Z=0)
+SCR_DELTA_STEP:
+    OR      A
+    SBC     HL, DE
+    LD      A, 0
+    RET     Z
+    LD      A, H
+    OR      A
+    JR      NZ, @SDS_NEG
+    LD      A, L
+    CP      1
+    LD      A, 1
+    JR      Z, @SDS_NZ
+    JR      @SDS_BIG
+@SDS_NEG:
+    INC     H
+    JR      NZ, @SDS_BIG
+    LD      A, L
+    INC     A
+    LD      A, 2
+    JR      Z, @SDS_NZ
+@SDS_BIG:
+    LD      A, 3
+@SDS_NZ:
+    OR      A                       ; Garantiza Z = 0 para A = 1, 2 o 3
+    RET
+
+SCR_CALC_MAX_PX:
+    LD      E, A
+    LD      D, 0
+    OR      A
+    SBC     HL, DE
+    JR      NC, @SCMP_POS
+    LD      HL, 0
+@SCMP_POS:
+    ADD     HL, HL
+    ADD     HL, HL
+    ADD     HL, HL
+    RET
+
+SCR_LOAD_CAM_HL:
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)
+    INC     HL
+    PUSH    HL
+    EX      DE, HL
+    LD      DE, (SCR_MAX_X)
+    CALL    SCR_CLAMP_U16
+    LD      (SCR_CAM_X), HL
+    POP     HL
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)
+    EX      DE, HL
+    LD      DE, (SCR_MAX_Y)
+    CALL    SCR_CLAMP_U16
+    LD      (SCR_CAM_Y), HL
+    RET
+
+SCR_SWAP_VIS_BAK:
+    LD      A, (SCR_VIS_PG)
+    LD      B, A
+    LD      A, (SCR_BAK_PG)
+    LD      (SCR_VIS_PG), A
+    LD      A, B
+    LD      (SCR_BAK_PG), A
+    XOR     A
+    LD      (SCR_PREP_DIR), A
+    LD      (SCR_PREP_ROW), A
+    RET
+
+SCR_STORE_CAM_RET:
+    LD      HL, (SCR_CAM_X)
+    LD      (IX+0), L
+    LD      (IX+1), H
+    LD      HL, (SCR_CAM_Y)
+    LD      (IX+2), L
+    LD      (IX+3), H
+    RET
+
+SCR_PAINT_VIS_FULL:
+    LD      A, (SCR_VIS_PG)
+    LD      B, A
+    LD      DE, (SCR_TX)
+    LD      HL, (SCR_TY)
+    LD      A, (SCR_DRAW_ROWS)
+    LD      C, A
+    JP      SCR_BLIT_VIEW_FULL
+
+; SCR_PREP_SLICE: Prepara hasta A filas (HMMM +-8px + borde) en SCR_BAK_PG
+SCR_PREP_SLICE:
+    LD      B, A                    ; B = max_rows
+    LD      A, (SCR_PREP_ROW)
+    LD      C, A                    ; C = start_row
+    LD      A, (SCR_DRAW_ROWS)
+    SUB     C                       ; A = restantes
+    RET     Z
+    RET     C
+    CP      B
+    JR      C, @SPS_COK
+    LD      A, B
+@SPS_COK:
+    LD      B, A                    ; B = count (1..27), C = start_row
+    PUSH    BC
+
+    LD      HL, 0
+    LD      DE, 8
+    LD      A, (SCR_PREP_DIR)
+    DEC     A
+    JR      NZ, @SPS_R
+    EX      DE, HL
+@SPS_R:
+    LD      (BLIT_SX), HL
+    LD      (BLIT_DX), DE
+    CALL    IS_WIDE_MODE
+    LD      HL, 248
+    JR      NZ, @SPS_WOK
+    LD      HL, 504
+@SPS_WOK:
+    LD      (BLIT_NX), HL
+
+    LD      A, (SCR_TY)
+    ADD     A, C
+    ADD     A, A
+    ADD     A, A
+    ADD     A, A
+    LD      E, A                    ; E = y_in_page (0..248)
+    LD      A, B
+    ADD     A, A
+    ADD     A, A
+    ADD     A, A
+    LD      D, A                    ; D = total_h (8..216)
+
+    LD      A, E
+    ADD     A, D
+    JR      C, @SPS_WRAP
+    JR      Z, @SPS_WRAP
+    CALL    SCR_EXEC_HMMM_STRIP
+    JR      @SPS_COL
+
+@SPS_WRAP:
+    LD      A, E
+    NEG
+    PUSH    DE                      ; Guardar D = total_h
+    LD      D, A                    ; h1 = 256 - E
+    PUSH    AF                      ; Guardar h1
+    CALL    SCR_EXEC_HMMM_STRIP
+    POP     AF                      ; A = h1
+    POP     DE                      ; D = total_h
+    LD      B, A
+    LD      A, D
+    SUB     B                       ; h2 = total_h - h1
+    JR      Z, @SPS_COL
+    LD      D, A
+    LD      E, 0
+    CALL    SCR_EXEC_HMMM_STRIP
+
+@SPS_COL:
+    POP     BC                      ; B = count, C = start_row
+    LD      A, (SCR_PREP_ROW)
+    ADD     A, B
+    LD      (SCR_PREP_ROW), A
+
+    LD      HL, (SCR_TY)
+    LD      E, C
+    LD      D, 0
+    ADD     HL, DE                  ; HL = map_ty inicial
+    PUSH    HL
+    PUSH    BC
+
+    LD      A, (SCR_PREP_DIR)
+    CP      1
+    JR      NZ, @SPS_CL
+    LD      A, (SCR_COLS)
+    LD      E, A
+    LD      D, 0
+    LD      HL, (SCR_TX)
+    ADD     HL, DE
+    EX      DE, HL                  ; DE = SCR_TX + SCR_COLS
+    DEC     A                       ; dst_tx = SCR_COLS - 1
+    JR      @SPS_CGO
+@SPS_CL:
+    LD      HL, (SCR_TX)
+    DEC     HL
+    EX      DE, HL                  ; DE = SCR_TX - 1
+    XOR     A                       ; dst_tx = 0
+@SPS_CGO:
+    POP     BC                      ; B = count
+    POP     HL                      ; HL = map_ty inicial
+    LD      C, A                    ; C = dst_tx
+    JP      SCR_BLIT_V_SEG
+
+SCR_EXEC_HMMM_STRIP:
+    LD      L, E
+    LD      A, (SCR_VIS_PG)
+    LD      H, A
+    LD      (BLIT_SY), HL
+    LD      L, E
+    LD      A, (SCR_BAK_PG)
+    LD      H, A
+    LD      (BLIT_DY), HL
+    LD      L, D
+    LD      H, 0
+    LD      (BLIT_NY), HL
+    LD      DE, VDP_CMD_HMMM
+    JP      VDP_EXEC_CMD_12
+
+; SCR_M2P_COL_TO_PG_TX: E = map_tx -> B = page destino, C = dst_tx (preserva HL)
+SCR_M2P_COL_TO_PG_TX:
+    LD      A, (SCR_COLS)
+    CP      64
+    LD      A, E
+    JR      NZ, @SMCP_256
+    RLCA
+    RLCA
+    AND     01H
+    LD      B, A
+    LD      A, E
+    AND     3FH
+    LD      C, A
+    JR      @SMCP_ADD
+@SMCP_256:
+    RLCA
+    RLCA
+    RLCA
+    AND     01H
+    LD      B, A
+    LD      A, E
+    AND     1FH
+    LD      C, A
+@SMCP_ADD:
+    LD      A, (SCR_PG_A)
+    ADD     A, B
+    LD      B, A
+    RET
+
+SCR_M2P_BLIT_COL_AT:
+    CALL    SCR_M2P_COL_TO_PG_TX
+    LD      A, (SCR_BAK_PG)
+    PUSH    AF
+    LD      A, B
+    LD      (SCR_BAK_PG), A
+    CALL    SCR_BLIT_V_COL
+    POP     AF
+    LD      (SCR_BAK_PG), A
+    RET
+
+SCR_M2P_BLIT_ROW_AT:
+    LD      A, (SCR_COLS)
+    ADD     A, 2
+    LD      B, A
+    LD      DE, (SCR_TX)
+@SMBR_LP:
+    PUSH    BC
+    PUSH    DE
+    PUSH    HL
+    CALL    MAP_CALC_CELL_PTR
+    JR      C, @SMBR_SKIP
+    LD      A, (HL)
+    POP     HL
+    POP     DE
+    PUSH    DE
+    PUSH    HL
+    PUSH    AF
+    CALL    SCR_M2P_COL_TO_PG_TX
+    LD      D, C
+    LD      A, L
+    AND     1FH
+    LD      E, A
+    POP     AF
+    CALL    SCR_BLIT_TILE8_PG
+@SMBR_SKIP:
+    POP     HL
+    POP     DE
+    INC     DE
+    POP     BC
+    DJNZ    @SMBR_LP
+    RET
+
+SCR_M2P_PAINT_FULL:
+    LD      A, (SCR_COLS)
+    ADD     A, 2
+    LD      B, A
+    LD      DE, (SCR_TX)
+    DEC     DE                      ; Incluir col oculta izq. (ignora si < 0)
+@SMPF_LP:
+    PUSH    BC
+    PUSH    DE
+    CALL    SCR_M2P_BLIT_COL_AT
+    POP     DE
+    INC     DE
+    POP     BC
+    DJNZ    @SMPF_LP
+    RET
+
+; SCR_APPLY_HW: Volcado 100% atomico (R#18, R#2, R#23 y R#25..27) bajo un DI
+SCR_APPLY_HW:
+    LD      A, (SCR_H_MODE)
+    OR      A
+    JR      NZ, @SAH_PREP_M2P
+
+    XOR     A
+    LD      (SCR_V25), A
+    LD      (SCR_V26), A
+    LD      (SCR_V27), A
+    LD      A, (SCR_CAM_X)
+    AND     07H
+    SUB     3
+    AND     0FH
+    LD      (SPL_CUR_R18), A
+    JR      @SAH_COMMIT
+
+@SAH_PREP_M2P:
+    LD      A, (RG18SAV)
+    LD      (SPL_CUR_R18), A
+    LD      HL, (SCR_CAM_X)
+    CALL    IS_WIDE_MODE
+    JR      NZ, @SAH_U_OK
+    SRL     H
+    RR      L
+@SAH_U_OK:
+    LD      DE, 0FFF8H              ; -8 unidades: col 0 visible en X=8..15 (fuera de MSK)
+    ADD     HL, DE
+    LD      A, L
+    NEG
+    AND     07H
+    LD      (SCR_V27), A
+    LD      DE, 7
+    ADD     HL, DE
+    CALL    SCR_SHR3_HL
+    LD      A, L
+    AND     3FH
+    LD      (SCR_V26), A
+    LD      A, 03H                  ; R#25 = SP2 (bit 0) | MSK 8px (bit 1)
+    LD      (SCR_V25), A
+
+@SAH_COMMIT:
+    LD      A, (SCR_CAM_Y)
+    LD      C, A
+    LD      A, (SCR_VIS_PG)
+    LD      B, A
+
+    DI
+    LD      A, (SPL_HOOKED)
+    OR      A
+    JR      Z, @SAH_NOSPLIT
+    LD      A, (P3_ACTIVE)
+    OR      A
+    JR      Z, @SAH_NOSPLIT
+
+    LD      A, (SPL_CUR_FLAGS)
+    BIT     4, A
+    JR      NZ, @SAH_SPL_BOT
+    LD      A, B
+    LD      (SPL_CUR_TOP_PG), A
+    LD      A, C
+    LD      (SPL_CUR_TOP_SY), A
+    JR      @SAH_SPL_SYNC
+@SAH_SPL_BOT:
+    LD      A, B
+    LD      (SPL_CUR_BOT_PG), A
+    LD      A, C
+    LD      (SPL_CUR_BOT_VY), A
+@SAH_SPL_SYNC:
+    CALL    SPL_SYNC_P3_BLOCK
+    ; En h_mode=0, limpiar R#25..27 en hardware bajo el mismo DI
+    LD      A, (SCR_H_MODE)
+    OR      A
+    CALL    Z, SCR_FLUSH_V9958
+    EI
+    RET
+
+@SAH_NOSPLIT:
+    LD      E, C                    ; E = vram_y
+    LD      D, B                    ; D = vis_pg
+    LD      C, VDP_CTRL_PORT
+    LD      A, (SPL_CUR_R18)
+    LD      B, 92H
+    CALL    VDP_WR_REG_AB
+    LD      A, D
+    CALL    SSP_MAKE_R2
+    LD      (RG2SAV), A
+    LD      B, 82H
+    CALL    VDP_WR_REG_AB
+    LD      A, E
+    LD      (RG23SAV), A
+    LD      B, 97H
+    CALL    VDP_WR_REG_AB
+
+    CALL    SCR_FLUSH_V9958
+    EI
+    RET
+
+; Helper SCR_FLUSH_V9958 (llamar bajo DI): vuelca SCR_V25..27 si hay V9958
+SCR_FLUSH_V9958:
+    LD      A, (VDP_IS_V9958)
+    OR      A
+    RET     Z
+    LD      C, VDP_CTRL_PORT
+    LD      HL, SCR_V25
+    LD      D, 99H                  ; R#25, R#26, R#27
+    LD      E, 3
+@SFV_LP:
+    OUTI
+    OUT     (C), D
+    INC     D
+    DEC     E
+    JR      NZ, @SFV_LP
+    RET
+
+; Helper SCR_BLIT_TILE8_PG: A=tile_id, B=dest_pg, D=dst_tx, E=dst_ty
+SCR_BLIT_TILE8_PG:
+    LD      C, A
+    LD      A, (MAP_DEST_PG)
+    LD      H, A
+    LD      A, (MAP_TILE_SZ)
+    LD      L, A
+    PUSH    HL
+    LD      A, B
+    LD      (MAP_DEST_PG), A
+    XOR     A
+    LD      (MAP_TILE_SZ), A
+    LD      HL, 8
+    LD      (BLIT_NX), HL
+    LD      (BLIT_NY), HL
+    LD      A, C
+    CALL    BLIT_SINGLE_TILE_HMMM
+    POP     HL
+    LD      A, H
+    LD      (MAP_DEST_PG), A
+    LD      A, L
+    LD      (MAP_TILE_SZ), A
+    RET
+
+SCR_BLIT_V_COL:
+    LD      HL, (SCR_TY)
+    LD      A, (SCR_DRAW_ROWS)
+    LD      B, A
+SCR_BLIT_V_SEG:
+    LD      A, C
+    LD      (SCR_DST_TX), A
+    BIT     7, D
+    RET     NZ
+    PUSH    HL
+    LD      HL, (MAP_W)
+    OR      A
+    SBC     HL, DE
+    POP     HL
+    RET     C
+    RET     Z
+@SBVS_LP:
+    PUSH    BC
+    PUSH    DE
+    PUSH    HL
+    CALL    MAP_CALC_CELL_PTR
+    JR      C, @SBVS_SKIP
+    LD      A, (HL)
+    POP     HL
+    PUSH    HL
+    PUSH    AF
+    LD      A, (SCR_DST_TX)
+    LD      D, A
+    LD      A, L
+    AND     1FH
+    LD      E, A
+    LD      A, (SCR_BAK_PG)
+    LD      B, A
+    POP     AF
+    CALL    SCR_BLIT_TILE8_PG
+@SBVS_SKIP:
+    POP     HL
+    INC     HL
+    POP     DE
+    POP     BC
+    DJNZ    @SBVS_LP
+    RET
+
+SCR_BLIT_VIEW_FULL:
+SCR_BLIT_H_STRIP:
+    PUSH    BC
+    PUSH    HL
+    PUSH    DE
+
+    LD      A, (MAP_DEST_PG)
+    LD      H, A
+    LD      A, (MAP_TILE_SZ)
+    LD      L, A
+    EX      (SP), HL
+    EX      DE, HL
+
+    LD      A, B
+    LD      (MAP_DEST_PG), A
+    XOR     A
+    LD      (MAP_TILE_SZ), A
+
+    LD      (MD_CAM_X), DE
+    POP     HL
+    POP     DE
+    POP     BC
+    PUSH    HL
+
+    LD      (MD_CAM_Y), DE
+    XOR     A
+    LD      (MD_DST_X), A
+
+    LD      A, (SCRMOD)
+    CP      5
+    LD      A, 0
+    JR      C, @SBH_DY_OK
+    LD      A, E
+    AND     1FH
+@SBH_DY_OK:
+    LD      (MD_DST_Y), A
+
+    LD      A, (SCR_COLS)
+    LD      (MD_COLS), A
+    LD      A, C
+    LD      (MD_ROWS), A
+
+    LD      BC, (MAP_W)
+    CALL    MUL_U16_LO16
+    LD      DE, (MD_CAM_X)
+    ADD     HL, DE
+    LD      DE, (MAP_ADDR)
+    ADD     HL, DE
+    LD      (MD_ROW_PTR), HL
+
+    LD      A, (SCRMOD)
+    CP      5
+    JR      NC, @SBH_BM
+    CALL    MD_DRAW_NAMETABLE
+    JR      @SBH_RESTORE
+@SBH_BM:
+    CALL    MD_DRAW_BITMAP
+@SBH_RESTORE:
+    POP     HL
+    LD      A, H
+    LD      (MAP_DEST_PG), A
+    LD      A, L
+    LD      (MAP_TILE_SZ), A
+    RET
+
+SCR_CLAMP_U16:
+    BIT     7, H
+    JR      Z, @SCU_POS
+    LD      HL, 0
+    RET
+@SCU_POS:
+    OR      A
+    SBC     HL, DE
+    JR      C, @SCU_LE
+    EX      DE, HL
+    RET
+@SCU_LE:
+    ADD     HL, DE
+    RET
+
+SCR_SHR3_HL:
+    SRL     H
+    RR      L
+    SRL     H
+    RR      L
+    SRL     H
+    RR      L
+    RET
 
 ; ==============================================================================
 ; VARIABLES Y BUFFERS EN RAM DEL DRIVER (PAGINA 1)
@@ -4483,7 +5518,7 @@ CM_TX1:             DEFW 0
 CM_TY1:             DEFW 0
 CM_MASK:            DEFB 0
 CM_TILE:            DEFB 0
-AABB_BOX:           DEFS 16
+AABB_BOX            EQU PAL_WORK    ; Reutiliza 16B de PAL_WORK (mutuamente excl.)
 
 ; --- Bloque 3: Disco y ZX0 ---
 DK_HANDLE:          DEFB 0
@@ -4541,8 +5576,36 @@ HUD_TY:             DEFB 0
 HUD_DIG:            DEFB 5
 HUD_BASE:           DEFB 48
 HUD_PG:             DEFB 0
-HUD_DIGITS:         DEFS 5
+HUD_DIGITS          EQU PAL_WORK    ; Reutiliza 5B de PAL_WORK (mutuamente excl.)
 RNG_SEED:           DEFW 0ACE1H
+
+
+; --- Bloque 5B: Motor Unificado 3 Scrolls (AGX v1.60) ---
+VDP_IS_V9958:       DEFB 0          ; 1 = V9958 (MSX2+), 0 = V9938 (MSX2)
+SCR_H_MODE:         DEFB 0          ; 0 = MSX2 pre-blit, 1 = MSX2+ V9958
+SCR_V25:            DEFB 0
+SCR_V26:            DEFB 0
+SCR_V27:            DEFB 0
+SCR_ACTIVE:         DEFB 0
+SCR_PG_A:           DEFB 0
+SCR_VIS_PG:         DEFB 0
+SCR_BAK_PG:         DEFB 2
+SCR_COLS:           DEFB 32
+SCR_ROWS:           DEFB 26
+SCR_DRAW_ROWS:      DEFB 26
+SCR_PREP_DIR:       DEFB 0
+SCR_PREP_ROW:       DEFB 0
+SCR_DST_TX:         DEFB 0
+SCR_MAX_X:          DEFW 0
+SCR_MAX_Y:          DEFW 0
+SCR_CAM_X:          DEFW 0
+SCR_CAM_Y:          DEFW 0
+SCR_PREV_X:         DEFW 0
+SCR_DX_PX:          DEFW 0
+SCR_TX:             DEFW 0
+SCR_TY:             DEFW 0
+SCR_NEW_TX:         DEFW 0
+SCR_NEW_TY:         DEFW 0
 
 ; --- Tablas sombra de sprites (Pagina 1) ---
 SHADOW_SAT:         DEFS 128        ; 32 sprites x 4 bytes
