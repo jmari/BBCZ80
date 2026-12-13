@@ -6,7 +6,7 @@
 ;                 SYS 153, func [, arg1..arg8] [TO var1..var8]
 ;
 ; --- Bloque 1 (v1.0): VSYNC + Shadow SAT/SCT con rotacion de sprites ---
-;   E = 0  : FUNC_PRESENCE  -> Estandar EXTBIO (A=153, BC=0134h, nombre en KFUNC)
+;   E = 0  : FUNC_PRESENCE  -> Estandar EXTBIO (A=153, BC=0140h, nombre en KFUNC)
 ;   E = 1  : GAME_INIT      -> Inicializa motor, Shadow SAT/SCT y limpia sprites
 ;                              Args: [max_sprites (0=defecto)], [rot_mode (0..2)]
 ;                              Ret:  TO ver%, scrmod%, spr_count%
@@ -85,14 +85,32 @@
 ;   E = 29 : SPLIT_OFF      -> Desactiva IE1, restaura VDP y desengancha H.KEYI/H.TIMI
 ;   E = 30 : SET_ADJUST     -> Ajuste fino VDP R#18 (dx, [dy]: -8..+7 o 0..15)
 ;                              Compatible con Split-Screen (HUD fijo arriba o abajo)
+;
+; --- Bloque 5 (v1.4): Input + Blitter VDP + HUD Numerico + Trig/RNG + Save ---
+;   E = 31 : INPUT_READ     -> Lee Teclado (NEWKEY) + Joystick (PSG) con flanco
+;                              Args: [mode (0=KB+J1, 1=KB+J2, 2=J1, 3=J2)]
+;                              Ret:  TO cur%, trig% (b0=U,1=D,2=L,3=R,4=A,5=B,6=P,7=ESC)
+;   E = 32 : VDP_BLIT       -> Blitter VDP directo (SC5..8, Y=0..1023, 4 paginas)
+;                              Args: sx/col, sy, dx, dy, w, h, op (0=HMMM,1=LMMM+T,2=HMMV,3=LMMV)
+;   E = 33 : HUD_NUM        -> Estampa entero 0..65535 en HUD (HMMM / Name Table)
+;                              Args: val, tx, ty, digits (1..5), base_tile, [dst_pg]
+;   E = 34 : TRIG_LUT       -> Seno/Coseno enteros (-127..+127) para angulo 0..255
+;                              Args: angle -> Ret: TO sin%, cos%
+;   E = 35 : RND16          -> Generador Xorshift 16 bits (periodo 65535)
+;                              Args: [seed (0=continuar)] -> Ret: TO val%
+;   E = 36 : DISK_SAVE_MEM  -> Guarda RAM (o buffer interno 8KB) a disco MSX-DOS 2
+;                              Args: [name_addr (0=&80)], [src_addr (0=BUF)], length
+;                              Ret:  TO err% (0=OK), bytes_written%
 ; ==============================================================================
 
 ; --- Constantes del sistema MSX / BIOS / BDOS / VDP ---
 BDOS_ENTRY          EQU 0005H       ; Entrada BDOS MSX-DOS 2
 DMA_BUF             EQU 0080H       ; Buffer 128B en Pagina 0 (nombre / streaming)
 DOS_OPEN            EQU 43H         ; MSX-DOS 2: Abrir handle (DE=path, A=mode)
+DOS_CREATE          EQU 44H         ; MSX-DOS 2: Crear handle (DE=path, A=mode, B=attr)
 DOS_CLOSE           EQU 45H         ; MSX-DOS 2: Cerrar handle (B=handle)
 DOS_READ            EQU 48H         ; MSX-DOS 2: Leer handle (B=h, DE=buf, HL=len)
+DOS_WRITE           EQU 49H         ; MSX-DOS 2: Escribir handle (B=h, DE=buf, HL=len)
 DOS_SEEK            EQU 4AH         ; MSX-DOS 2: Mover puntero (B=h, A=m, DE:HL=off)
 
 KFUNC               EQU 0F87FH      ; Area de trabajo para nombre EXTBIO
@@ -106,6 +124,19 @@ VDP_CTRL_PORT       EQU 99H         ; Puerto de control / estado VDP
 VDP_PAL_PORT        EQU 9AH         ; Puerto de paleta VDP V9938/V9958 (MSX2)
 VDP_INDR_PORT       EQU 9BH         ; Puerto de registros indirectos VDP (MSX2)
 VDP_CMD_HMMM        EQU 0D0H        ; Comando VDP High-Speed Move VRAM->VRAM
+VDP_CMD_LMMM_TIMP   EQU 98H         ; Comando VDP Logical Move VRAM->VRAM (color 0 transp.)
+VDP_CMD_HMMV        EQU 0C0H        ; Comando VDP High-Speed Fill VDP->VRAM
+VDP_CMD_LMMV        EQU 80H         ; Comando VDP Logical Fill VDP->VRAM (1 px exacto)
+
+; --- Constantes PSG y Matriz de Teclado (Bloque 5: INPUT_READ) ---
+PSG_ADDR_PORT       EQU 0A0H        ; Puerto direccion AY-3-8910
+PSG_WRITE_PORT      EQU 0A1H        ; Puerto escritura AY-3-8910
+PSG_READ_PORT       EQU 0A2H        ; Puerto lectura AY-3-8910
+NEWKEY_ROW4         EQU 0FBE9H      ; Fila 4: R Q P O N M L K (bit5=P)
+NEWKEY_ROW5         EQU 0FBEAH      ; Fila 5: Z Y X W V U T S (bit7=Z, bit5=X)
+NEWKEY_ROW6         EQU 0FBEBH      ; Fila 6: F3 F2 F1 CODE CAPS GRAPH CTRL SHIFT
+NEWKEY_ROW7         EQU 0FBECH      ; Fila 7: RET SEL BS STOP TAB ESC F5 F4 (bit2=ESC)
+NEWKEY_ROW8         EQU 0FBEDH      ; Fila 8: RIGHT DOWN UP LEFT DEL INS HOME SPACE
 
 MAX_SPR_LIMIT       EQU 32          ; Maximo fisico de planos de sprites MSX
 INT_MAP_SIZE        EQU 8192        ; 8 KB de buffer interno para mapas / assets
@@ -151,11 +182,11 @@ DEVICE_ID:
 DEVICE_NAME:
     DEFM    "BBC Game Engine", 0    ; +3..+12h (16 bytes)
 DEVICE_VERSION:
-    DEFW    0134H                   ; Version 1.34 (Bloques 1..4 + HUD_TOP)
+    DEFW    0140H                   ; Version 1.40 (Bloques 1..5 completos)
 
 ; ==============================================================================
 ; DESPACHADOR PRINCIPAL EXTBIO
-; Entrada: D = 153, E = numero de funcion (0..30), HL = SCRAP (Pagina 0)
+; Entrada: D = 153, E = numero de funcion (0..36), HL = SCRAP (Pagina 0)
 ; ==============================================================================
 EXEC_GAME_FUNCTION:
     PUSH    AF
@@ -215,6 +246,12 @@ GAME_JUMP_TABLE:
     DEFW    FUNC_SPLIT_UPDATE       ; E = 28 : Actualizar parametros split (-1=igual)
     DEFW    FUNC_SPLIT_OFF          ; E = 29 : Desactivar split y restaurar VDP/hooks
     DEFW    FUNC_SET_ADJUST         ; E = 30 : Ajuste fino VDP R#18 (scroll H/V)
+    DEFW    FUNC_INPUT_READ         ; E = 31 : Teclado + Joystick con flanco
+    DEFW    FUNC_VDP_BLIT           ; E = 32 : Blitter VDP (HMMM/LMMM+T/HMMV/LMMV)
+    DEFW    FUNC_HUD_NUM            ; E = 33 : Impresion rapida de numero en HUD
+    DEFW    FUNC_TRIG_LUT           ; E = 34 : Seno/Coseno enteros (-127..+127)
+    DEFW    FUNC_RND16              ; E = 35 : Generador Xorshift 16 bits
+    DEFW    FUNC_DISK_SAVE_MEM      ; E = 36 : Guardar RAM/Buffer a disco DOS2
 NUM_GAME_FUNCS      EQU ($ - GAME_JUMP_TABLE) / 2
 
 ; ==============================================================================
@@ -275,9 +312,11 @@ FUNC_GAME_INIT:
     LD      HL, (JIFFY)
     LD      (LAST_JIFFY), HL
 
-    ; Sincronizar ajuste R#18 por defecto con RG18SAV
+    ; Sincronizar ajuste R#18 y limpiar estado previo de mandos
     LD      A, (RG18SAV)
     LD      (SPL_CUR_R18), A
+    LD      HL, 0
+    LD      (INP_PREV), HL
 
     ; Por defecto apuntar MAP_ADDR al buffer interno de 8 KB
     LD      HL, INTERNAL_MAP_BUF
@@ -1695,7 +1734,7 @@ BDOS_SAFE:
 ; DISK_OPEN_PATH: Copia nombre desde DE (0 -> DMA_BUF) a DMA_BUF como ASCIIZ
 ; (termina en 0 o CR 0Dh) y abre en solo lectura via DOS_OPEN (43h).
 ; Salida: Carry = 1 si error (A = err); Carry = 0 -> DK_HANDLE = B
-DISK_OPEN_PATH:
+DISK_PREP_PATH:
     LD      A, D
     OR      E
     JR      NZ, @DOP_COPY
@@ -1705,14 +1744,14 @@ DISK_OPEN_PATH:
 @DOP_ZLP:
     LD      A, (HL)
     OR      A
-    JR      Z, @DOP_OPEN
+    RET     Z
     CP      0DH
     JR      Z, @DOP_SET0
     INC     HL
     DJNZ    @DOP_ZLP
 @DOP_SET0:
     LD      (HL), 0
-    JR      @DOP_OPEN
+    RET
 
 @DOP_COPY:
     EX      DE, HL                  ; HL = origen
@@ -1731,11 +1770,14 @@ DISK_OPEN_PATH:
 @DOP_CEND:
     XOR     A
     LD      (DE), A
+    RET
 
-@DOP_OPEN:
+DISK_OPEN_PATH:
+    CALL    DISK_PREP_PATH
     LD      DE, DMA_BUF
     LD      A, 1                    ; Solo lectura
     LD      C, DOS_OPEN
+DOP_FINISH:
     CALL    BDOS_SAFE
     OR      A
     JR      NZ, @DOP_FAIL
@@ -1746,6 +1788,15 @@ DISK_OPEN_PATH:
 @DOP_FAIL:
     SCF                             ; Carry = 1 (error en A)
     RET
+
+; DISK_CREATE_PATH: Crea/sobrescribe archivo en escritura via DOS_CREATE (44h)
+DISK_CREATE_PATH:
+    CALL    DISK_PREP_PATH
+    LD      DE, DMA_BUF
+    XOR     A                       ; Modo 0: lectura/escritura
+    LD      B, 0                    ; Atributos normales (sobrescribe si existe)
+    LD      C, DOS_CREATE
+    JR      DOP_FINISH
 
 ; DISK_SKIP_BYTES: Salta HL bytes desde la posicion actual (DOS_SEEK A=1)
 DISK_SKIP_BYTES:
@@ -3695,6 +3746,686 @@ P3_WRZ_AD           EQU P3_CODE_ORG + (SPL_P3_WR_ZONE - SPL_HKEYI_SRC)
 P3_KILL_AD          EQU P3_CODE_ORG + (SPL_P3_KILL - SPL_HKEYI_SRC)
 P3_HTIMI_AD         EQU P3_CODE_ORG + (SPL_HTIMI_SRC - SPL_HKEYI_SRC)
 
+
+; ==============================================================================
+; BLOQUE 5: INPUT + BLITTER VDP + HUD NUMERICO + TRIG/RNG + SAVE (E = 31..36)
+; Convencion de entrada de handlers: DE = SCRAP (Pagina 0)
+; ==============================================================================
+
+; ==============================================================================
+; E = 31 : FUNC_INPUT_READ
+; Lee Joystick MSX (PSG R#14/R#15, respetando R#7) y Teclado (NEWKEY),
+; devolviendo estado actual (cur%) y flanco de subida (trig% = cur & ~prev).
+; Entrada (DE = SCRAP):
+;   +0..+1 : mode (0=KB+Joy1 [defecto], 1=KB+Joy2, 2=solo Joy1, 3=solo Joy2)
+; Salida (SCRAP):
+;   +0..+1 : cur%  (b0=Arr, b1=Aba, b2=Izq, b3=Der, b4=FuegoA, b5=FuegoB,
+;                   b6=Pausa[P/F1], b7=ESC)
+;   +2..+3 : trig% (pulsaciones nuevas respecto a la llamada anterior)
+; ==============================================================================
+FUNC_INPUT_READ:
+    PUSH    DE                      ; Guardar puntero SCRAP
+    LD      A, (DE)
+    AND     03H
+    LD      B, A                    ; B = mode (b0=puerto joy, b1=sin teclado)
+
+    ; 1. Leer Joystick desde PSG bajo DI (enforzando MSX I/O seguro en R#7)
+    DI
+    LD      A, 7
+    OUT     (PSG_ADDR_PORT), A
+    IN      A, (PSG_READ_PORT)
+    AND     0BFH                    ; bit 6 = 0 (Port A entrada)
+    OR      80H                     ; bit 7 = 1 (Port B salida)
+    OUT     (PSG_WRITE_PORT), A
+
+    LD      A, 15
+    OUT     (PSG_ADDR_PORT), A
+    IN      A, (PSG_READ_PORT)
+    LD      C, A                    ; C = R#15 original (preserva LED Kana)
+    AND     80H
+    BIT     0, B
+    JR      Z, @IR_SEL_J1
+    OR      4FH                     ; Joy 2: bit6=1, pins 6/7=1, strobes=0
+    JR      @IR_WR_R15
+@IR_SEL_J1:
+    OR      0FH                     ; Joy 1: bit6=0, pins 6/7=1, strobes=0
+@IR_WR_R15:
+    OUT     (PSG_WRITE_PORT), A
+
+    LD      A, 14
+    OUT     (PSG_ADDR_PORT), A
+    IN      A, (PSG_READ_PORT)
+    CPL
+    AND     3FH                     ; Bits 0..5: Up, Down, Left, Right, A, B
+    LD      E, A                    ; E = mascara acumulada
+
+    ; Restaurar R#15 original y reactivar interrupciones
+    LD      A, 15
+    OUT     (PSG_ADDR_PORT), A
+    LD      A, C
+    OUT     (PSG_WRITE_PORT), A
+    EI
+
+    ; 2. Fusionar teclado (NEWKEY) si mode bit 1 == 0
+    BIT     1, B
+    JR      NZ, @IR_EDGE
+
+    ; Fila 8: RIGHT(7), DOWN(6), UP(5), LEFT(4), SPACE(0)
+    LD      A, (NEWKEY_ROW8)
+    BIT     5, A
+    JR      NZ, @IR_K1
+    SET     0, E                    ; UP
+@IR_K1:
+    BIT     6, A
+    JR      NZ, @IR_K2
+    SET     1, E                    ; DOWN
+@IR_K2:
+    BIT     4, A
+    JR      NZ, @IR_K3
+    SET     2, E                    ; LEFT
+@IR_K3:
+    BIT     7, A
+    JR      NZ, @IR_K4
+    SET     3, E                    ; RIGHT
+@IR_K4:
+    BIT     0, A
+    JR      NZ, @IR_K5
+    SET     4, E                    ; FIRE A (SPACE)
+
+@IR_K5:
+    ; Fila 5: Z(7) -> FIRE A, X(5) -> FIRE B
+    LD      A, (NEWKEY_ROW5)
+    BIT     7, A
+    JR      NZ, @IR_K6
+    SET     4, E                    ; FIRE A (Z)
+@IR_K6:
+    BIT     5, A
+    JR      NZ, @IR_K7
+    SET     5, E                    ; FIRE B (X)
+
+@IR_K7:
+    ; Fila 6: GRAPH(2) -> FIRE B, F1(5) -> PAUSE
+    LD      A, (NEWKEY_ROW6)
+    BIT     2, A
+    JR      NZ, @IR_K8
+    SET     5, E                    ; FIRE B (GRAPH)
+@IR_K8:
+    BIT     5, A
+    JR      NZ, @IR_K9
+    SET     6, E                    ; PAUSE (F1)
+
+@IR_K9:
+    ; Fila 4: P(5) -> PAUSE
+    LD      A, (NEWKEY_ROW4)
+    BIT     5, A
+    JR      NZ, @IR_K10
+    SET     6, E                    ; PAUSE (P)
+
+@IR_K10:
+    ; Fila 7: ESC(2) -> ESC
+    LD      A, (NEWKEY_ROW7)
+    BIT     2, A
+    JR      NZ, @IR_EDGE
+    SET     7, E                    ; ESC
+
+@IR_EDGE:
+    ; 3. Calcular flanco de subida independiente por puerto (INP_PREV[mode & 1])
+    LD      HL, INP_PREV
+    BIT     0, B
+    JR      Z, @IR_P_OK
+    INC     HL
+@IR_P_OK:
+    LD      A, (HL)                 ; A = prev
+    LD      (HL), E                 ; Guardar cur como nuevo prev
+    CPL                             ; A = ~prev
+    AND     E                       ; A = trig = cur & ~prev
+
+    POP     HL                      ; HL = SCRAP
+    LD      (HL), E                 ; SCRAP+0..1 = cur%
+    INC     HL
+    LD      (HL), 0
+    INC     HL
+    LD      (HL), A                 ; SCRAP+2..3 = trig%
+    INC     HL
+    LD      (HL), 0
+    RET
+
+; ==============================================================================
+; E = 32 : FUNC_VDP_BLIT
+; Acceso directo al blitter V9938/V9958 en coordenadas fisicas (Y = 0..1023,
+; cubriendo las 4 paginas VRAM de 128 KB). Solo activo en SCREEN 5..8.
+; Entrada (DE = SCRAP):
+;   +0..+1 : sx  (0..511; en op=2/3 es el color de relleno)
+;   +2..+3 : sy  (0..1023)
+;   +4..+5 : dx  (0..511)
+;   +6..+7 : dy  (0..1023)
+;   +8..+9 : w   (1..512; 0 = no ejecutar)
+;  +10..+11: h   (1..1024; 0 = no ejecutar)
+;  +12..+13: op  (0=HMMM opaco, 1=LMMM+TIMP col 0 transp., 2=HMMV, 3=LMMV)
+; ==============================================================================
+FUNC_VDP_BLIT:
+    LD      A, (SCRMOD)
+    CP      5
+    RET     C                       ; Solo modos bitmap MSX2 (SCREEN 5..8)
+
+    PUSH    IX
+    PUSH    DE
+    POP     IX
+
+    ; Proteger contra w == 0 o h == 0 (el VDP interpretaria 512/1024)
+    LD      A, (IX+8)
+    OR      (IX+9)
+    JP      Z, @VB_DONE
+    LD      A, (IX+10)
+    OR      (IX+11)
+    JR      Z, @VB_DONE
+
+    ; Validar op (0..3)
+    LD      A, (IX+12)
+    CP      4
+    JR      NC, @VB_DONE
+    LD      B, A                    ; B = op
+
+    ; Copiar 12 bytes (sx, sy, dx, dy, w, h) de SCRAP a BLIT_SX..BLIT_NY
+    EX      DE, HL                  ; HL = SCRAP
+    LD      DE, BLIT_SX
+    PUSH    BC
+    LD      BC, 12
+    LDIR
+    POP     BC
+
+    ; Resolver comando VDP (E) y color CLR R#44 (D) segun op
+    LD      A, B
+    OR      A
+    JR      Z, @VB_OP_HMMM
+    DEC     A
+    JR      Z, @VB_OP_LMMM
+    DEC     A
+    JR      Z, @VB_OP_HMMV
+
+    ; op = 3: LMMV (relleno 1 px exacto, color logico directo)
+    LD      D, (IX+0)
+    LD      E, VDP_CMD_LMMV
+    JR      @VB_EXEC
+
+@VB_OP_HMMM:
+    LD      D, 0
+    LD      E, VDP_CMD_HMMM
+    JR      @VB_EXEC
+
+@VB_OP_LMMM:
+    LD      D, 0
+    LD      E, VDP_CMD_LMMM_TIMP
+    JR      @VB_EXEC
+
+@VB_OP_HMMV:
+    ; op = 2: HMMV (relleno rapido alineado; auto-empaqueta color 0..15 en SC5/7)
+    LD      A, (IX+0)
+    LD      C, A
+    LD      A, (SCRMOD)
+    CP      8
+    JR      Z, @VB_HMMV_OK          ; SC8: 8bpp directo
+    CP      6
+    JR      Z, @VB_HMMV_SC6         ; SC6: 2bpp
+    ; SC5 / SC7 (4bpp): si color < 16, empaquetar (c << 4) | c
+    LD      A, C
+    CP      16
+    JR      NC, @VB_HMMV_OK
+    RLCA
+    RLCA
+    RLCA
+    RLCA
+    OR      C
+    LD      C, A
+    JR      @VB_HMMV_OK
+@VB_HMMV_SC6:
+    ; SC6 (2bpp): si color < 4, replicar 4 pixeles (c * 55h)
+    LD      A, C
+    CP      4
+    JR      NC, @VB_HMMV_OK
+    LD      B, A
+    ADD     A, A
+    ADD     A, A
+    OR      B                       ; 2 pixeles (bits 3..0)
+    LD      B, A
+    RLCA
+    RLCA
+    RLCA
+    RLCA
+    OR      B                       ; 4 pixeles (bits 7..0)
+    LD      C, A
+@VB_HMMV_OK:
+    LD      D, C
+    LD      E, VDP_CMD_HMMV
+
+@VB_EXEC:
+    PUSH    DE                      ; Guardar D=CLR, E=CMD
+    CALL    WAIT_VDP_READY
+    POP     DE
+    DI
+    LD      A, 32
+    OUT     (VDP_CTRL_PORT), A
+    LD      A, 128 + 17             ; R#17 = 32 (auto-incremento R#32..R#46)
+    OUT     (VDP_CTRL_PORT), A
+    LD      HL, BLIT_SX
+    LD      BC, 12 * 256 + VDP_INDR_PORT
+    OTIR                            ; R#32..R#43
+    OUT     (C), D                  ; R#44 = CLR
+    XOR     A
+    OUT     (C), A                  ; R#45 = ARG (0)
+    OUT     (C), E                  ; R#46 = CMR (comando)
+    EI
+
+@VB_DONE:
+    POP     IX
+    RET
+
+; ==============================================================================
+; E = 33 : FUNC_HUD_NUM
+; Convierte un entero sin signo (0..65535) a decimal y lo estampa en el HUD
+; usando tiles 8x8 (base_tile..base_tile+9) via HMMM (SC5..8) o Name Table (SC2/4).
+; Preserva MAP_DEST_PG y MAP_TILE_SZ.
+; Entrada (DE = SCRAP):
+;   +0..+1 : val       (0..65535)
+;   +2..+3 : tx        (columna destino en tiles 8x8)
+;   +4..+5 : ty        (fila destino en tiles 8x8: 0..31 en SC5..8, 0..23 en SC2/4)
+;   +6..+7 : digits    (1..5; 0 => 5)
+;   +8..+9 : base_tile (tile ID del digito '0', ej. 48 en SC2/4)
+;  +10..+11: dst_pg    (pagina VRAM destino en SC5..8: 0..3)
+; ==============================================================================
+FUNC_HUD_NUM:
+    LD      A, (SCRMOD)
+    CP      2
+    RET     C
+
+    PUSH    IX
+    PUSH    DE
+    POP     IX
+
+    ; Extraer parametros a variables locales para liberar registros
+    LD      L, (IX+0)
+    LD      H, (IX+1)               ; HL = val (0..65535)
+    LD      A, (IX+2)
+    LD      (HUD_TX), A
+    LD      A, (IX+4)
+    LD      (HUD_TY), A
+    LD      A, (IX+6)
+    OR      A
+    JR      NZ, @HN_D_NZ
+    LD      A, 5
+@HN_D_NZ:
+    CP      6
+    JR      C, @HN_D_OK
+    LD      A, 5
+@HN_D_OK:
+    LD      (HUD_DIG), A
+    LD      A, (IX+8)
+    LD      (HUD_BASE), A
+    LD      A, (IX+10)
+    AND     03H
+    LD      (HUD_PG), A
+
+    ; Convertir HL (0..65535) a 5 digitos decimales en HUD_DIGITS[0..4]
+    LD      IX, HUD_POW10
+    LD      DE, HUD_DIGITS
+    LD      B, 5
+@HN_POW_LP:
+    PUSH    BC
+    LD      C, (IX+0)
+    LD      B, (IX+1)               ; BC = potencia de 10
+    INC     IX
+    INC     IX
+    XOR     A
+@HN_SUB_LP:
+    OR      A
+    SBC     HL, BC
+    JR      C, @HN_SUB_DONE
+    INC     A
+    JR      @HN_SUB_LP
+@HN_SUB_DONE:
+    ADD     HL, BC                  ; Restaurar resto
+    LD      (DE), A
+    INC     DE
+    POP     BC
+    DJNZ    @HN_POW_LP
+
+    ; HL = HUD_DIGITS + (5 - HUD_DIG)
+    LD      A, (HUD_DIG)
+    LD      B, A                    ; B = numero de digitos a pintar (1..5)
+    LD      A, 5
+    SUB     B
+    LD      E, A
+    LD      D, 0
+    LD      HL, HUD_DIGITS
+    ADD     HL, DE
+
+    LD      A, (SCRMOD)
+    CP      5
+    JR      NC, @HN_BITMAP
+
+    ; --- Modo Tile Nativo (SCREEN 2 / SCREEN 4): Name Table 1800h ---
+    LD      A, (HUD_TY)
+    CP      24
+    JR      NC, @HN_DONE
+    PUSH    HL                      ; Guardar puntero a primer digito
+    PUSH    BC                      ; Guardar B = digits
+    LD      L, A
+    LD      H, 0
+    ADD     HL, HL
+    ADD     HL, HL
+    ADD     HL, HL
+    ADD     HL, HL
+    ADD     HL, HL                  ; ty * 32
+    LD      A, (HUD_TX)
+    AND     1FH
+    LD      E, A
+    LD      D, 0
+    ADD     HL, DE
+    LD      DE, 1800H
+    ADD     HL, DE                  ; HL = 1800h + ty*32 + tx
+
+    ; Limitar para no cruzar fin de fila (32 - tx)
+    LD      A, 32
+    SUB     E
+    POP     BC                      ; B = digits
+    CP      B
+    JR      NC, @HN_NT_OK
+    LD      B, A
+@HN_NT_OK:
+    LD      A, B
+    OR      A
+    JR      Z, @HN_NT_SKIP
+
+    DI
+    CALL    VDP_SET_VRAM_WR
+    POP     HL                      ; HL = puntero digitos
+    LD      A, (HUD_BASE)
+    LD      D, A
+@HN_NT_LP:
+    LD      A, (HL)                 ;  7 T
+    ADD     A, D                    ;  4 T
+    OUT     (VDP_DATA_PORT), A      ; 11 T
+    INC     HL                      ;  6 T
+    NOP                             ;  4 T
+    DJNZ    @HN_NT_LP               ; 13 T -> 45 T-states entre escrituras
+    EI
+    JR      @HN_DONE
+
+@HN_NT_SKIP:
+    POP     HL
+    JR      @HN_DONE
+
+@HN_BITMAP:
+    ; --- Modo Bitmap MSX2 (SCREEN 5..8): HMMM 8x8 desde MAP_ATLAS_PG a HUD_PG ---
+    LD      A, (MAP_DEST_PG)
+    LD      D, A
+    LD      A, (MAP_TILE_SZ)
+    LD      E, A
+    PUSH    DE                      ; Preservar MAP_DEST_PG (D) y MAP_TILE_SZ (E)
+
+    LD      A, (HUD_PG)
+    LD      (MAP_DEST_PG), A
+    XOR     A
+    LD      (MAP_TILE_SZ), A        ; Digitos siempre 8x8
+    LD      DE, 8
+    LD      (BLIT_NX), DE
+    LD      (BLIT_NY), DE
+
+@HN_BM_LP:
+    PUSH    BC
+    PUSH    HL
+    LD      A, (HUD_BASE)
+    ADD     A, (HL)                 ; A = tile_id del digito
+    LD      C, A
+    LD      A, (HUD_TX)
+    LD      D, A
+    INC     A
+    LD      (HUD_TX), A
+    LD      A, (HUD_TY)
+    LD      E, A
+    LD      A, C
+    CALL    BLIT_SINGLE_TILE_HMMM
+    POP     HL
+    POP     BC
+    INC     HL
+    DJNZ    @HN_BM_LP
+
+    POP     DE                      ; Restaurar MAP_DEST_PG y MAP_TILE_SZ
+    LD      A, D
+    LD      (MAP_DEST_PG), A
+    LD      A, E
+    LD      (MAP_TILE_SZ), A
+
+@HN_DONE:
+    POP     IX
+    RET
+
+; ==============================================================================
+; E = 34 : FUNC_TRIG_LUT
+; Devuelve seno y coseno enteros (-127..+127, 16 bits con signo) para angulo 0..255.
+; Entrada (DE = SCRAP): +0..+1 : angle (0..255 = 0..360 grados)
+; Salida  (SCRAP):      +0..+1 : sin%, +2..+3 : cos%
+; ==============================================================================
+FUNC_TRIG_LUT:
+    PUSH    DE                      ; Guardar puntero SCRAP
+    LD      A, (DE)                 ; A = angle (0..255)
+    PUSH    AF
+    CALL    TRIG_CALC_SIN           ; HL = sin(angle) en 16 bits con signo
+    POP     AF
+    PUSH    HL                      ; Guardar sin%
+    ADD     A, 64                   ; cos(a) = sin(a + 64)
+    CALL    TRIG_CALC_SIN           ; HL = cos(angle)
+    EX      DE, HL                  ; DE = cos%
+    POP     BC                      ; BC = sin%
+    POP     HL                      ; HL = SCRAP
+    LD      (HL), C
+    INC     HL
+    LD      (HL), B
+    INC     HL
+    LD      (HL), E
+    INC     HL
+    LD      (HL), D
+    RET
+
+; Helper TRIG_CALC_SIN: A = angulo (0..255) -> HL = entero 16 bits (-127..+127)
+TRIG_CALC_SIN:
+    LD      C, A                    ; Guardar bit 7 (signo: 128..255 negativo)
+    AND     7FH                     ; Cuadrante en [0..127]
+    CP      64
+    JR      C, @TCS_IDX_OK
+    LD      B, A
+    LD      A, 128
+    SUB     B                       ; 128 - q (64..1)
+@TCS_IDX_OK:
+    LD      E, A
+    LD      D, 0
+    LD      HL, SIN_QTR_LUT
+    ADD     HL, DE
+    LD      A, (HL)                 ; Magnitud 0..127
+    BIT     7, C
+    JR      Z, @TCS_SIGNEXT
+    NEG                             ; Negar si angulo en 128..255
+@TCS_SIGNEXT:
+    LD      L, A
+    RLA                             ; Bit 7 (signo) -> Carry
+    SBC     A, A                    ; 00h si >= 0, FFh si < 0
+    LD      H, A
+    RET
+
+; ==============================================================================
+; E = 35 : FUNC_RND16
+; Generador pseudoaleatorio Xorshift16 (shifts 7, 9, 8; periodo exacto 65535).
+; Entrada (DE = SCRAP): +0..+1 : seed (0 = continuar secuencia, != 0 = nueva semilla)
+; Salida  (SCRAP):      +0..+1 : val% (1..65535)
+; ==============================================================================
+FUNC_RND16:
+    PUSH    DE                      ; Guardar puntero SCRAP
+    EX      DE, HL
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)                 ; DE = seed
+    LD      A, D
+    OR      E
+    JR      NZ, @RND_USE_SEED
+    LD      HL, (RNG_SEED)
+    LD      A, H
+    OR      L
+    JR      NZ, @RND_STEP
+    LD      HL, 0ACE1H              ; Semilla segura por defecto (nunca 0)
+    JR      @RND_STEP
+@RND_USE_SEED:
+    EX      DE, HL                  ; HL = nueva semilla != 0
+@RND_STEP:
+    ; Xorshift16(7, 9, 8): x ^= x<<7; x ^= x>>9; x ^= x<<8
+    LD      A, H
+    RRA                             ; H.0 -> Carry
+    LD      A, L
+    RRA                             ; Carry(H.0)->A.7, L.7..1->A.6..0, L.0->Carry
+    XOR     H
+    LD      H, A
+    LD      A, 0                    ; Preservar Carry (L.0)!
+    RRA                             ; L.0 -> A.7
+    XOR     L
+    LD      L, A                    ; HL ^= (HL << 7)
+    LD      A, H
+    SRL     A
+    XOR     L
+    LD      L, A                    ; HL ^= (HL >> 9); A = nuevo L
+    XOR     H
+    LD      H, A                    ; HL ^= (HL << 8)
+    LD      (RNG_SEED), HL
+
+    EX      DE, HL                  ; DE = val%
+    POP     HL                      ; HL = SCRAP
+    LD      (HL), E
+    INC     HL
+    LD      (HL), D
+    RET
+
+; ==============================================================================
+; E = 36 : FUNC_DISK_SAVE_MEM
+; Crea/sobrescribe un archivo en disco MSX-DOS 2 y vuelca `length` bytes desde
+; `src_addr` (0 = INTERNAL_MAP_BUF en P1) usando DMA_BUF (0080h) como puente.
+; Entrada (DE = SCRAP):
+;   +0..+1 : name_addr (0 = usar DMA_BUF en 0080h, ej. $&80 = "SAVE.DAT")
+;   +2..+3 : src_addr  (0 = INTERNAL_MAP_BUF, o direccion en P0/P1/P2/P3)
+;   +4..+5 : length    (bytes a escribir, 0..65535)
+; Salida (SCRAP):
+;   +0..+1 : err%           (0 = OK, != 0 = error MSX-DOS 2)
+;   +2..+3 : bytes_written% (bytes realmente escritos)
+; ==============================================================================
+FUNC_DISK_SAVE_MEM:
+    PUSH    DE                      ; Guardar puntero SCRAP
+    EX      DE, HL
+    LD      E, (HL)
+    INC     HL
+    LD      D, (HL)                 ; DE = name_addr
+    INC     HL
+    LD      C, (HL)
+    INC     HL
+    LD      B, (HL)                 ; BC = src_addr
+    LD      A, B
+    OR      C
+    JR      NZ, @DSM_SRC_OK
+    LD      BC, INTERNAL_MAP_BUF
+@DSM_SRC_OK:
+    LD      (DK_DST_PTR), BC
+    INC     HL
+    LD      C, (HL)
+    INC     HL
+    LD      B, (HL)                 ; BC = length
+    LD      (DK_REM_LEN), BC
+
+    LD      HL, 0
+    LD      (DK_TOTAL), HL
+
+    ; 1. Crear archivo (convirtiendo CR -> 0 en DMA_BUF)
+    CALL    DISK_CREATE_PATH        ; Carry=1 si error (A=err); Carry=0 -> DK_HANDLE
+    JR      C, @DSM_ERR
+
+@DSM_LP:
+    LD      HL, (DK_REM_LEN)
+    LD      A, H
+    OR      L
+    JR      Z, @DSM_OK
+    LD      DE, 128
+    OR      A
+    SBC     HL, DE
+    JR      C, @DSM_LAST
+    LD      (DK_REM_LEN), HL
+    LD      BC, 128
+    JR      @DSM_CPY
+@DSM_LAST:
+    ADD     HL, DE                  ; HL = restante (1..127)
+    LD      B, H
+    LD      C, L
+    LD      DE, 0
+    LD      (DK_REM_LEN), DE
+@DSM_CPY:
+    ; Copiar BC bytes de DK_DST_PTR (seguro P1!) a DMA_BUF (0080h, P0)
+    PUSH    BC                      ; Guardar longitud del bloque
+    LD      HL, (DK_DST_PTR)
+    LD      DE, DMA_BUF
+    LDIR
+    LD      (DK_DST_PTR), HL
+    POP     HL                      ; HL = bytes a escribir (1..128)
+
+    LD      A, (DK_HANDLE)
+    LD      B, A
+    LD      DE, DMA_BUF
+    LD      C, DOS_WRITE
+    CALL    BDOS_SAFE               ; A = error, HL = bytes escritos
+    OR      A
+    JR      NZ, @DSM_ERR_CL
+    LD      DE, (DK_TOTAL)
+    ADD     HL, DE
+    LD      (DK_TOTAL), HL
+    JR      @DSM_LP
+
+@DSM_OK:
+    CALL    DISK_CLOSE_HANDLE
+    POP     HL                      ; HL = SCRAP
+    LD      (HL), 0
+    INC     HL
+    LD      (HL), 0
+    INC     HL
+    LD      DE, (DK_TOTAL)
+    LD      (HL), E
+    INC     HL
+    LD      (HL), D
+    RET
+
+@DSM_ERR_CL:
+    PUSH    AF
+    CALL    DISK_CLOSE_HANDLE
+    POP     AF
+@DSM_ERR:
+    POP     HL                      ; HL = SCRAP
+    LD      (HL), A
+    INC     HL
+    LD      (HL), 0
+    INC     HL
+    LD      DE, (DK_TOTAL)
+    LD      (HL), E
+    INC     HL
+    LD      (HL), D
+    RET
+
+; Tabla de potencias de 10 (HUD_NUM) y cuarto de onda seno 0..64 -> 0..127 (TRIG_LUT)
+HUD_POW10:
+    DEFW    10000, 1000, 100, 10, 1
+
+SIN_QTR_LUT:
+    DEFB      0,   3,   6,   9,  12,  16,  19,  22
+    DEFB     25,  28,  31,  34,  37,  40,  43,  46
+    DEFB     49,  51,  54,  57,  60,  63,  65,  68
+    DEFB     71,  73,  76,  78,  81,  83,  85,  88
+    DEFB     90,  92,  94,  96,  98, 100, 102, 104
+    DEFB    106, 107, 109, 111, 112, 113, 115, 116
+    DEFB    117, 118, 120, 121, 122, 122, 123, 124
+    DEFB    125, 125, 126, 126, 126, 127, 127, 127
+    DEFB    127
+
 ; ==============================================================================
 ; VARIABLES Y BUFFERS EN RAM DEL DRIVER (PAGINA 1)
 ; ==============================================================================
@@ -3801,6 +4532,17 @@ PAL_BASE:
     DEFB    11H, 04H, 65H, 02H, 55H, 05H, 77H, 07H
 
 PAL_WORK:           DEFS 32
+
+
+; --- Bloque 5: Input, HUD Numerico y PRNG ---
+INP_PREV:           DEFB 0, 0       ; Estado previo Joy1/KB y Joy2/KB
+HUD_TX:             DEFB 0
+HUD_TY:             DEFB 0
+HUD_DIG:            DEFB 5
+HUD_BASE:           DEFB 48
+HUD_PG:             DEFB 0
+HUD_DIGITS:         DEFS 5
+RNG_SEED:           DEFW 0ACE1H
 
 ; --- Tablas sombra de sprites (Pagina 1) ---
 SHADOW_SAT:         DEFS 128        ; 32 sprites x 4 bytes
