@@ -6,7 +6,7 @@
 ;                 SYS 153, func [, arg1..arg8] [TO var1..var8]
 ;
 ; --- Bloque 1 (v1.0): VSYNC + Shadow SAT/SCT con rotacion de sprites ---
-;   E = 0  : FUNC_PRESENCE  -> Estandar EXTBIO (A=153, BC=0133h, nombre en KFUNC)
+;   E = 0  : FUNC_PRESENCE  -> Estandar EXTBIO (A=153, BC=0134h, nombre en KFUNC)
 ;   E = 1  : GAME_INIT      -> Inicializa motor, Shadow SAT/SCT y limpia sprites
 ;                              Args: [max_sprites (0=defecto)], [rot_mode (0..2)]
 ;                              Ret:  TO ver%, scrmod%, spr_count%
@@ -77,13 +77,14 @@
 ;   E = 26 : PAL_ROTATE     -> Rota ciclicamente colores en PAL_BASE (+ VDP opcional)
 ;                              Args: first, count (2..16), dir (0=der,1=izq), [apply]
 ;   E = 27 : SPLIT_ON       -> Activa split-screen R#19 (SCREEN 5..8, respeta sprites P1)
-;                              Args: split_y, top_pg, top_sy, bot_pg, bot_vy, flags, bot_bg
+;                              Args: split_y, top_pg, top_sy, bot_pg, bot_vy, flags, hud_bg
+;                              flags: b0=SPD HUD, b1=hud_bg, b2=no P1, b3=R#18 ambos, b4=HUD_TOP
 ;                              Ret:  TO st% (0=OK, 1=clamped por sprites P1, 2=modo<5)
 ;   E = 28 : SPLIT_UPDATE   -> Actualiza parametros split (-1 = mantener actual)
-;                              Args: top_sy, top_pg, split_y, bot_vy -> Ret: TO st%
+;                              Args: top_sy, game_pg, split_y, bot_vy -> Ret: TO st%
 ;   E = 29 : SPLIT_OFF      -> Desactiva IE1, restaura VDP y desengancha H.KEYI/H.TIMI
 ;   E = 30 : SET_ADJUST     -> Ajuste fino VDP R#18 (dx, [dy]: -8..+7 o 0..15)
-;                              Compatible con Split-Screen (HUD inferior fijo)
+;                              Compatible con Split-Screen (HUD fijo arriba o abajo)
 ; ==============================================================================
 
 ; --- Constantes del sistema MSX / BIOS / BDOS / VDP ---
@@ -150,7 +151,7 @@ DEVICE_ID:
 DEVICE_NAME:
     DEFM    "BBC Game Engine", 0    ; +3..+12h (16 bytes)
 DEVICE_VERSION:
-    DEFW    0133H                   ; Version 1.33 (Bloques 1..4 + IE1-gated Split)
+    DEFW    0134H                   ; Version 1.34 (Bloques 1..4 + HUD_TOP)
 
 ; ==============================================================================
 ; DESPACHADOR PRINCIPAL EXTBIO
@@ -1905,7 +1906,11 @@ DO_SPR_FLUSH_RAW:
     LD      A, (P3_ACTIVE)
     OR      A
     JR      Z, @FL_HY_BIOS
+    LD      A, (P3_FLAGS)
+    BIT     4, A                    ; HUD_TOP? (zona de juego abajo)
     LD      A, (P3_TOP_R23)
+    JR      Z, @FL_HY_ADD
+    LD      A, (P3_BOT_R23)
     JR      @FL_HY_ADD
 @FL_HY_BIOS:
     LD      A, (RG23SAV)
@@ -2980,8 +2985,9 @@ WAIT_B_VBLANKS:
 ;   +4..+5 : top_scroll_y (0..255)
 ;   +6..+7 : bot_page     (0..3 en SC5/6, 0..1 en SC7/8)
 ;   +8..+9 : bot_vram_y   (0..255)
-;  +10..+11: flags        (bit0=ocultar sprites abajo, bit1=bot_bg, bit2=sin guarda P1)
-;  +12..+13: bot_bg_color (valor R#7 si flags bit 1 = 1)
+;  +10..+11: flags        (b0=ocultar spr HUD, b1=hud_bg, b2=no guarda P1,
+;                          b3=R#18 ambas zonas, b4=HUD_TOP: marcador arriba)
+;  +12..+13: hud_bg_color (valor R#7 del HUD si flags bit 1 = 1)
 ; Salida (SCRAP+0, TO st%):
 ;   0 = OK, 1 = bot_vram_y recortado por sprites P1, 2 = modo < SCREEN 5
 ; ==============================================================================
@@ -3036,8 +3042,7 @@ FUNC_SPLIT_ON:
     ; 3. Aplicar guarda de tablas de sprites en Pagina 1 de GRX.LIB
     LD      A, (IX+8)               ; bot_vram_y solicitado
     LD      (SPL_CUR_BOT_VY), A
-    CALL    SPL_CLAMP_P1            ; A = bot_vy seguro, D = status (0/1)
-    LD      (SPL_CUR_BOT_VY), A
+    CALL    SPL_CLAMP_P1            ; Valida bot_vy y top_sy (si HUD_TOP); D = status (0/1)
     LD      (IX+0), D               ; Devolver status en SCRAP+0
     LD      (IX+1), 0
 
@@ -3123,10 +3128,10 @@ FUNC_SPLIT_ON:
 ; Actualizacion atomica por fotograma (-1 / &FFFF mantiene el valor actual).
 ; Entrada (DE = SCRAP):
 ;   +0..+1 : top_scroll_y (-1 mantener)
-;   +2..+3 : top_page     (-1 mantener)
+;   +2..+3 : game_page    (top_pg si bit4=0; bot_pg si bit4=1 HUD_TOP; -1 igual)
 ;   +4..+5 : split_y      (-1 mantener)
 ;   +6..+7 : bot_vram_y   (-1 mantener)
-; Salida (SCRAP+0, TO st%): 0 = OK, 1 = bot_vram_y recortado por sprites P1
+; Salida (SCRAP+0, TO st%): 0 = OK, 1 = recortado por sprites en Pagina 1
 ; ==============================================================================
 FUNC_SPLIT_UPDATE:
     PUSH    IX
@@ -3141,7 +3146,7 @@ FUNC_SPLIT_UPDATE:
     LD      (SPL_CUR_TOP_SY), A
 
 @SU_CHK_PG:
-    ; arg2: top_page
+    ; arg2: game_page (top_pg si HUD abajo; bot_pg si HUD_TOP bit 4 = 1)
     LD      A, (IX+3)
     INC     A
     JR      Z, @SU_CHK_Y
@@ -3153,7 +3158,15 @@ FUNC_SPLIT_UPDATE:
 @SU_PGM:
     LD      A, (IX+2)
     AND     C
+    LD      B, A
+    LD      A, (SPL_CUR_FLAGS)
+    BIT     4, A                    ; HUD_TOP? -> conmutar bot_pg (juego abajo)
+    LD      A, B
+    JR      NZ, @SU_SET_BPG
     LD      (SPL_CUR_TOP_PG), A
+    JR      @SU_CHK_Y
+@SU_SET_BPG:
+    LD      (SPL_CUR_BOT_PG), A
 
 @SU_CHK_Y:
     ; arg3: split_y
@@ -3181,9 +3194,7 @@ FUNC_SPLIT_UPDATE:
 
 @SU_RECLAMP:
     ; Revalidar siempre contra sprites de Pagina 1 (por si cambio split_y)
-    LD      A, (SPL_CUR_BOT_VY)
     CALL    SPL_CLAMP_P1
-    LD      (SPL_CUR_BOT_VY), A
     LD      (IX+0), D
     LD      (IX+1), 0
 
@@ -3333,13 +3344,21 @@ FUNC_SET_ADJUST:
     OR      A
     JR      Z, @SA_DIRECT
 
-    ; Split activo: actualizar zona superior (HUD inferior sigue en P3_BOT_R18)
+    ; Split activo: aplicar R#18 a zona de juego (arriba si b4=0, abajo si b4=1)
+    LD      A, (SPL_CUR_FLAGS)
+    BIT     3, A                    ; Bit 3: aplicar R#18 a ambas zonas?
+    JR      NZ, @SA_BOTH
+    BIT     4, A                    ; Bit 4: HUD_TOP (zona de juego abajo)?
+    LD      A, B
+    JR      NZ, @SA_BOT_ONLY
+    LD      (P3_TOP_R18), A
+    JR      @SA_DONE
+@SA_BOT_ONLY:
+    LD      (P3_BOT_R18), A
+    JR      @SA_DONE
+@SA_BOTH:
     LD      A, B
     LD      (P3_TOP_R18), A
-    LD      A, (SPL_CUR_FLAGS)
-    BIT     3, A                    ; Bit 3: aplicar R#18 tambien al HUD?
-    JR      Z, @SA_DONE
-    LD      A, B
     LD      (P3_BOT_R18), A
     JR      @SA_DONE
 
@@ -3359,20 +3378,15 @@ FUNC_SET_ADJUST:
 ; Protege las tablas de sprites de GRX.LIB v2.6 al final de Pagina 1:
 ;   SCREEN 5/6: SCT=F400h (linea 232), SAT=F600h, SPT=F800h..FFFFh
 ;   SCREEN 7/8: SPT=1F000h (linea 240), SCT=1F800h, SAT=1FA00h
-; Entrada: A = bot_vram_y solicitado
-; Salida:  A = bot_vram_y seguro, D = 0 (OK) o 1 (recortado)
+; Valida SPL_CUR_BOT_VY (si bot_pg==1) y SPL_CUR_TOP_SY (si HUD_TOP y top_pg==1).
+; Salida: D = 0 (OK) o 1 (alguna coordenada recortada por seguridad)
 ; ------------------------------------------------------------------------------
 SPL_CLAMP_P1:
-    LD      H, A                    ; H = bot_vram_y solicitado
     LD      D, 0                    ; status = 0 (OK)
-
-    LD      A, (SPL_CUR_BOT_PG)
-    CP      1
-    JR      NZ, @SCLP_OK            ; Solo Pagina 1 aloja sprites de GRX.LIB
 
     LD      A, (SPL_CUR_FLAGS)
     BIT     2, A                    ; ALLOW_P1_UNSAFE?
-    JR      NZ, @SCLP_OK
+    RET     NZ
 
     ; max_safe_y = 232 (SC5/6) o 240 (SC7/8)
     LD      A, (SCRMOD)
@@ -3381,6 +3395,11 @@ SPL_CLAMP_P1:
     JR      C, @SCLP_GOT_MAX
     LD      E, 240
 @SCLP_GOT_MAX:
+    ; 1. Comprobar zona inferior si bot_pg == 1
+    LD      A, (SPL_CUR_BOT_PG)
+    CP      1
+    JR      NZ, @SCLP_CHK_TOP
+
     ; bot_height = 212 - split_y (9..204)
     LD      A, (SPL_CUR_Y)
     LD      B, A
@@ -3391,15 +3410,31 @@ SPL_CLAMP_P1:
     ; max_start = max_safe_y - bot_height (28..231, sin underflow)
     LD      A, E
     SUB     L                       ; A = max_start
-    CP      H                       ; max_start - bot_vram_y
-    JR      NC, @SCLP_OK            ; bot_vram_y <= max_start -> seguro
+    LD      HL, SPL_CUR_BOT_VY
+    CP      (HL)                    ; max_start - bot_vram_y
+    JR      NC, @SCLP_CHK_TOP       ; bot_vram_y <= max_start -> seguro
+    LD      (HL), A                 ; Recortar SPL_CUR_BOT_VY a max_start
+    LD      D, 1
 
-    ; Excede zona segura: recortar a max_start (ya esta en A)
-    LD      D, 1                    ; status = 1 (clamped)
-    RET
+@SCLP_CHK_TOP:
+    ; 2. Si HUD_TOP (bit 4 = 1) y top_pg == 1, comprobar zona superior
+    LD      A, (SPL_CUR_FLAGS)
+    BIT     4, A
+    RET     Z
+    LD      A, (SPL_CUR_TOP_PG)
+    CP      1
+    RET     NZ
 
-@SCLP_OK:
-    LD      A, H
+    ; max_start = max_safe_y - split_y (29..232, sin underflow)
+    LD      A, (SPL_CUR_Y)
+    LD      B, A
+    LD      A, E
+    SUB     B                       ; A = max_start
+    LD      HL, SPL_CUR_TOP_SY
+    CP      (HL)                    ; max_start - top_sy
+    RET     NC                      ; top_sy <= max_start -> seguro
+    LD      (HL), A                 ; Recortar SPL_CUR_TOP_SY a max_start
+    LD      D, 1
     RET
 
 ; ------------------------------------------------------------------------------
@@ -3436,35 +3471,63 @@ SPL_SYNC_P3_BLOCK:
     LD      (P3_BOT_R23), A
 
     ; P3_TOP_R8 / P3_BOT_R8 preservando todos los bits de RG8SAV
+    ; Bit 0 (SPD en HUD): abajo si bit4=0, arriba si bit4=1 (HUD_TOP)
     LD      A, (RG8SAV)
     LD      (P3_TOP_R8), A
-    LD      B, A
-    LD      A, (SPL_CUR_FLAGS)
-    BIT     0, A                    ; HIDE_SPR_BOT?
-    LD      A, B
-    JR      Z, @SSP_ST_R8
-    OR      02H                     ; bit 1 (SPD) = 1 -> ocultar sprites abajo
-@SSP_ST_R8:
     LD      (P3_BOT_R8), A
-
-    ; Ajuste fino R#18: zona superior = SPL_CUR_R18, HUD inferior = RG18SAV
-    ; (salvo flags bit 3 = 1, que aplica SPL_CUR_R18 a toda la pantalla)
-    LD      A, (SPL_CUR_R18)
-    LD      (P3_TOP_R18), A
     LD      B, A
     LD      A, (SPL_CUR_FLAGS)
-    BIT     3, A
-    JR      NZ, @SSP_BOT_R18
-    LD      A, (RG18SAV)
-    LD      B, A
-@SSP_BOT_R18:
+    BIT     0, A                    ; Ocultar sprites en el HUD?
+    JR      Z, @SSP_R18
+    LD      C, A                    ; Guardar flags en C
     LD      A, B
+    OR      02H                     ; bit 1 (SPD) = 1 -> ocultar sprites
+    BIT     4, C                    ; HUD_TOP?
+    JR      NZ, @SSP_R8_TOP
+    LD      (P3_BOT_R8), A
+    JR      @SSP_R18
+@SSP_R8_TOP:
+    LD      (P3_TOP_R8), A
+
+@SSP_R18:
+    ; Ajuste fino R#18: zona juego = SPL_CUR_R18, HUD = RG18SAV
+    ; (salvo flags bit 3 = 1, que aplica SPL_CUR_R18 a ambas zonas)
+    LD      A, (RG18SAV)
+    LD      (P3_TOP_R18), A
+    LD      (P3_BOT_R18), A
+    LD      A, (SPL_CUR_R18)
+    LD      B, A
+    LD      A, (SPL_CUR_FLAGS)
+    BIT     3, A                    ; Aplicar a ambas zonas?
+    JR      NZ, @SSP_R18_BOTH
+    BIT     4, A                    ; HUD_TOP? (zona de juego abajo)
+    LD      A, B
+    JR      NZ, @SSP_R18_BOT
+    LD      (P3_TOP_R18), A
+    JR      @SSP_R7
+@SSP_R18_BOT:
+    LD      (P3_BOT_R18), A
+    JR      @SSP_R7
+@SSP_R18_BOTH:
+    LD      A, B
+    LD      (P3_TOP_R18), A
     LD      (P3_BOT_R18), A
 
-    ; Colores de fondo/borde opcionales (R#7)
+@SSP_R7:
+    ; Colores de fondo/borde opcionales (R#7 si bit 1 = 1)
+    ; hud_bg (SPL_CUR_BOT_BG) va al HUD; RG7SAV va a la zona de juego
+    LD      A, (SPL_CUR_FLAGS)
+    BIT     4, A                    ; HUD_TOP?
+    JR      NZ, @SSP_R7_TOP
     LD      A, (RG7SAV)
     LD      (P3_TOP_R7), A
     LD      A, (SPL_CUR_BOT_BG)
+    LD      (P3_BOT_R7), A
+    RET
+@SSP_R7_TOP:
+    LD      A, (SPL_CUR_BOT_BG)
+    LD      (P3_TOP_R7), A
+    LD      A, (RG7SAV)
     LD      (P3_BOT_R7), A
     RET
 
