@@ -11,9 +11,14 @@ SRCSC = ./extensions/ld.asm mapper.asm
 SRCSD = ./extensions/ppibios.asm 
 #ADVANCED GAMING EXTENSION
 SRCSE = ./extensions/agxbios.asm 
+#mode7
+SRCSF = ./extensions/ttxbios.asm
 
 bbcbasic.com: $(SRCS)
 	$(AS) -s -m -l -mz80 -b $(SRCS) -o$@ 
+	mv ./$@ $(BINFOLDER)
+ttx.lib: $(SRCSE)
+	$(AS) -s -m -l -mz80 -b $(SRCSF) -o$@
 	mv ./$@ $(BINFOLDER)
 agx.lib: $(SRCSE)
 	$(AS) -s -m -l -mz80 -b $(SRCSE) -o$@

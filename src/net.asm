@@ -14,6 +14,7 @@
 	PUBLIC	NET_BPUT
 	PUBLIC	NET_SHUT
 	PUBLIC	NET_STAT
+	PUBLIC	NET_EXT
 
 	EXTERN	LTRAP
 
@@ -465,7 +466,6 @@ NET_OPEN:
 
 @NO_CONN_OK:
 	; 7. Registrar datos del socket en NET_SOCK_TBL[slot]
-	LD	A,(NET_CUR_SLOT)
 	CALL	NET_SLOT_PTR		; HL = entrada en NET_SOCK_TBL
 	LD	A,(NET_TMP_CONN)
 	LD	(HL),A			; +0: conn_id
@@ -509,32 +509,12 @@ NET_OPEN:
 ;   Outputs: A = byte leido (0 si EOF), Carry = 0 OK / Carry = 1 EOF
 ; =============================================================================
 NET_BGET:
-	LD	A,B
-	AND	7FH
-	LD	(NET_CUR_SLOT),A
-	CALL	NET_SLOT_PTR		; HL = &slot
-	PUSH	HL
-	LD	DE,4
-	ADD	HL,DE
-	LD	A,(HL)			; proto (0 = libre)
-	POP	HL
-	OR	A
-	JP	Z,@NBG_EOF		; Slot cerrado
+	CALL	NET_PREP_HANDLE		; HL = &slot, A = proto
+	JR	Z,@NBG_EOF		; Slot cerrado o invalido
 
 	; Si quedan bytes pendientes en tx_buf, enviarlos antes de esperar RX
-	PUSH	HL
-	INC	HL
-	INC	HL
-	INC	HL			; HL = &slot+3 (tx_len)
-	LD	A,(HL)
-	POP	HL
-	OR	A
-	JR	Z,@NBG_CHK_RX
-	CALL	NET_FLUSH_TX
-	LD	A,(NET_CUR_SLOT)
-	CALL	NET_SLOT_PTR		; Restaurar HL = &slot
+	CALL	NET_MAYBE_FLUSH_TX	; Restaura HL = &slot
 
-@NBG_CHK_RX:
 	; Comprobar si quedan bytes en el buffer RX local
 	INC	HL
 	LD	E,(HL)			; E = rx_pos
@@ -542,7 +522,7 @@ NET_BGET:
 	LD	D,(HL)			; D = rx_len
 	LD	A,E
 	CP	D
-	JP	C,@NBG_FROM_BUF		; rx_pos < rx_len -> devolver directo
+	JR	C,@NBG_FROM_BUF		; rx_pos < rx_len -> devolver directo
 
 	; Comprobar protocolo (+4)
 	INC	HL
@@ -554,47 +534,18 @@ NET_BGET:
 	; --- Polling RX para TCP ---
 @NBG_POLL:
 	CALL	NET_CHK_ESC
-	JP	C,@NBG_EOF
-	LD	A,TCPIP_WAIT
-	CALL	NET_CALL_UNAPI
-
-	LD	A,(NET_CUR_SLOT)
-	CALL	NET_SLOT_PTR
-	LD	B,(HL)			; B = conn_id
-	LD	A,(NET_CUR_SLOT)
-	CALL	NET_RXBUF_PTR		; DE = rx_buf del slot
-	LD	HL,NET_RX_SIZE
-	LD	A,TCPIP_TCP_RCV
-	CALL	NET_CALL_UNAPI
-	LD	(NET_DBG_RX),A
+	JR	C,@NBG_EOF
+	CALL	NET_RX_TRY		; TCPIP_WAIT + TCPIP_TCP_RCV
 	OR	A
-	JP	NZ,@NBG_EOF		; Error en TCPIP_TCP_RCV
-
-	; BC = bytes recibidos
+	JR	NZ,@NBG_EOF		; Error en TCPIP_TCP_RCV
 	LD	A,B
 	OR	C
-	JR	NZ,@NBG_GOT_DATA
+	JR	NZ,@NBG_FROM_BUF	; Datos ya guardados en rx_buf
 
 	; 0 bytes recibidos -> consultar si el socket sigue abierto
-	LD	A,(NET_CUR_SLOT)
-	CALL	NET_SLOT_PTR
-	LD	B,(HL)			; B = conn_id
-	LD	HL,0
-	LD	A,TCPIP_TCP_STATE
-	CALL	NET_CALL_UNAPI
-	OR	A
-	JR	NZ,@NBG_EOF		; Error en TCPIP_TCP_STATE
-	LD	A,H
-	OR	L
-	JR	NZ,@NBG_POLL		; Hay datos recien llegados
-	LD	A,B
-	CP	TCP_ST_ESTAB
-	JR	Z,@NBG_POLL		; Sigue conectado -> seguir esperando
-	CP	TCP_ST_SYNSENT
-	JR	Z,@NBG_POLL
-	CP	TCP_ST_SYNRCVD
-	JR	Z,@NBG_POLL
-	JR	@NBG_EOF		; Cerrado
+	CALL	NET_TCP_OPEN_CHK
+	JR	NZ,@NBG_POLL
+	JR	@NBG_EOF
 
 	; --- Polling RX para UDP (con timeout de seguridad) ---
 @NBG_UDP_START:
@@ -603,27 +554,15 @@ NET_BGET:
 
 @NBG_UDP_POLL:
 	CALL	NET_CHK_ESC
-	JP	C,@NBG_EOF
-	LD	A,TCPIP_WAIT
-	CALL	NET_CALL_UNAPI
-
-	LD	A,(NET_CUR_SLOT)
-	CALL	NET_SLOT_PTR
-	LD	B,(HL)			; B = conn_id
-	LD	A,(NET_CUR_SLOT)
-	CALL	NET_RXBUF_PTR		; DE = rx_buf del slot
-	EX	DE,HL			; HL = rx_buf (destino en TCPIP_UDP_RCV)
-	LD	DE,NET_RX_SIZE		; DE = tamano maximo
-	LD	A,TCPIP_UDP_RCV
-	CALL	NET_CALL_UNAPI
-	LD	(NET_DBG_RX),A
+	JR	C,@NBG_EOF
+	CALL	NET_RX_TRY		; TCPIP_WAIT + TCPIP_UDP_RCV
 	CP	ERR_NO_DATA
 	JR	Z,@NBG_UDP_WAIT		; Sin datagrama aun -> descontar tick
 	OR	A
-	JP	NZ,@NBG_EOF		; Error real en TCPIP_UDP_RCV
+	JR	NZ,@NBG_EOF		; Error real en TCPIP_UDP_RCV
 	LD	A,B
 	OR	C
-	JR	NZ,@NBG_GOT_DATA
+	JR	NZ,@NBG_FROM_BUF
 
 @NBG_UDP_WAIT:
 	LD	HL,(NET_TMP_TMO)
@@ -634,24 +573,13 @@ NET_BGET:
 	JR	NZ,@NBG_UDP_POLL
 	JR	@NBG_EOF		; Timeout agotado -> EOF sin colgar el MSX
 
-@NBG_GOT_DATA:
-	; Actualizar rx_pos = 0, rx_len = C
-	LD	A,(NET_CUR_SLOT)
-	CALL	NET_SLOT_PTR
-	INC	HL
-	LD	(HL),0			; rx_pos = 0
-	INC	HL
-	LD	(HL),C			; rx_len = C
-
 @NBG_FROM_BUF:
 	; Leer rx_pos actual, incrementarlo y devolver rx_buf[rx_pos]
-	LD	A,(NET_CUR_SLOT)
 	CALL	NET_SLOT_PTR
 	INC	HL
 	LD	C,(HL)			; C = rx_pos actual
 	INC	(HL)			; rx_pos++
 
-	LD	A,(NET_CUR_SLOT)
 	CALL	NET_RXBUF_PTR		; DE = base rx_buf (preserva C)
 	LD	L,C
 	LD	H,0
@@ -666,33 +594,64 @@ NET_BGET:
 	RET
 
 ; =============================================================================
+; NET_EXT:
+; Sondeo no bloqueante de bytes disponibles en NET_RX_POOL (para EXT#ch%).
+; Si hay bytes TX pendientes los envia primero; si RX esta vacio hace 1 poll.
+;   Inputs:  B = handle virtual (80h | slot_idx)
+;   Outputs: HL = bytes disponibles en NET_RX_POOL (0..NET_RX_SIZE)
+; =============================================================================
+NET_EXT:
+	CALL	NET_PREP_HANDLE		; HL = &slot, A = proto
+	JR	Z,@NE_ZERO		; Slot libre o fuera de rango
+
+	; Vaciar tx_buf pendiente (claves Viewdata sin LF / datagramas UDP)
+	CALL	NET_MAYBE_FLUSH_TX	; Restaura HL = &slot
+
+	; Fast-path: si ya hay bytes sin leer en NET_RX_POOL, devolverlos
+	INC	HL
+	LD	E,(HL)			; E = rx_pos
+	INC	HL
+	LD	A,(HL)			; A = rx_len
+	SUB	E			; A = rx_len - rx_pos
+	JR	NZ,@NE_RET_A
+
+	; Buffer vacio: 1 sondeo no bloqueante UNAPI (TCPIP_WAIT + RCV)
+	CALL	NET_RX_TRY
+	OR	A
+	JR	NZ,@NE_ZERO		; Error o ERR_NO_DATA -> 0 bytes
+	LD	A,B
+	OR	C
+	JR	Z,@NE_ZERO		; 0 bytes recibidos
+	LD	A,C			; BC <= NET_RX_SIZE (128)
+
+@NE_RET_A:
+	LD	L,A
+	LD	H,0
+	RET
+
+@NE_ZERO:
+	LD	HL,0
+	RET
+
+; =============================================================================
 ; NET_BPUT:
 ; Escribir 1 byte en el buffer TX del socket.
 ; En TCP hace flush en LF o buffer lleno; en UDP mantiene el datagrama unido
-; hasta NET_BGET, NET_SHUT o buffer lleno.
+; hasta NET_BGET, NET_EXT, NET_SHUT o buffer lleno.
 ;   Inputs: B = handle virtual (80h | slot_idx), A = byte a enviar
 ; =============================================================================
 NET_BPUT:
 	LD	(NET_TMP_BYTE),A
-	LD	A,B
-	AND	7FH
-	LD	(NET_CUR_SLOT),A
-
-	CALL	NET_SLOT_PTR
+	CALL	NET_PREP_HANDLE		; HL = &slot, A = proto
+	RET	Z			; Slot cerrado o invalido
+	LD	B,A			; B = proto
 	INC	HL
 	INC	HL
 	INC	HL			; HL = &tx_len (+3)
 	LD	C,(HL)			; C = tx_len actual
-	INC	HL			; HL = &proto (+4)
-	LD	A,(HL)
-	OR	A
-	RET	Z			; Slot cerrado
-	LD	B,A			; B = proto
-	DEC	HL			; HL = &tx_len (+3)
 	INC	(HL)			; tx_len++
 
 	; Guardar byte en tx_buf[C] (NET_TXBUF_PTR preserva BC)
-	LD	A,(NET_CUR_SLOT)
 	CALL	NET_TXBUF_PTR		; DE = base tx_buf
 	LD	L,C
 	LD	H,0
@@ -726,19 +685,11 @@ NET_BPUT:
 ;   Inputs: B = handle virtual (80h | slot_idx)
 ; =============================================================================
 NET_SHUT:
-	LD	A,B
-	AND	7FH
-	LD	(NET_CUR_SLOT),A
-	CALL	NET_SLOT_PTR
-	LD	DE,4
-	ADD	HL,DE
-	LD	A,(HL)			; proto
-	OR	A
+	CALL	NET_PREP_HANDLE		; HL = &slot, A = proto
 	RET	Z			; Ya estaba libre
 
 	CALL	NET_FLUSH_TX
 
-	LD	A,(NET_CUR_SLOT)
 	CALL	NET_SLOT_PTR
 	LD	B,(HL)			; B = conn_id
 	LD	DE,4
@@ -746,11 +697,10 @@ NET_SHUT:
 	LD	A,(HL)			; proto
 	LD	(HL),PROTO_FREE		; Liberar slot
 	CP	PROTO_UDP
-	JR	Z,@NSH_UDP
 	LD	A,TCPIP_TCP_CLOSE
-	JP	NET_CALL_UNAPI
-@NSH_UDP:
+	JR	NZ,@NSH_DO
 	LD	A,TCPIP_UDP_CLOSE
+@NSH_DO:
 	JP	NET_CALL_UNAPI
 
 ; =============================================================================
@@ -760,17 +710,8 @@ NET_SHUT:
 ;   Outputs: A = 0 (Z) si EOF/cerrado, A = 1 (NZ) si quedan datos o abierto
 ; =============================================================================
 NET_STAT:
-	LD	A,B
-	AND	7FH
-	LD	(NET_CUR_SLOT),A
-	CALL	NET_SLOT_PTR
-	PUSH	HL
-	LD	DE,4
-	ADD	HL,DE
-	LD	A,(HL)			; proto
-	POP	HL
-	OR	A
-	JR	Z,@NST_EOF		; Slot libre -> EOF
+	CALL	NET_PREP_HANDLE		; HL = &slot, A = proto
+	RET	Z			; Slot libre -> A=0, Z=1 (EOF)
 
 	; 1. Si quedan bytes en rx_buf local -> NO es EOF
 	INC	HL
@@ -790,28 +731,7 @@ NET_STAT:
 	; 3. TCP: consultar estado real en UNAPI
 	LD	A,TCPIP_WAIT
 	CALL	NET_CALL_UNAPI
-	LD	A,(NET_CUR_SLOT)
-	CALL	NET_SLOT_PTR
-	LD	B,(HL)			; B = conn_id
-	LD	HL,0
-	LD	A,TCPIP_TCP_STATE
-	CALL	NET_CALL_UNAPI
-	OR	A
-	JR	NZ,@NST_EOF		; Error / cerrada -> EOF
-	LD	A,H
-	OR	L
-	JR	NZ,@NST_NOT_EOF		; Hay bytes pendientes de leer en UNAPI
-	LD	A,B
-	CP	TCP_ST_ESTAB
-	JR	Z,@NST_NOT_EOF
-	CP	TCP_ST_SYNSENT
-	JR	Z,@NST_NOT_EOF
-	CP	TCP_ST_SYNRCVD
-	JR	Z,@NST_NOT_EOF
-
-@NST_EOF:
-	XOR	A			; A = 0, Z = 1 (EOF)
-	RET
+	JP	NET_TCP_OPEN_CHK
 
 @NST_NOT_EOF:
 	LD	A,1
@@ -822,9 +742,117 @@ NET_STAT:
 ; RUTINAS AUXILIARES INTERNAS
 ; =============================================================================
 
+; NET_PREP_HANDLE: Valida handle virtual B, fija NET_CUR_SLOT, devuelve HL=&slot
+;   Outputs: HL = &slot, A = proto (Z=1 si libre o fuera de rango)
+NET_PREP_HANDLE:
+	LD	A,B
+	AND	7FH
+	CP	NET_MAX_SOCK
+	JR	C,@NPH_OK
+	XOR	A
+	RET
+@NPH_OK:
+	LD	(NET_CUR_SLOT),A
+	CALL	NET_SLOT_PTR
+	PUSH	HL
+	LD	DE,4
+	ADD	HL,DE
+	LD	A,(HL)			; proto (+4)
+	POP	HL
+	OR	A
+	RET
+
+; NET_MAYBE_FLUSH_TX: Si tx_len (+3) != 0, envia TX y restaura HL = &slot
+NET_MAYBE_FLUSH_TX:
+	PUSH	HL
+	INC	HL
+	INC	HL
+	INC	HL			; HL = &slot+3 (tx_len)
+	LD	A,(HL)
+	POP	HL
+	OR	A
+	RET	Z
+	CALL	NET_FLUSH_TX
+	JP	NET_SLOT_PTR
+
+; NET_RX_TRY: Sondeo RX no bloqueante unico (TCPIP_WAIT + TCP_RCV / UDP_RCV).
+; Si llegan bytes (A==0 y BC!=0), actualiza rx_pos=0 y rx_len=C.
+;   Outputs: A = codigo UNAPI (0=OK, 3=ERR_NO_DATA, ...), BC = bytes recibidos
+NET_RX_TRY:
+	LD	A,TCPIP_WAIT
+	CALL	NET_CALL_UNAPI
+
+	CALL	NET_SLOT_PTR
+	LD	B,(HL)			; B = conn_id
+	LD	DE,4
+	ADD	HL,DE
+	LD	A,(HL)			; A = proto
+	PUSH	AF
+	CALL	NET_RXBUF_PTR		; DE = rx_buf del slot (preserva B)
+	POP	AF
+	CP	PROTO_UDP
+	JR	Z,@NRT_UDP
+
+	; TCP: B=conn_id, DE=buf, HL=max
+	LD	HL,NET_RX_SIZE
+	LD	A,TCPIP_TCP_RCV
+	JR	@NRT_DO
+
+@NRT_UDP:
+	; UDP: B=conn_id, HL=buf, DE=max (orden invertido vs TCP)
+	EX	DE,HL
+	LD	DE,NET_RX_SIZE
+	LD	A,TCPIP_UDP_RCV
+
+@NRT_DO:
+	CALL	NET_CALL_UNAPI		; Preserva IX/IY; A=err, BC=bytes leidos
+	LD	(NET_DBG_RX),A
+	OR	A
+	RET	NZ
+	LD	A,B
+	OR	C
+	RET	Z
+
+	PUSH	BC
+	CALL	NET_SLOT_PTR
+	INC	HL
+	LD	(HL),0			; +1: rx_pos = 0
+	INC	HL
+	POP	BC
+	LD	(HL),C			; +2: rx_len = C
+	XOR	A
+	RET
+
+; NET_TCP_OPEN_CHK: Comprueba TCPIP_TCP_STATE del slot actual.
+;   Outputs: A = 1 (NZ) si abierto/con datos, A = 0 (Z) si cerrado/error
+NET_TCP_OPEN_CHK:
+	CALL	NET_SLOT_PTR
+	LD	B,(HL)			; B = conn_id
+	LD	HL,0
+	LD	A,TCPIP_TCP_STATE
+	CALL	NET_CALL_UNAPI
+	OR	A
+	JR	NZ,@NTOC_CLS
+	LD	A,H
+	OR	L
+	JR	NZ,@NTOC_OPN
+	LD	A,B
+	CP	TCP_ST_ESTAB
+	JR	Z,@NTOC_OPN
+	CP	TCP_ST_SYNSENT
+	JR	Z,@NTOC_OPN
+	CP	TCP_ST_SYNRCVD
+	JR	Z,@NTOC_OPN
+@NTOC_CLS:
+	XOR	A
+	RET
+@NTOC_OPN:
+	LD	A,1
+	OR	A
+	RET
+
 ; NET_FLUSH_TX: Envia los bytes pendientes de tx_buf del slot NET_CUR_SLOT
 NET_FLUSH_TX:
-	LD	A,(NET_CUR_SLOT)
 	CALL	NET_SLOT_PTR
 	LD	A,(HL)
 	LD	(NET_TMP_CONN),A
@@ -853,7 +881,6 @@ NET_FLUSH_TX:
 	RET	C
 	LD	A,TCPIP_WAIT
 	CALL	NET_CALL_UNAPI
-	LD	A,(NET_CUR_SLOT)
 	CALL	NET_TXBUF_PTR		; DE = tx_buf
 	LD	A,(NET_TMP_LEN)
 	LD	L,A
@@ -883,10 +910,8 @@ NET_FLUSH_TX:
 	RET	C
 	LD	A,TCPIP_WAIT
 	CALL	NET_CALL_UNAPI
-	LD	A,(NET_CUR_SLOT)
 	CALL	NET_TXBUF_PTR		; DE = tx_buf
 	PUSH	DE			; Guardar tx_buf en pila
-	LD	A,(NET_CUR_SLOT)
 	CALL	NET_SLOT_PTR		; HL = &slot
 	LD	BC,5
 	ADD	HL,BC			; HL = &slot+5 (bloque 8 bytes: IP+puerto+len)
@@ -995,8 +1020,9 @@ NET_ALLOC_SLOT:
 	OR	A			; Carry = 0
 	RET
 
-; NET_SLOT_PTR: A = slot_idx -> HL = &NET_SOCK_TBL[A * 16]
+; NET_SLOT_PTR: Usa NET_CUR_SLOT -> HL = &NET_SOCK_TBL[slot * 16] (preserva BC)
 NET_SLOT_PTR:
+	LD	A,(NET_CUR_SLOT)
 	ADD	A,A			; *2
 	ADD	A,A			; *4
 	ADD	A,A			; *8
@@ -1007,32 +1033,26 @@ NET_SLOT_PTR:
 	ADD	HL,DE
 	RET
 
-; NET_RXBUF_PTR: A = slot_idx -> DE = &NET_RX_POOL[A * NET_RX_SIZE]
+; NET_RXBUF_PTR: Usa NET_CUR_SLOT -> DE = &NET_RX_POOL[slot * 128] (preserva BC)
 NET_RXBUF_PTR:
+	LD	A,(NET_CUR_SLOT)
+	SRL	A			; H = slot >> 1, Carry = slot & 1
+	LD	H,A
+	LD	A,0			; No altera Carry
+	RRA				; L = (slot & 1) ? 80h : 00h
 	LD	L,A
-	LD	H,0
-	ADD	HL,HL
-	ADD	HL,HL
-	ADD	HL,HL
-	ADD	HL,HL
-	ADD	HL,HL
-	ADD	HL,HL
-	ADD	HL,HL
 	LD	DE,NET_RX_POOL
 	ADD	HL,DE
 	EX	DE,HL
 	RET
 
-; NET_TXBUF_PTR: A = slot_idx -> DE = &NET_TX_POOL[A * NET_TX_SIZE]
+; NET_TXBUF_PTR: Usa NET_CUR_SLOT -> DE = &NET_TX_POOL[slot * 64] (1..4 slots, preserva BC)
 NET_TXBUF_PTR:
+	LD	A,(NET_CUR_SLOT)
+	RRCA
+	RRCA				; 0->00h, 1->40h, 2->80h, 3->C0h
 	LD	L,A
 	LD	H,0
-	ADD	HL,HL
-	ADD	HL,HL
-	ADD	HL,HL
-	ADD	HL,HL
-	ADD	HL,HL
-	ADD	HL,HL
 	LD	DE,NET_TX_POOL
 	ADD	HL,DE
 	EX	DE,HL

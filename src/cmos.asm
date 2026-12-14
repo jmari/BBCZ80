@@ -55,6 +55,7 @@
 	EXTERN	NET_BPUT
 	EXTERN	NET_SHUT
 	EXTERN	NET_STAT
+	EXTERN	NET_EXT
 ;
 ; --- MSX-DOS 2 / Nextor BDOS Function Numbers ---
 CPM		EQU	0005H
@@ -437,9 +438,9 @@ OPENIT:
 	LD	B,0
 	LD	C,DOS_CREATE
 	CALL	DOS2_CALL
-	OR	A			; <--- SUSTITUYE A "JR @OPEN_CHK"
-	JP	NZ,DOSERR		; <---
-	JR	@OPEN_OK		; <---
+	OR	A
+	JP	NZ,DOSERR
+	JR	@OPEN_OK
 @OPEN_IN:
 	; OPENIN/OPENUP: intentar primero R/W (A=0); si R/O reintentar solo lectura (A=1)
 	XOR	A
@@ -512,7 +513,7 @@ OSOPEN:
 	RET
 ;
 ; =============================================================================
-; OSBPUT - Escribir 1 byte en canal abierto (disco o socket TCP)
+; OSBPUT - Escribir 1 byte en canal abierto (disco o socket TCP/UDP)
 ;   Inputs: E = file channel, A = byte to write
 ; Destroys: A,B,C,F
 ; =============================================================================
@@ -540,7 +541,7 @@ OSBPUT:
 	RET
 ;
 ; =============================================================================
-; OSBGET - Leer 1 byte de canal abierto (disco o socket TCP)
+; OSBGET - Leer 1 byte de canal abierto (disco o socket TCP/UDP)
 ;   Inputs: E = file channel
 ;  Outputs: A = byte leido (0 si EOF), Carry set si EOF
 ; Destroys: A,B,C,F
@@ -584,7 +585,7 @@ OSBGET:
 	RET
 ;
 ; =============================================================================
-; OSSTAT - Comprobar EOF# de un canal (disco o socket TCP)
+; OSSTAT - Comprobar EOF# de un canal (disco o socket TCP/UDP)
 ;   Inputs: E = file channel
 ;  Outputs: Z flag set si PTR# >= EXT# o socket cerrado (A=0), NZ si quedan datos (A=1)
 ; Destroys: A,D,E,H,L,F  (preserva BC)
@@ -647,15 +648,15 @@ OSSTAT:
 	RET
 ;
 ; =============================================================================
-; GETEXT - Tamano exacto del archivo en bytes (EXT#ch)
-;   Inputs: E = file channel
-;  Outputs: DEHL = file size (32-bit); 0 para canales TCP
+; GETEXT - Tamano exacto del archivo en bytes o bytes RX disponibles (EXT#ch)
+;   Inputs: E = file channel (1..7)
+;  Outputs: DEHL = file size (32-bit) o bytes disponibles en NET_RX_POOL
 ; Destroys: A,B,C,D,E,H,L,F
 ; =============================================================================
 GETEXT:
-	CALL	FINDH			; B = handle
+	CALL	FINDH			; B = handle MSX-DOS 2 o virtual (80h|slot)
 	BIT	7,B
-	JR	NZ,NET_ZERO32
+	JR	NZ,@GETEXT_NET
 	LD	A,B
 	LD	(TMP_HANDLE),A		; Guardar handle (BDOS puede alterar B)
 	LD	A,1
@@ -684,6 +685,14 @@ GETEXT:
 	LD	HL,(TMP_EXT_LO)
 	LD	DE,(TMP_EXT_HI)
 	RET
+@GETEXT_NET:
+	PUSH	IX
+	PUSH	IY
+	CALL	NET_EXT			; B = 80h|slot_idx -> HL = bytes RX disponibles
+	LD	DE,0			; Extension a 32 bits: DEHL = 0000:HL
+	POP	IY
+	POP	IX
+	RET
 NET_ZERO32:
 	LD	HL,0
 	LD	DE,0
@@ -692,7 +701,7 @@ NET_ZERO32:
 ; =============================================================================
 ; GETPTR - Posicion exacta del puntero de archivo en bytes (PTR#ch)
 ;   Inputs: E = file channel
-;  Outputs: DEHL = pointer (32-bit); 0 para canales TCP
+;  Outputs: DEHL = pointer (32-bit); 0 para canales TCP/UDP
 ; Destroys: A,B,C,D,E,H,L,F
 ; =============================================================================
 GETPTR:
@@ -718,7 +727,7 @@ PUTPTR:
 	POP	HL
 	POP	DE
 	BIT	7,B
-	RET	NZ			; No aplica seek a sockets TCP
+	RET	NZ			; No aplica seek a sockets TCP/UDP
 	XOR	A			; Metodo 0: desde el principio
 	LD	C,DOS_SEEK
 	CALL	DOS2_CALL

@@ -45,6 +45,8 @@ VDU_DEVICE_ID EQU 150
 	LDIRVM		EQU		005Ch		;Copy RAM->VRAM (HL=src, DE=dst, BC=len)
 	CHGMOD		EQU		005Fh		;Change screen mode (A=mode)
 	RG1SAV		EQU		0F3E0h		;RAM copy of VDP R#1
+	RG2SAV		EQU		0F3E1h		;RAM copy of VDP R#2
+	RG9SAV		EQU		0FFE8h		;RAM copy of VDP R#9 (bit 3 = IL)
 	CGPNT		EQU		0F91Fh		;Slot (1B) + addr (2B) of ROM font
 ; --- MSX DOS SUBROUTINES
 	BDOS_GET_DATE    EQU 2AH 	;get date
@@ -70,6 +72,10 @@ VDU_DEVICE_ID EQU 150
 	RAMAD1      EQU     0F342h          ; Slot de RAM de MSX-DOS 2 para Pagina 1
 ; MSX HOOKS
 	EXTBIO           EQU 0FFCAh    ; Vector de salto a la Extended BIOS
+; --- Teletext driver (TTX.LIB) ---
+	TTX_DEV_ID       EQU 154       ; DEVICE_ID de TTX.LIB
+	TTX_MODE_PROG    EQU 87h       ; MODE &87 (128+7 = 135): Teletexto progresivo
+	TTX_MODE_IL      EQU 88h       ; MODE &88 (128+8 = 136): Teletexto entrelazado
 ;***************************************************************************************
 	TICK_CHANNELS_P1 EQU 4054H     ; DIRECCION FIJA PORQUE EL DRIVER SE CARGA EN 4000H
 	SCROLL_Y_POS: DEFB 00H
@@ -138,7 +144,7 @@ SCRAP:	DEFS	31
 	DEFB	0
 
 
-;------------------------------rutina isp para manejo de envolventes------------------
+;------------------------------rutina isp para manejo de envolventes y TTX------------
 ;------------------------------OBLIGATORIO QUE ESTÉ EN PÁGINA 0-----------------------
 HTIMI               EQU 0FD9Fh
 AUDIO_DEV_ID        EQU 151             ; DEVICE_ID del driver SCC+AY
@@ -148,35 +154,58 @@ FUNC_BBC_SOUND		EQU 3
 
 ; Variables propias de la ISR en Página 0 (dentro del núcleo de BBC BASIC)
 DRV_SEG_P1:         DEFB 0              ; Segmento del driver en P1 (obtenido en L)
+AUDIO_DRV_OK:       DEFB 0              ; 1 si SOUND.LIB (ID 151) está activo
 OLD_HTIMI:          DEFS 5, 0           ; Copia de los 5 bytes originales de H.TIMI
 IRQ_HOOK_ACTIVE:    DEFB 0              ; 1 si se instaló el hook
 
-; ------------------------------------------------------------------------------
-; INIT_BBC_AUDIO_IRQ
-; Llamar al inicio de BBC BASIC (en Página 0).
-; ------------------------------------------------------------------------------
+; Variables de estado Teletexto (6 bytes en Página 0)
+TTX_ACTIVE:         DEFB 0              ; 0=off, 87h=MODE &87, 88h=MODE &88
+TTX_WAIT_M:         DEFB 0              ; 1=recibido VDU 22, esperando modo
+TTX_VDU_SKIP:       DEFB 0              ; Parámetros pendientes de VDU 0..31
+TTX_FLASH_EN:       DEFB 0              ; 1=parpadeo hardware R#2 activo (MODE &87)
+TTX_FL_CNT:         DEFB 38             ; Ticks restantes fase actual (38 ON / 12 OFF)
+TTX_FL_PH:          DEFB 0              ; 0=ON (Pág 0, R#2=1Fh), 1=OFF (Pág 1, R#2=3Fh)
+
 ; ------------------------------------------------------------------------------
 ; INIT_BBC_AUDIO_IRQ (en Página 0 - RAM)
+; Instala H.TIMI si está presente SOUND.LIB (151) o TTX.LIB (154).
 ; ------------------------------------------------------------------------------
 INIT_BBC_AUDIO_IRQ:
                 PUSH    AF
                 PUSH    BC
                 PUSH    DE
                 PUSH    HL
+                XOR     A
+                LD      (AUDIO_DRV_OK), A
+
                 LD      D, AUDIO_DEV_ID
                 LD      E, AUDIO_FUNC_PRESENCE
                 XOR     A
                 LD      HL, 0000h
                 CALL    EXTBIO
                 CP      AUDIO_DEV_ID
-                JR      NZ, NO_AUDIO_DRV
+                JR      NZ, @INIT_CHK_TTX
 
                 LD      A, L
                 LD      (DRV_SEG_P1), A
 
                 CALL    INIT_MAPPER_POINTERS
-                JR      C, NO_AUDIO_DRV
+                JR      C, @INIT_CHK_TTX
 
+                LD      A, 1
+                LD      (AUDIO_DRV_OK), A
+                JR      @INIT_HOOK_HTIMI
+
+@INIT_CHK_TTX:
+                LD      D, TTX_DEV_ID
+                LD      E, 0
+                XOR     A
+                LD      HL, 0000h
+                CALL    EXTBIO
+                CP      TTX_DEV_ID
+                JR      NZ, NO_AUDIO_DRV
+
+@INIT_HOOK_HTIMI:
                 DI
                 ; 1. Guardar los 5 bytes originales de H.TIMI (#FD9F)
                 LD      HL, HTIMI
@@ -210,11 +239,6 @@ NO_AUDIO_DRV:
                 RET
 
 ; ------------------------------------------------------------------------------
-; AUDIO_ISR_P0
-; Reside en Página 0: guarda el segmento activo de P1, activa el segmento del
-; driver, ejecuta el tick en P1, restaura el segmento previo y encadena OLD_HTIMI.
-; ------------------------------------------------------------------------------
-; ------------------------------------------------------------------------------
 ; AUDIO_ISR_P0 (en Página 0 - RAM)
 ; Entramos aquí vía RST 30h: Página 0 YA es nuestra RAM.
 ; Al hacer RET al final, RST 30h restaura automáticamente la BIOS en Página 0.
@@ -226,6 +250,42 @@ AUDIO_ISR_P0:
                 PUSH    HL
                 PUSH    IX
                 PUSH    IY
+
+                ; --- Parpadeo hardware Teletexto MODE &87 (R#2: 1Fh <-> 3Fh) ---
+                LD      A, (TTX_FLASH_EN)
+                OR      A
+                JR      Z, @TTX_ISR_DONE
+                LD      A, (SCRMOD)
+                CP      7
+                JR      NZ, @TTX_ISR_DONE
+                LD      A, (RG9SAV)
+                AND     08h                     ; Si IL=1 (MODE &88), no tocar R#2
+                JR      NZ, @TTX_ISR_DONE
+                LD      A, (TTX_FL_CNT)
+                DEC     A
+                LD      (TTX_FL_CNT), A
+                JR      NZ, @TTX_ISR_DONE
+                LD      A, (TTX_FL_PH)
+                XOR     01h
+                LD      (TTX_FL_PH), A
+                LD      A, 38                   ; Fase ON: 38 ticks (~0,76 s)
+                LD      B, 1Fh                  ; Página 0
+                JR      Z, @TTX_ISR_WR
+                LD      A, 12                   ; Fase OFF: 12 ticks (~0,24 s)
+                LD      B, 3Fh                  ; Página 1
+@TTX_ISR_WR:
+                LD      (TTX_FL_CNT), A
+                LD      A, B
+                LD      (RG2SAV), A
+                OUT     (99h), A                ; H.TIMI ejecuta bajo DI; no altera R#15
+                LD      A, 82h                  ; VDP R#2
+                OUT     (99h), A
+@TTX_ISR_DONE:
+
+                ; --- Audio SCC+AY (solo si SOUND.LIB fue detectado) ---
+                LD      A, (AUDIO_DRV_OK)
+                OR      A
+                JR      Z, AUDIO_ISR_SKIP
 
                 ; 0. Comprobar si Pagina 1 tiene mapeada la RAM (RAMAD1)
                 IN      A, (0A8h)
@@ -276,7 +336,7 @@ AUDIO_ISR_SKIP:
                 POP     AF
 
                 ; 5. Saltar a los 5 bytes originales (su RET final cerrara nuestro RST 30h)
-                JP      OLD_HTIMI; Vuelve a RST 30h -> restaura BIOS en P0
+                JP      OLD_HTIMI               ; Vuelve a RST 30h -> restaura BIOS en P0
 ; ------------------------------------------------------------------------------
 ; RESTORE_BBC_AUDIO_IRQ
 ; Restaura los 5 bytes originales de H.TIMI (#FD9F) desde OLD_HTIMI
@@ -287,6 +347,10 @@ RESTORE_BBC_AUDIO_IRQ:
                 PUSH    BC
                 PUSH    DE
                 PUSH    HL
+
+                LD      A, (TTX_ACTIVE)
+                OR      A
+                CALL    NZ, TTX_LEAVE_MODE
 
                 LD      A, (IRQ_HOOK_ACTIVE)
                 OR      A
@@ -353,6 +417,60 @@ VDU_CMD:
 	CP	0FFH        ; if the byte is FF it is requesting for a key input
 	JR	Z, BDOS_CALL
 VDU_CMD_W:
+	; 1. ¿Esperando el byte de modo tras VDU 22?
+	LD	A, (TTX_WAIT_M)
+	OR	A
+	JR	NZ, @TTX_GOT_MODE
+
+	; 2. ¿Consumiendo parámetros de un comando VDU multi-byte (PLOT, VDU 23, TAB)?
+	LD	A, (TTX_VDU_SKIP)
+	OR	A
+	JR	Z, @TTX_CHK_BYTE
+	DEC	A
+	LD	(TTX_VDU_SKIP), A
+	JR	@TTX_DISPATCH
+
+@TTX_CHK_BYTE:
+	LD	A, E
+	CP	22                  ; ¿VDU 22 (MODE)?
+	JR	Z, @TTX_HOLD_22
+	CP	32                  ; ¿Otro control VDU 0..31 con parámetros?
+	JR	NC, @TTX_DISPATCH
+	LD	L, A
+	LD	H, 0
+	LD	BC, FB_ARGC_TBL     ; Reutiliza tabla de longitudes existente (32 B)
+	ADD	HL, BC
+	LD	A, (HL)
+	LD	(TTX_VDU_SKIP), A
+
+@TTX_DISPATCH:
+	LD	A, (TTX_ACTIVE)
+	OR	A
+	JR	Z, @VDU_CMD_W_NORM  ; Flujo normal (GRX.LIB / fallback)
+
+	; Enviar byte a TTX.LIB (EXTBIO ID 154, E = 18, byte en L)
+	LD	D, TTX_DEV_ID
+	LD	L, E
+	LD	E, 18               ; FUNC_VDU_RAW_L (preserva AF, BC, DE, HL, IX, IY)
+	CALL	EXTBIO
+	JR	@VDU_CMD_RET
+
+@TTX_HOLD_22:
+	LD	A, 1
+	LD	(TTX_WAIT_M), A
+@VDU_CMD_RET:
+	POP	IY
+	POP	IX
+	RET
+
+; Flujo normal de salida VDU (GRX.LIB o subsistema mínimo FB_VDU_OUT)
+@VDU_CMD_W_NORM:
+	CALL	@VDU_CMD_W_SUB
+	POP	IY
+	POP	IX
+	RET
+
+@VDU_CMD_W_SUB:
 	LD	A, (VDU_DRV_STATE)
 	CP	0FFH
 	CALL	Z, DETECT_VDU_DRIVER
@@ -361,9 +479,108 @@ VDU_CMD_W:
 	LD	D, VDU_DEVICE_ID
 	LD	L, E
 	LD	E, 1                ; CMD 1 WRITE TO VDU
+	JP	EXTBIO              ; Devuelve A intacto para POINT(x,y)
+
+; Segundo byte recibido tras VDU 22 (E = número de modo)
+@TTX_GOT_MODE:
+	XOR	A
+	LD	(TTX_WAIT_M), A
+	LD	A, E
+	CP	TTX_MODE_PROG       ; ¿MODE &87 (128+7 = 135)?
+	JR	Z, @TTX_ENT_PROG
+	CP	TTX_MODE_IL         ; ¿MODE &88 (128+8 = 136)?
+	JR	Z, @TTX_ENT_IL
+
+	; Cualquier otro MODE (0..12, incluidos MODE 7 y 8 gráficos): salir de TTX si estaba activo
+	LD	A, (TTX_ACTIVE)
+	OR	A
+	CALL	NZ, TTX_LEAVE_MODE
+
+@TTX_FWD_22:
+	PUSH	DE                  ; Guardar E = modo (m)
+	LD	E, 22               ; Reenviar el VDU 22 retenido
+	CALL	@VDU_CMD_W_SUB
+	POP	DE                  ; Recuperar E = modo (m)
+	JR	@VDU_CMD_W_NORM     ; Enviar m y salir con POP IY / POP IX / RET
+
+@TTX_ENT_PROG:
+	LD	B, 0                ; arg1 = 0 (SCREEN 7 progresivo)
+	JR	@TTX_TRY_ENTER
+@TTX_ENT_IL:
+	LD	B, 1                ; arg1 = 1 (SCREEN 7 entrelazado)
+
+@TTX_TRY_ENTER:
+	LD	C, E                ; C = 87h u 88h
+	PUSH	BC
+	PUSH	DE
+	LD	D, TTX_DEV_ID
+	LD	E, 0                ; FUNC_PRESENCE
+	XOR	A
+	CALL	EXTBIO
+	POP	DE
+	POP	BC
+	CP	TTX_DEV_ID
+	JR	NZ, @TTX_FWD_22     ; Si TTX.LIB no está cargado, delegar a GRX/fallback
+
+	; Detener parpadeo antes de reconfigurar VDP (seguro al cambiar &87 <-> &88)
+	XOR	A
+	LD	(TTX_FLASH_EN), A
+	LD	HL, SCRAP
+	LD	(HL), B             ; arg1 = modo (0=prog, 1=IL)
+	INC	HL
+	LD	(HL), A
+	INC	HL
+	LD	(HL), A             ; arg2 = 0 (charset UK)
+	INC	HL
+	LD	(HL), A
+
+	PUSH	BC
+	LD	HL, SCRAP
+	LD	D, TTX_DEV_ID
+	LD	E, 2                ; FUNC_INIT
+	CALL	EXTBIO
+	POP	BC
+
+	XOR	A
+	LD	(TTX_FL_PH), A
+	LD	(TTX_VDU_SKIP), A
+	LD	A, 38
+	LD	(TTX_FL_CNT), A
+	LD	A, C
+	LD	(TTX_ACTIVE), A     ; 87h u 88h
+
+	; Habilitar parpadeo hardware R#2 solo en MODE &87 (B == 0)
+	LD	A, B
+	OR	A
+	JR	NZ, @TTX_ENTER_RET
+	LD	A, 1
+	LD	(TTX_FLASH_EN), A
+@TTX_ENTER_RET:
+	POP	IY
+	POP	IX
+	RET
+
+; Salida limpia de Teletexto (restaura R#9, R#2=1Fh, R#15=0)
+TTX_LEAVE_MODE:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	PUSH	IX
+	PUSH	IY
+	XOR	A
+	LD	(TTX_FLASH_EN), A
+	LD	(TTX_ACTIVE), A
+	LD	(TTX_WAIT_M), A
+	LD	(TTX_VDU_SKIP), A
+	LD	D, TTX_DEV_ID
+	LD	E, 3                ; FUNC_EXIT
+	LD	HL, SCRAP
 	CALL	EXTBIO
 	POP	IY
 	POP	IX
+	POP	HL
+	POP	DE
+	POP	BC
 	RET
 
 ; ------------------------------------------------------------------------------
@@ -575,8 +792,6 @@ FB_VDU_OUT:
 	CALL	CPM
 @FB_RET_ZERO:
 	XOR	A
-	POP	IY
-	POP	IX
 	RET
 
 @FB_DEL:
@@ -1452,11 +1667,13 @@ ADVAL:	CALL	ITEMI
 ;
 ;MODEFN - var=MODE
 ;----READY----
-MODEFN:	    
-	
-	; get the screen mode
-    LD  A, (SCRMOD)      ; A = display mode
-	LD  L,A
+MODEFN:
+	LD	A, (TTX_ACTIVE)
+	OR	A
+	JR	NZ, @MODEFN_RET
+	LD	A, (SCRMOD)      ; A = display mode
+@MODEFN_RET:
+	LD	L, A
 
 RETU8:	XOR	A
 	LD	H,A
@@ -2060,5 +2277,3 @@ SYS:
 	DJNZ	@SYS_TOLP
 	JP	XEQ
 ;
-
-                                                          
