@@ -93,25 +93,7 @@ ERR_NOFIL	EQU	0D7H		; .NOFIL
 ; =============================================================================
 DOS2_CALL:
 	PUSH	IX
-	PUSH	IY
-	EX	AF,AF'
-	PUSH	AF
-	EX	AF,AF'
-	EXX
-	PUSH	BC
-	PUSH	DE
-	PUSH	HL
-	EXX
-	CALL	CPM
-	EXX
-	POP	HL
-	POP	DE
-	POP	BC
-	EXX
-	EX	AF,AF'
-	POP	AF
-	EX	AF,AF'
-	POP	IY
+	CALL	DOS2_CALL_IX
 	POP	IX
 	RET
 ;
@@ -1665,13 +1647,15 @@ EXECIN1:	POP	HL		;RESTORE REGISTERS
 ;
 NEWKEY		EQU	0FBE5H		; Matriz de teclado MSX (11 filas en Pagina 3)
 CALSLT		EQU	001CH		; Llamada inter-slot a ROM BIOS
-RDVRM		EQU	004AH		; Leer byte de VRAM (HL=dir -> A=dato)
 EXPTBL		EQU	0FCC1H		; Tabla de slots (byte 0 = slot ROM BIOS)
-SCRMOD		EQU	0FCAFH		; Modo de pantalla actual (0 = MODE 0/1 texto)
-LINLEN		EQU	0F3B0H		; Ancho actual de linea en texto (40 u 80)
-TXTNAM		EQU	0F3B3H		; Direccion base Name Table en VRAM (2 bytes)
+SCRMOD		EQU	0FCAFH		; Modo de pantalla actual (0=S0 texto, 1=S1 texto)
+LINLEN		EQU	0F3B0H		; Ancho logico de linea (29/32, 39/40, 79/80)
+NAMBAS		EQU	0F922H		; Base Name Table activa en VRAM (0000h S0, 1800h S1)
 CSRY		EQU	0F3DCH		; Fila actual del cursor (1..24)
+RG0SAV		EQU	0F3DFH		; Copia VDP R#0 (bit 2 = M4: 0=40 col, 1=80 col)
 CHPUT		EQU	00A2H		; Salida de caracter / ESC en ROM BIOS
+VDP_DATA	EQU	98H		; Puerto de datos VRAM del VDP (V9938/V9958)
+VDP_CTRL	EQU	99H		; Puerto de control del VDP (V9938/V9958)
 
 ;
 OSKEY:	BIT	7,H			; Argumento negativo: INKEY(-n)?
@@ -2079,34 +2063,38 @@ STOP:	LD	C,0		;STOP REPEAT
 ;
 
 ; =============================================================================
-; NAVEGACION DE PANTALLA EN MODO TEXTO (SCRMOD == 0) INTEGRADA EN OSLINE
+; NAVEGACION DE PANTALLA EN MODOS TEXTO (SCREEN 0 Y SCREEN 1) EN OSLINE
 ; Mueve el cursor a la fila superior/inferior, carga esa fila desde VRAM en el
 ; buffer de OSLINE (H:00) y devuelve el control a OSWAIT para editarla con el
 ; editor nativo (insercion por defecto, INS/Ctrl+R, BS, DEL, RETURN).
 ; =============================================================================
 SCR_UP:
 	LD	A,(SCRMOD)
-	OR	A
-	JP	NZ,LEFT			; En modos graficos, comportamiento original
+	CP	2
+	JP	NC,LEFT			; Solo modos texto BIOS (SCREEN 0 y SCREEN 1)
 	LD	A,VT			; VDU 11 = Cursor arriba
 	JR	SCR_LOAD_ROW
 ;
 SCR_DN:
 	LD	A,(SCRMOD)
-	OR	A
-	JP	NZ,RIGHT		; En modos graficos, comportamiento original
+	CP	2
+	JP	NC,RIGHT		; Solo modos texto BIOS (SCREEN 0 y SCREEN 1)
 	LD	A,LF			; VDU 10 = Cursor abajo
 ;
 SCR_LOAD_ROW:
 	CALL	OSWRCH			; Mover cursor a la fila destino
 	LD	A,CR
-	CALL	OSWRCH			; Situar cursor en columna 0
+	CALL	OSWRCH			; Situar cursor en columna logica 1
 ;
 	; Ocultar cursor en ROM BIOS (ESC x 5) para que restaure el byte real en VRAM
 	LD	B,'x'
 	CALL	SCR_CUR_BIOS
 ;
-	; Calcular direccion VRAM = (TXTNAM) + (CSRY - 1) * LINLEN
+	; Calcular direccion VRAM = (NAMBAS) + (CSRY - 1) * ancho_fisico + margen_izq
+	;   SCREEN 1 (SCRMOD=1): ancho_fisico = 32, NAMBAS = 1800h
+	;   SCREEN 0 Text 1:     ancho_fisico = 40, NAMBAS = 0000h
+	;   SCREEN 0 Text 2:     ancho_fisico = 80, NAMBAS = 0000h
+	;   margen_izq = (ancho_fisico - LINLEN + 1) >> 1  (centrado nativo MSX BIOS)
 	LD	L,0			; HL = inicio del buffer de OSLINE (H:00)
 	PUSH	HL			; Guardar H:00 en pila
 	LD	A,(CSRY)
@@ -2115,33 +2103,56 @@ SCR_LOAD_ROW:
 	DEC	A
 @SLR_R0:
 	LD	B,A			; B = fila 0..23
-	LD	A,(LINLEN)
-	LD	E,A
-	LD	D,0			; DE = ancho de linea (40 u 80)
-	LD	HL,(TXTNAM)		; HL = base Name Table en VRAM
+	LD	E,32			; Paso fisico SCREEN 1 (32 cols)
+	LD	A,(SCRMOD)
+	OR	A
+	JR	NZ,@SLR_W_OK		; SCRMOD == 1 -> E = 32
+	LD	E,40			; Paso fisico SCREEN 0 Text 1 (40 cols)
+	LD	A,(RG0SAV)
+	BIT	2,A			; ¿VDP R#0 bit 2 (M4) = 1 -> Text 2 (80 cols)?
+	JR	Z,@SLR_W_OK
+	LD	E,80			; Paso fisico SCREEN 0 Text 2 (80 cols)
+@SLR_W_OK:
+	LD	D,0			; DE = paso fisico de fila (32, 40 u 80)
+	LD	HL,(NAMBAS)		; HL = base Name Table activa (0000h o 1800h)
 	LD	A,B
 	OR	A
-	JR	Z,@SLR_ADDR_OK
+	JR	Z,@SLR_ROW_OK
 @SLR_MUL:
 	ADD	HL,DE
 	DJNZ	@SLR_MUL
-@SLR_ADDR_OK:
+@SLR_ROW_OK:
+	; Sumar margen izquierdo de centrado BIOS: (E - LINLEN + 1) >> 1
+	LD	A,(LINLEN)
+	LD	B,A			; B = LINLEN (columnas logicas visibles)
+	LD	A,E			; A = ancho fisico (32, 40 u 80)
+	SUB	B			; A = width - LINLEN
+	JR	C,@SLR_M0		; Si LINLEN > width, margen = 0
+	INC	A			; width - LINLEN + 1
+	SRL	A			; / 2  (2 en S1/29, 1 en S0/39 o 79, 0 si completo)
+	LD	E,A
+	ADD	HL,DE			; HL += margen_izq (D ya es 0)
+@SLR_M0:
 	POP	DE			; DE = buffer destino (H:00)
 	PUSH	DE			; Conservar H:00 en pila
-	LD	A,(LINLEN)
-	LD	B,A			; B = numero de columnas (40 u 80)
-	PUSH	IX
-	PUSH	IY
+	; Lectura directa VRAM fijando VDP R#14 (evita fallo de RDVRM si R#14 != 0)
+	DI
+	LD	A,H
+	RLCA
+	RLCA
+	AND	03H			; A15..A14 (A16 = 0)
+	OUT	(VDP_CTRL),A
+	LD	A,8EH			; VDP R#14
+	OUT	(VDP_CTRL),A
+	LD	A,L
+	OUT	(VDP_CTRL),A		; A0..A7
+	LD	A,H
+	AND	3FH			; A8..A13 (bit 6 = 0: lectura VRAM)
+	OUT	(VDP_CTRL),A
+	EX	(SP),HL			; Espera de prefetch V9938/R800
+	EX	(SP),HL
 @SLR_RD_LP:
-	PUSH	BC
-	PUSH	DE
-	PUSH	HL
-	LD	IX,RDVRM
-	LD	IY,(EXPTBL-1)
-	CALL	CALSLT			; A = byte leido de VRAM en (HL)
-	POP	HL
-	POP	DE
-	POP	BC
+	IN	A,(VDP_DATA)		; Leer byte de VRAM (autoincremento VDP)
 	CP	0FFH			; Filtro extra: nunca dejar &FF (token OSCLI)
 	JR	Z,@SLR_SPC
 	CP	' '
@@ -2150,11 +2161,9 @@ SCR_LOAD_ROW:
 	LD	A,' '
 @SLR_PUT:
 	LD	(DE),A
-	INC	HL
 	INC	DE
 	DJNZ	@SLR_RD_LP
-	POP	IY
-	POP	IX
+	EI
 ;
 	; Volver a mostrar el cursor en ROM BIOS (ESC y 5)
 	LD	B,'y'
@@ -2208,35 +2217,26 @@ SCR_LOAD_ROW:
 SCR_CUR_BIOS:
 	PUSH	HL
 	PUSH	DE
-	PUSH	BC
-	PUSH	IX
-	PUSH	IY
 	LD	A,ESC
 	CALL	@SCB_CH
-	POP	IY
-	POP	IX
-	POP	BC
-	PUSH	BC
-	PUSH	IX
-	PUSH	IY
 	LD	A,B
 	CALL	@SCB_CH
-	POP	IY
-	POP	IX
-	POP	BC
-	PUSH	IX
-	PUSH	IY
 	LD	A,'5'
 	CALL	@SCB_CH
-	POP	IY
-	POP	IX
 	POP	DE
 	POP	HL
 	RET
 @SCB_CH:
+	PUSH	BC
+	PUSH	IX
+	PUSH	IY
 	LD	IX,CHPUT
 	LD	IY,(EXPTBL-1)
-	JP	CALSLT
+	CALL	CALSLT
+	POP	IY
+	POP	IX
+	POP	BC
+	RET
 ;
 ;
 EDITST:	DEFM	"EDIT"

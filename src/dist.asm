@@ -1,20 +1,12 @@
+
 ;	TITLE	BBCDIST.Z80 (C) R.T.RUSSELL 1982-2024
 ;
-;BBC BASIC (Z80) - CP/M VERSION 2.20 & 3.00
+;BBC BASIC (Z80) - CP/M VERSION 2.20 & 3.00 (MSX-DOS 2 ADAPTATION)
 ;(C) COPYRIGHT R.T.RUSSELL, 1982-2024.
 ;ALL RIGHTS RESERVED.
 ;
-;THIS PROGRAM ALLOWS THE USER TO ADAPT BBC BASIC TO THE
-;PARTICULAR CHARACTERISTICS OF HIS SYSTEM HARDWARE ETC.
-;
 ;THE PROGRAM RESIDES AT 100H FOR EASE OF LOADING.
-;*** IT MUST NOT EXCEED 256 BYTES IN TOTAL LENGTH ***
-;
-;PLEASE NOTE THAT A Z80 PROCESSOR & CP/M VERSION 2.2
-;OR LATER ARE REQUIRED.
-;
-;R.T.RUSSELL, 11-03-1984, 03-05-1989, 12-05-2024
-;
+;*** MANTIENE EXACTAMENTE 200 BYTES (0100H..01C8H) PARA NO DESPLAZAR EL BINARIO ***
 ;
 	PUBLIC	PUTCSR
 	PUBLIC	GETCSR
@@ -49,30 +41,13 @@ GETIME:	JP	GTIME		;READ ELAPSED TIME
 GETKEY:	JP	INKEY		;READ KEY (TIME LIMIT)
 BYE:	JP	REBOOT		;RETURN TO CP/M
 
-
-
-
 CALSLT    EQU 	001CH
 EXPTBL    EQU 	0FCC1H
 
+;INIT	- MSX-DOS 2 siempre corre en Z80/R800 con DOS >= 2: salto directo a COLD
+;
+INIT:	JP	COLD
 
-;INIT	- Perform hardware initialisation (if any).
-;
-INIT:	LD	A,2
-	INC	A
-	LD	DE,NOTZ80
-	JP	PE,FAIL
-	LD	C,12
-	CALL	BDOS
-	OR	A
-	LD	DE,NOTV2
-	JP	NZ,COLD
-FAIL:	LD	C,9
-	CALL	BDOS
-	RST	0
-;
-NOTZ80:	DEFB	"Not a Z80$"
-NOTV2:	DEFB	"Not CP/M 2$"
 ;
 ;REBOOT	- Switch off interrupts & return to CP/M
 ;
@@ -127,10 +102,9 @@ JIFFY   EQU 0FC9Eh
 ; Destruye: AF, BC, DE, HL
 TICKS:
     LD   HL, (JIFFY)    ; HL = ticks de 16 bits (50 Hz -> *2 centisegundos)
-    ADD  HL, HL         ; HL * 2 (desplazamiento de 16 bits, carry pasa a la parte alta)
-    LD   DE, 0000h
+    ADD  HL, HL         ; HL * 2 (carry pasa a la parte alta)
+    LD   DE, 0000h      ; D = 0, E = 0
     RL   E              ; E = bit 16 del resultado de 32 bits
-    LD   D, 00h         ; D = 0 (parte alta limpia)
     RET
 
 ;
@@ -162,47 +136,41 @@ WAIT:	PUSH	HL
 INKEY1:	POP	BC
 	RET
 
-
-
-
-
 ;
-;GCSR	- Return cursor coordinates.
+;GCSR	- Return cursor coordinates (base 0, relativas a VDU 28 via EXTBIO).
 ;   	  Outputs:  DE = X coordinate (POS)
 ;                   HL = Y coordinate (VPOS)
-;  	  Destroys: A,D,E,H,L,F
+;  	  Destroys: A,D,E,H,L,F (preserva BC, IX, IY)
 ;
 GCSR:
-	LD DE, (0F3DCH)
-	LD HL, (0F3DDH)
-	XOR D
-	XOR H
-	RET
-
-;
-;COUT - Output a character to the console
-;   Inputs: A = character
-; Destroys: A,F
-;
-COUT:	PUSH	BC
-	PUSH	DE
-	PUSH	HL
-	LD	E,A
-	LD	C,2
-	CALL	BDOS
-	POP	HL
-	POP	DE
+	PUSH	BC
+	PUSH	IX
+	PUSH	IY
+	LD	DE, 150*256 + 2	; D = ID 150 (BBC VDU), E = Fn 2 (VDU_GET_POS)
+	LD	HL, 0FFFFH	; Centinela si GRX.LIB no está cargado o v < 2.6
+	CALL	0FFCAH		; EXTBIO -> L = POS, H = VPOS (base 0)
+	POP	IY
+	POP	IX
 	POP	BC
+	LD	A, H
+	INC	A		; ¿Siguió en FFh (sin respuesta del driver)?
+	JR	Z, GCSR_BIOS
+	LD	E, L		; DE = POS (columna relativa 0..79)
+	LD	L, H		; HL = VPOS (fila relativa 0..25)
+	JR	GCSR_ZHI
+GCSR_BIOS:
+	LD	HL, (0F3DCH)	; L = CSRY (1..24), H = CSRX (1..80)
+	DEC	L		; L = VPOS (0..23)
+	LD	E, H
+	DEC	E		; E = POS (0..79)
+GCSR_ZHI:
+	LD	D, 0
+	LD	H, 0
 	RET
-;
-;DEFS 0$ > 1F0h
-    ; Código a ensamblar si la dirección actual es mayor que 1F0h
-;	ERROR	"INSUFFICIENT SPACE"
-;ENDIF
 
-;
-;	ORG	1F0H
-;
+; Relleno exacto para conservar OFFLO en 01B8H y KEY_TAB_END en 01C8H (200 bytes exactos)
+	DEFS	32
+
 OFFLO:	DEFW	0		;TIME OFFSET LO
 OFFHI:	DEFW	0		;TIME OFFSET HI
 	DEFB	80		;WIDTH
@@ -218,16 +186,4 @@ OFFHI:	DEFW	0		;TIME OFFSET HI
 	DEFB	7FH	;DELETE CHARACTER
 	DEFB	12h	;INS/OVR TOGGLE
 
-;	DEFB	'G' & 1FH	;CURSOR UP
-;	DEFB	'O' & 1FH	;CURSOR DOWN
-;	DEFB	'F' & 1FH	;START OF LINE
-;	DEFB	'N' & 1FH	;END OF LINE
-;	DEFB	'X' & 1FH	;DELETE TO END OF LINE
-;	DEFB	08H		;BACKSPACE & DELETE
-;	DEFB	'U' & 1FH	;DEL TO START OF LINE
-;	DEFB	'J' & 1FH	;CURSOR LEFT
-;	DEFB	'L' & 1FH	;CURSOR RIGHT
-;	DEFB	'R' & 1FH	;DELETE CHARACTER
-;	DEFB	'Q' & 1FH	;INS/OVR TOGGLE
-;
 KEY_TAB_END:	DEFS 	0
