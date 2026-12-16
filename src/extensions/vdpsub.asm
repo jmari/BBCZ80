@@ -1,7 +1,7 @@
 ; ==============================================================================
 ; TITULO:   RUTINAS DE DIBUJO Y PRIMITIVAS VDP PARA MSX2
 ; AUTOR:    COPYRIGHT (C) J.MARI
-; VERSION:  2.6 (Tiles SCREEN 2/4/5/6/7/8 + Scroll suave + Sprites MSX2)
+; VERSION:  2.8 (Modos 5/6/7/8: ACPAGE/DPPAGE, fuente propia 6x8/8x8 80 col, clipping)
 ; NOTAS:    Parche para BBC BASIC Z80 sobre MSX-DOS 2
 ;           Basado en Acorn Computers Z80 Tube Version (C) R.T.Russell
 ; ==============================================================================
@@ -89,8 +89,9 @@
     PUBLIC  VDP_BTILE_PUT8
     PUBLIC  VDP_RESET_UDGS
     PUBLIC  VDP_DEFINE_UDG
-    PUBLIC  VDP_IS_UDG_DEFINED
-    PUBLIC  VDP_DRAW_UDG
+    PUBLIC  VDP_GET_CHAR_WIDTH
+    PUBLIC  VDP_DRAW_CHAR_V4
+    PUBLIC  VDP_DRAW_CHAR_V5
     PUBLIC  VDP_OUTLINE_ELLIPSE
     PUBLIC  VDP_FILL_ELLIPSE
     PUBLIC  VDP_COPY_BLOCK
@@ -104,6 +105,7 @@
     PUBLIC  FIND_LOGICAL_COLOR
     PUBLIC  READ_VDP_STATUS
     PUBLIC  WAIT_VDP_READY
+    PUBLIC  VDP_CHK_IN_VP
     
 
 ; --- Símbolos públicos: Escalado, cursor, pantalla y utilidades ---
@@ -120,7 +122,6 @@
 ; --- Símbolos externos ---
     ; Nota: Se mantienen en minúsculas por sensibilidad de mayúsculas en luttables.asm
     EXTERN  lut_scale_256
-    EXTERN  lut_scale_192
     EXTERN  lut_scale_212
 
 ; ==============================================================================
@@ -159,6 +160,8 @@ RG27SAV             EQU 0FFFCH      ; Copia en RAM del registro VDP R#27 (Scroll
 FORCLR              EQU 0F3E9H      ; Color de primer plano
 BAKCLR              EQU 0F3EAH      ; Color de fondo
 BDRCLR              EQU 0F3EBH      ; Color del borde
+DPPAGE              EQU 0FAF5H      ; Página visible (BIOS MSX2)
+ACPAGE              EQU 0FAF6H      ; Página activa / de trabajo (BIOS MSX2)
 SCRMOD              EQU 0FCAFH      ; Modo de pantalla actual
 MAXROW              EQU 0FCB0H      ; Máximo de filas en modo texto
 MAXCOL              EQU 0FCB1H      ; Máximo de columnas en modo texto
@@ -173,6 +176,7 @@ PATBAS              EQU 0F926H      ; Base de tabla de patrones de sprites (VRAM
 ATRBAS              EQU 0F928H      ; Base de tabla de atributos de sprites (VRAM)
 EXPTBL              EQU 0FCC1H      ; Slot de la ROM BIOS principal
 
+RDSLT               EQU 000CH       ; Leer byte de slot (A = slot, HL = dir) -> A
 CALSLT              EQU 001CH       ; Llamada inter-slot (IX = dir, IY = slot)
 CLS_BIOS            EQU 00C3H       ; Borrado de pantalla por BIOS
 FILVRM              EQU 0056H       ; Rellenar VRAM (HL=dir, BC=len, A=dato)
@@ -250,7 +254,6 @@ SPR_CUR_PAT:        DEFB 00H        ; Patrón activo para VDU 23, 28 (0..254)
 SPR_COL_ROW:        DEFB 00H        ; Offset de fila de color (0 u 8) para VDU 23, 29
 TILE_LAST_COD:      DEFB 32         ; Ultimo tile definido por VDU 23 (para VDU 23,30)
 SPR_VRAM_A16:       DEFB 00H        ; Bit 2 de R#14 (00h o 04h para sprites en P1 S7/S8)
-VDP_ACT_PAGE:       DEFB 00H        ; Pagina VRAM activa para dibujo (0..3 -> Y += pag*256)
 BTILE_LAST_PAT:     DEFS 8          ; Copia del ultimo patron 1bpp (para VDU 23,30 y 31,5)
 BTILE_TMP_CMD:      DEFB 00H        ; Comando VDP temporal (HMMM/LMMM/LMMC/HMMC)
 BTILE_TMP_ID:       DEFB 00H        ; Indice de tile temporal
@@ -268,8 +271,8 @@ UDG_DEFINED:        DEFS 4          ; Máscara de 32 bits (1 = UDG definido)
 UDG_BITMAPS:        DEFS 256        ; 32 caracteres x 8 bytes por patrón
 UDG_CUR_X:          DEFW 0
 UDG_CUR_Y:          DEFW 0
-UDG_COLOR:          DEFB 0
-UDG_WIDTH:          DEFB 8
+CHAR_WIDTH:         DEFB 8          ; Ancho de glifo activo (6 en S6/S7, 8 en S5/S8)
+CHAR_GLYPH_BUF      EQU BTILE_PXBUF + 64 ; Buffer 8 bytes para glifo 1bpp desde ROM
 
 
 ; --- Variables y pila en RAM para Flood Fill (PLOT 128..143) ---
@@ -394,10 +397,7 @@ ARC_C1:             DEFS 4      ; Temporal 32 bits para producto vectorial
 ARC_C2:             DEFS 4      ; Temporal 32 bits para producto vectorial
 
 ; --- Variables internas de rasterizado de triángulos ---
-SCAN_X0:            DEFW 0
 SCAN_Y0:            DEFW 0
-SCAN_X1:            DEFW 0
-SCAN_Y1:            DEFW 0
 
 ; Estructura de rastreo de bordes Bresenham (12 bytes por borde):
 ;   +0: Current_X (DEFW) - Coordenada X actual
@@ -737,11 +737,54 @@ VDP_SET_R17:
     OUT     (VDP_CTRL_PORT), A
     RET
 
+; ------------------------------------------------------------------------------
+; VDP_GET_ACT_PAGE: Devuelve en A la página de trabajo ACPAGE enmascarada al modo
+;   SCREEN 5/6 -> 0..3 (AND 03H) | SCREEN 7/8 -> 0..1 (AND 01H)
+; Preserva: BC, DE, HL, IX, IY
+; ------------------------------------------------------------------------------
+VDP_GET_ACT_PAGE:
+    LD      A, (SCRMOD)
+    CP      7
+    LD      A, (ACPAGE)         ; LD no altera flags -> Carry sigue de CP 7
+    JR      C, @GP_56
+    AND     01H                 ; SCREEN 7/8: 2 páginas (0..1)
+    RET
+@GP_56:
+    AND     03H                 ; SCREEN 5/6: 4 páginas (0..3)
+    RET
+
 VDP_OUT_Y_DE:
     OUT     (C), E              ; Y bajo
-    LD      A, (VDP_ACT_PAGE)
+    CALL    VDP_GET_ACT_PAGE
     ADD     A, D
-    OUT     (C), A              ; Y alto + VDP_ACT_PAGE
+    OUT     (C), A              ; Y alto + ACPAGE (enmascarado al modo)
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_CHK_IN_VP: Comprueba si (DE = X, HL = Y) está dentro del viewport gráfico
+; Salida:   Carry = 0 si dentro, Carry = 1 si fuera
+; Destruye: AF, DE, HL
+; ------------------------------------------------------------------------------
+VDP_CHK_IN_VP:
+    PUSH    HL
+    EX      DE, HL              ; HL = X
+    LD      DE, (VDU_GVOX)
+    CALL    CMP_SIGNED_HL_DE
+    JR      C, @VP_OUT
+    EX      DE, HL              ; DE = X
+    LD      HL, (VDU_GVEX)
+    CALL    CMP_SIGNED_HL_DE
+    JR      C, @VP_OUT
+    POP     HL                  ; HL = Y
+    LD      DE, (VDU_GVOY)
+    CALL    CMP_SIGNED_HL_DE
+    RET     C
+    EX      DE, HL              ; DE = Y
+    LD      HL, (VDU_GVEY)
+    JP      CMP_SIGNED_HL_DE    ; Carry = 1 si VDU_GVEY < Y
+@VP_OUT:
+    POP     HL
+    SCF
     RET
 
 VDP_EXEC_GENERIC_CMD:
@@ -787,18 +830,11 @@ VDP_EXEC_GENERIC_CMD:
     CP      VDP_CMD_LINE
     JR      Z, @SETUP_LINE_AXES
 
-    ; En comandos de bloque (LMMV), NX y NY no se intercambian ni pueden ser 0
+    ; En comandos de bloque (LMMV), [START..END] es inclusivo: NX=|DX|+1, NY=|DY|+1
     LD      HL, (MAJ)
-    LD      A, H
-    OR      L
-    JR      NZ, @NX_OK
     INC     HL
     LD      (MAJ), HL
-@NX_OK:
     LD      HL, (MIN)
-    LD      A, H
-    OR      L
-    JR      NZ, @SEND_DRAW_REGS
     INC     HL
     LD      (MIN), HL
     JR      @SEND_DRAW_REGS
@@ -821,14 +857,13 @@ VDP_EXEC_GENERIC_CMD:
 @SEND_DRAW_REGS:
     CALL    WAIT_VDP_READY
     LD      A, 36
-    CALL    VDP_SET_R17
-    EI  ; R#17 := 36 (autoincremento desde DX)
+    CALL    VDP_SET_R17         ; DI + R#17 := 36 (autoincremento desde DX)
     LD      C, VDP_INDR_PORT
     LD      HL, (START_X)
     LD      DE, (START_Y)
     OUT     (C), L              ; R#36: DX bajo
     OUT     (C), H              ; R#37: DX alto
-    CALL    VDP_OUT_Y_DE
+    CALL    VDP_OUT_Y_DE        ; R#38..R#39: DY + ACPAGE
     LD      HL, (MAJ)
     LD      DE, (MIN)
     OUT     (C), L              ; R#40: MAJ / NX bajo
@@ -844,6 +879,7 @@ VDP_EXEC_GENERIC_CMD:
     LD      A, (VDP_CMD)
     OR      B
     OUT     (C), A              ; R#46: Comando + Operación lógica
+    EI
     RET
 
 @EXEC_SEARCH:
@@ -852,8 +888,7 @@ VDP_EXEC_GENERIC_CMD:
     SET     1, A                ; Bit EQ = 1 (detener al encontrar color distinto)
     LD      (LINE_FLAGS), A
     LD      A, 32
-    CALL    VDP_SET_R17
-    EI  ; R#17 := 32 (SX, SY)
+    CALL    VDP_SET_R17         ; DI + R#17 := 32 (SX, SY)
     LD      C, VDP_INDR_PORT
     LD      HL, (START_X)
     LD      DE, (START_Y)
@@ -861,8 +896,7 @@ VDP_EXEC_GENERIC_CMD:
     OUT     (C), H              ; R#33: SX alto
     CALL    VDP_OUT_Y_DE
     LD      A, 44
-    CALL    VDP_SET_R17
-    EI  ; R#17 := 44 (CLR, ARG, CMD)
+    CALL    VDP_SET_R17         ; R#17 := 44 (CLR, ARG, CMD)
     LD      A, (COLOR)
     OUT     (C), A              ; R#44: Color de referencia
     LD      A, (LINE_FLAGS)
@@ -872,6 +906,7 @@ VDP_EXEC_GENERIC_CMD:
     LD      A, (VDP_CMD)
     OR      B
     OUT     (C), A              ; R#46: Comando SRCH
+    EI
     RET
 
 ; ------------------------------------------------------------------------------
@@ -879,25 +914,10 @@ VDP_EXEC_GENERIC_CMD:
 ; Destruye: AF, BC, DE, HL
 ; ------------------------------------------------------------------------------
 VDP_PLOT_POINT:
-    ; Comprobar clipping contra [VDU_GVOX..VDU_GVEX] y [VDU_GVOY..VDU_GVEY]
-    LD      HL, (END_X)
-    LD      DE, (VDU_GVOX)
-    CALL    CMP_SIGNED_HL_DE
-    RET     C                   ; END_X < VDU_GVOX
-    EX      DE, HL              ; DE = END_X
-    LD      HL, (VDU_GVEX)
-    CALL    CMP_SIGNED_HL_DE
-    RET     C                   ; VDU_GVEX < END_X
-
+    LD      DE, (END_X)
     LD      HL, (END_Y)
-    LD      DE, (VDU_GVOY)
-    CALL    CMP_SIGNED_HL_DE
-    RET     C                   ; END_Y < VDU_GVOY
-    EX      DE, HL              ; DE = END_Y
-    LD      HL, (VDU_GVEY)
-    CALL    CMP_SIGNED_HL_DE
-    RET     C                   ; VDU_GVEY < END_Y
-
+    CALL    VDP_CHK_IN_VP
+    RET     C
     LD      HL, (END_X)
     LD      DE, (END_Y)
 VDP_PSET_HL_DE:
@@ -907,7 +927,7 @@ VDP_PSET_HL_DE:
     LD      C, VDP_INDR_PORT
     OUT     (C), L              ; R#36: DX bajo
     OUT     (C), H              ; R#37: DX alto
-    CALL    VDP_OUT_Y_DE        ; R#38..R#39: DY + VDP_ACT_PAGE
+    CALL    VDP_OUT_Y_DE        ; R#38..R#39: DY + ACPAGE
     LD      A, (COLOR)
     OUT     (VDP_CTRL_PORT), A
     LD      A, 128 + 44
@@ -928,15 +948,14 @@ VDP_PSET_HL_DE:
 VDP_CLEAR_VIEWPORT:
     CALL    WAIT_VDP_READY
     LD      A, 36
-    CALL    VDP_SET_R17
-    EI  ; R#17 := 36
+    CALL    VDP_SET_R17         ; DI + R#17 := 36
 
     LD      C, VDP_INDR_PORT
     LD      HL, (VDU_GVOX)
     LD      DE, (VDU_GVOY)
     OUT     (C), L              ; R#36: DX bajo
     OUT     (C), H              ; R#37: DX alto
-    CALL    VDP_OUT_Y_DE
+    CALL    VDP_OUT_Y_DE        ; R#38..R#39: DY + ACPAGE
 
     ; NX = VDU_GVEX - VDU_GVOX + 1
     LD      HL, (VDU_GVEX)
@@ -963,41 +982,36 @@ VDP_CLEAR_VIEWPORT:
     LD      A, (LOG_OP)
     OR      VDP_CMD_LMMV
     OUT     (C), A              ; R#46: LMMV + LOG_OP
+    EI
     RET
 
 ; ------------------------------------------------------------------------------
 ; VDP_READ_POINT: Obtiene el color del píxel situado en (END_X, END_Y)
-; Salida:   A = Color devuelto por el VDP (S#7)
+; Salida:   A = Color devuelto por el VDP (S#7) o 0FFH (-1) si fuera de viewport
 ; Destruye: AF, AF', C, DE, HL
 ; ------------------------------------------------------------------------------
 VDP_READ_POINT:
+    LD      DE, (END_X)
+    LD      HL, (END_Y)
+    CALL    VDP_CHK_IN_VP
+    JR      NC, @RP_IN_VP
+    LD      A, 0FFH             ; -1: fuera del viewport gráfico
+    RET
+@RP_IN_VP:
     CALL    WAIT_VDP_READY
-
-    ; 1. Apuntar R#17 a R#32 (Source X)
     LD      A, 32
-    DI
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 17
-    EI
-    OUT     (VDP_CTRL_PORT), A
-
-    ; 2. Enviar coordenadas SX y SY por el puerto indirecto
+    CALL    VDP_SET_R17         ; DI + R#17 := 32 (SX, SY)
     LD      C, VDP_INDR_PORT
     LD      HL, (END_X)
     LD      DE, (END_Y)
     OUT     (C), L              ; R#32: SX bajo
     OUT     (C), H              ; R#33: SX alto
-    CALL    VDP_OUT_Y_DE
-
-    ; 3. Lanzar el comando POINT en R#46
+    CALL    VDP_OUT_Y_DE        ; R#34..R#35: SY + ACPAGE
     LD      A, VDP_CMD_POINT
-    DI
     OUT     (VDP_CTRL_PORT), A
     LD      A, 128 + 46
+    OUT     (VDP_CTRL_PORT), A  ; R#46 := POINT
     EI
-    OUT     (VDP_CTRL_PORT), A
-
-    ; 4. Esperar finalización y leer el color resultante en S#7
     CALL    WAIT_VDP_READY
     LD      A, 7
     JP      READ_VDP_STATUS
@@ -1034,6 +1048,14 @@ CALC_COL_TO_PX:
     ADD     HL, DE              ; * 6
     RET
 
+CALC_ROW_TO_PX:
+    LD      L, A
+    LD      H, 0
+    ADD     HL, HL              ; * 2
+    ADD     HL, HL              ; * 4
+    ADD     HL, HL              ; * 8
+    RET
+
 ; ------------------------------------------------------------------------------
 ; VDP_RAW_LMMV: Relleno rectangular directo sin clipping de viewport gráfico
 ; Entrada:  BLK_DX, BLK_DY, BLK_NX, BLK_NY, A = Color (operación IMP = 0)
@@ -1047,7 +1069,7 @@ VDP_RAW_LMMV:
     PUSH    AF
     OR      A
     JR      NZ, @RL_YOK
-    LD      A, (VDP_ACT_PAGE)
+    CALL    VDP_GET_ACT_PAGE
     LD      (BLK_DY + 1), A
 @RL_YOK:
     LD      HL, BLK_DX
@@ -1065,22 +1087,31 @@ VDP_RAW_LMMV:
     RET
 
 ; ------------------------------------------------------------------------------
-; VDP_CLEAR_CHAR_CELL: Limpia una celda de carácter (6x8 u 8x8) con BAKCLR
+; VDP_GET_CHAR_WIDTH: Devuelve en A el ancho de carácter (6 en S6/S7, 8 resto)
+; Preserva: BC, DE, HL
+; ------------------------------------------------------------------------------
+VDP_GET_CHAR_WIDTH:
+    LD      A, (SCRMOD)
+    CP      6
+    JR      Z, @GCW_6
+    CP      7
+    JR      Z, @GCW_6
+    LD      A, 8
+    RET
+@GCW_6:
+    LD      A, 6
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_CLEAR_CHAR_CELL: Limpia una celda de carácter (6x8 en S6/S7, 8x8 resto)
 ; Entrada:  DE = X en píxeles, HL = Y en píxeles
 ; ------------------------------------------------------------------------------
 VDP_CLEAR_CHAR_CELL:
     LD      (BLK_DX), DE
     LD      (BLK_DY), HL
-    LD      A, (SCRMOD)
-    CP      6
-    JR      Z, @W6_CELL
-    CP      7
-    JR      Z, @W6_CELL
-    LD      HL, 8
-    JR      @STORE_CW
-@W6_CELL:
-    LD      HL, 6
-@STORE_CW:
+    CALL    VDP_GET_CHAR_WIDTH
+    LD      L, A
+    LD      H, 0
     LD      (BLK_NX), HL
     LD      HL, 8
     LD      (BLK_NY), HL
@@ -1090,15 +1121,7 @@ VDP_CLEAR_CHAR_CELL:
 ; ------------------------------------------------------------------------------
 ; VDP_CLEAR_TEXT_WIN: Borra el rectángulo del viewport de texto con BAKCLR
 ; ------------------------------------------------------------------------------
-CALC_ROW_TO_PX:
-    LD      L, A
-    LD      H, 0
-    ADD     HL, HL
-    ADD     HL, HL
-    ADD     HL, HL
-    RET
-
-; Helper compartido: fija BLK_DX = BLK_SX = VDU_TVOX*cw y BLK_NX = ancho_win*cw
+; Helper compartido: fija BLK_DX = BLK_SX = VDU_TVOX*8 y BLK_NX = ancho_win*8
 CALC_TW_X_SPAN:
     LD      A, (VDU_TVOX)
     CALL    CALC_COL_TO_PX
@@ -1114,7 +1137,7 @@ CALC_TW_X_SPAN:
 
 VDP_CLEAR_TEXT_WIN:
     ; Pantalla completa (sin VDU 28 parcial): borrar VDU_GVXW x VDU_GVXH
-    ; (incluye los 32 px derechos en S6/S7 y los 4 px inferiores en 212 lineas)
+    ; (incluye los 4 px inferiores en modos de 212 líneas)
     LD      A, (VDU_TVOX)
     LD      HL, VDU_TVOY
     OR      (HL)
@@ -1156,7 +1179,7 @@ VDP_CLEAR_TEXT_WIN:
 
 ; ------------------------------------------------------------------------------
 ; VDP_SCROLL_TEXT_WIN: Desplaza el viewport de texto 8 px hacia arriba con HMMM
-; (o LMMM si no esta alineado en S6) y limpia la última fila con BAKCLR.
+; (o LMMM si no está alineado a 4 px en S6) y limpia la última fila con BAKCLR.
 ; ------------------------------------------------------------------------------
 VDP_SCROLL_TEXT_WIN:
     CALL    CALC_TW_X_SPAN
@@ -1173,7 +1196,7 @@ VDP_SCROLL_TEXT_WIN:
     ADD     HL, DE
     LD      (BLK_SY), HL
 
-    ; HMMM si esta alineado a byte (S5/S7/S8 siempre, S6 si mult. 4)
+    ; HMMM si está alineado a byte (S5/S7/S8 siempre, S6 si mult. 4)
     XOR     A
     LD      (BLK_ARG), A
     LD      A, (BLK_DX)
@@ -1279,7 +1302,7 @@ VDP_INIT_CURSOR:
     JR      Z, @PAT_W6
     CP      7
     JR      Z, @PAT_W6
-    LD      A, 0FFH             ; 8 píxeles de ancho
+    LD      A, 0FFH             ; 8 píxeles de ancho en 256 px
     JR      @PAT_WRITE
 @PAT_W6:
     LD      A, 0E0H             ; 3 píxeles de sprite = 6 píxeles en 512 px
@@ -1346,7 +1369,7 @@ VDP_SET_CURSOR_POS:
 
     ; Calcular X_px para rejilla de sprites (0..255):
     ;   Modos 4, 5, 8 (256 px): X = col * 8
-    ;   Modos 6, 7 (512 px):    X = col * 3 (porque 6 px pantalla / 2 = 3 px sprite)
+    ;   Modos 6, 7 (512 px):    X = col * 3 (6 px pantalla / 2 = 3 px sprite)
     LD      A, (SCRMOD)
     CP      6
     JR      Z, @X_MUL3
@@ -1360,7 +1383,7 @@ VDP_SET_CURSOR_POS:
 @X_MUL3:
     LD      A, E
     ADD     A, A                ; col * 2
-    ADD     A, E                ; col * 3
+    ADD     A, E                ; col * 3 (0..79 -> 0..237)
 CURSOR_WRITE_SAT:
     LD      E, A                ; E = X para SAT
     CALL    WAIT_VDP_READY
@@ -1848,7 +1871,8 @@ VDP_WR_SAV:
 VDP_SCROLL_RESET:
     XOR     A
     LD      (SPR_VRAM_A16), A
-    LD      (VDP_ACT_PAGE), A
+    LD      (ACPAGE), A
+    LD      (DPPAGE), A
     LD      (SCROLL_Y_POS), A
     LD      DE, RG23SAV
     LD      C, 23
@@ -2031,24 +2055,30 @@ BTC_SCROLL_BLIT:
     JP      VDP_BTILE_SCROLL_BLIT
 
 ; Subcomando 8: VDU 23, 31, 8, active_page, disp_page, 0,0,0,0,0
-;   active_page: 0..3 (255 = sin cambios)
-;   disp_page:   0..3 (255 = sin cambios) -> R#2 = ((disp & 3) << 5) | 1Fh
+;   S5/S6: 0..3 | S7/S8: 0..1 | 255 = sin cambios
 BTC_SET_PAGE:
+    LD      A, (SCRMOD)
+    CP      7
+    LD      B, 03H              ; SCREEN 5/6: páginas 0..3
+    JR      C, @SP_MASK_OK
+    LD      B, 01H              ; SCREEN 7/8: páginas 0..1
+@SP_MASK_OK:
     DEC     HL                  ; p1 = active_page (VDU_ARGV + 6)
     LD      A, (HL)
     CP      0FFH
     JR      Z, @SP_DISP
-    AND     03H
-    LD      (VDP_ACT_PAGE), A
+    AND     B
+    LD      (ACPAGE), A
 @SP_DISP:
     DEC     HL                  ; p2 = disp_page (VDU_ARGV + 5)
     LD      A, (HL)
     CP      0FFH
     RET     Z
-    AND     03H
+    AND     B
+    LD      (DPPAGE), A
     RRCA
     RRCA
-    RRCA                        ; (disp & 3) << 5
+    RRCA                        ; (disp & mask) << 5
     OR      1FH                 ; Bits 4..0 = 11111b (SCREEN 5..8)
     LD      DE, RG2SAV
     LD      C, 2
@@ -2126,13 +2156,13 @@ VDP_RAW_VRAM_BLIT:
     LD      A, L
     OR      A
     JR      NZ, @RB_SYOK
-    LD      A, (VDP_ACT_PAGE)
+    CALL    VDP_GET_ACT_PAGE
     LD      (BLK_SY + 1), A
 @RB_SYOK:
     LD      A, H
     OR      A
     JR      NZ, @RB_DYOK
-    LD      A, (VDP_ACT_PAGE)
+    CALL    VDP_GET_ACT_PAGE
     LD      (BLK_DY + 1), A
 @RB_DYOK:
     LD      HL, BLK_SX
@@ -2818,60 +2848,16 @@ VDP_DEFINE_UDG:
     RET
 
 ; ------------------------------------------------------------------------------
-; VDP_RAW_PSET: Dibuja un píxel directo (sin clipping de viewport gráfico)
-; Entrada:  DE = X, HL = Y, A = Color (operación IMP = 0)
+; FETCH_CHAR_GLYPH: Obtiene puntero HL al glifo 1bpp (8 bytes) del carácter A.
+;   - Si A (224..255) tiene UDG definido -> devuelve HL en UDG_BITMAPS
+;   - Si no -> lee los 8 bytes de la fuente ROM (CGPNT) vía RDSLT a CHAR_GLYPH_BUF
+; Destruye: AF, BC, DE, HL
 ; ------------------------------------------------------------------------------
-VDP_RAW_PSET:
+FETCH_CHAR_GLYPH:
     PUSH    AF
-    CALL    WAIT_VDP_READY
-    LD      A, 36
-    CALL    VDP_SET_R17
-    EI
-    LD      C, VDP_INDR_PORT
-    OUT     (C), E              ; R#36: DX bajo
-    OUT     (C), D              ; R#37: DX alto
-    OUT     (C), L              ; R#38: DY bajo
-    LD      A, (VDP_ACT_PAGE)
-    ADD     A, H
-    OUT     (C), A              ; R#39: DY alto + VDP_ACT_PAGE
+    CALL    VDP_IS_UDG_DEFINED
+    JR      Z, @FCG_ROM
     POP     AF
-    DI
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 44
-    OUT     (VDP_CTRL_PORT), A  ; R#44 := Color
-    LD      A, VDP_CMD_PSET     ; PSET + IMP (0)
-    OUT     (VDP_CTRL_PORT), A
-    LD      A, 128 + 46
-    OUT     (VDP_CTRL_PORT), A
-    EI
-    RET
-
-; ------------------------------------------------------------------------------
-; VDP_DRAW_UDG: Dibuja los píxeles activos (bits a 1) de un UDG (224..255)
-; Entrada:  A = código (224..255), DE = X px, HL = Y px, C = color
-; ------------------------------------------------------------------------------
-VDP_DRAW_UDG:
-    LD      (UDG_CUR_X), DE
-    LD      (UDG_CUR_Y), HL
-    LD      B, A
-    LD      A, C
-    LD      (UDG_COLOR), A
-
-    ; Ancho del glifo: 6 px en modos 6 y 7, 8 px en el resto
-    LD      A, (SCRMOD)
-    CP      6
-    JR      Z, @W6_UDG
-    CP      7
-    JR      Z, @W6_UDG
-    LD      A, 8
-    JR      @STORE_UW
-@W6_UDG:
-    LD      A, 6
-@STORE_UW:
-    LD      (UDG_WIDTH), A
-
-    ; Calcular puntero al patrón: UDG_BITMAPS + (code - 224) * 8
-    LD      A, B
     SUB     224
     LD      L, A
     LD      H, 0
@@ -2879,44 +2865,153 @@ VDP_DRAW_UDG:
     ADD     HL, HL
     ADD     HL, HL
     LD      DE, UDG_BITMAPS
-    ADD     HL, DE              ; HL = puntero a los 8 bytes del patrón
+    ADD     HL, DE
+    RET
+@FCG_ROM:
+    POP     AF
+    LD      L, A
+    LD      H, 0
+    ADD     HL, HL              ; * 2
+    ADD     HL, HL              ; * 4
+    ADD     HL, HL              ; * 8
+    LD      DE, (CGPNT + 1)     ; Base de la fuente en ROM BIOS (Página 0)
+    ADD     HL, DE
+    LD      DE, CHAR_GLYPH_BUF
+    LD      B, 8
+@FCG_LP:
+    PUSH    BC
+    PUSH    DE
+    PUSH    HL
+    LD      A, (CGPNT)          ; Slot de la ROM de fuentes
+    CALL    RDSLT               ; Lee (HL) de Página 0 ROM -> A (deja DI)
+    POP     HL
+    POP     DE
+    POP     BC
+    LD      (DE), A
+    INC     HL
+    INC     DE
+    DJNZ    @FCG_LP
+    EI
+    LD      HL, CHAR_GLYPH_BUF
+    RET
+
+; ------------------------------------------------------------------------------
+; VDP_DRAW_CHAR_V4: Renderiza carácter A en modo VDU 4 (opaco FORCLR/BAKCLR)
+;   - SCREEN 6/7: 6x8 píxeles (80 col x 26 filas, 48 bytes vía LMMC)
+;   - SCREEN 5/8: 8x8 píxeles (32 col x 26 filas, 64 bytes vía LMMC)
+;   - Respeta ACPAGE y soporta ROM + UDGs sin llamar a BIOS GRPPRT.
+; Entrada:  A = código (0..255), DE = X px, HL = Y px (0..200)
+; ------------------------------------------------------------------------------
+VDP_DRAW_CHAR_V4:
+    LD      (BLK_DX), DE
+    LD      E, L                ; E = Y bajo (0..200)
+    PUSH    AF                  ; Guardar código de carácter
+    CALL    VDP_GET_ACT_PAGE
+    LD      D, A                ; D = ACPAGE enmascarado (0..3 en S5/6, 0..1 en S7/8)
+    LD      (BLK_DY), DE
+    CALL    VDP_GET_CHAR_WIDTH
+    LD      (CHAR_WIDTH), A
+    LD      L, A
+    LD      H, 0
+    LD      (BLK_NX), HL        ; NX = 6 u 8
+    LD      HL, 8
+    LD      (BLK_NY), HL        ; NY = 8
+    POP     AF
+    CALL    FETCH_CHAR_GLYPH    ; HL = puntero a 8 bytes del glifo 1bpp
+
+    ; Expandir 8 filas x CHAR_WIDTH píxeles en BTILE_PXBUF (48 o 64 bytes)
+    LD      A, (FORCLR)
+    LD      B, A
+    LD      A, (BAKCLR)
+    LD      C, A
+    LD      DE, BTILE_PXBUF
+    LD      A, 8
+@DC4_ROW:
+    PUSH    AF
+    LD      A, (HL)             ; Byte de la fila actual (bit 7 = izquierda)
+    INC     HL
+    PUSH    HL
+    LD      H, A
+    LD      A, (CHAR_WIDTH)
+    LD      L, A
+@DC4_COL:
+    RLC     H                   ; Bit 7 -> Carry
+    LD      A, B                ; FG
+    JR      C, @DC4_PUT
+    LD      A, C                ; BG
+@DC4_PUT:
+    LD      (DE), A
+    INC     DE
+    DEC     L
+    JR      NZ, @DC4_COL
+    POP     HL
+    POP     AF
+    DEC     A
+    JR      NZ, @DC4_ROW
+
+    ; Total bytes = CHAR_WIDTH * 8 (48 en S6/S7, 64 en S5/S8)
+    LD      A, (CHAR_WIDTH)
+    ADD     A, A
+    ADD     A, A
+    ADD     A, A
+    LD      C, A
+    LD      B, 0
+    LD      HL, BTILE_PXBUF
+    LD      A, VDP_CMD_LMMC
+    JP      VDP_STREAM_CMD
+
+; ------------------------------------------------------------------------------
+; VDP_DRAW_CHAR_V5: Renderiza carácter A en modo VDU 5 (transparente, 6x8 u 8x8)
+;   - Recorta píxel a píxel contra el viewport gráfico [GVOX..GVEX, GVOY..GVEY]
+;   - Respeta COLOR, LOG_OP y ACPAGE (soporta ROM + UDGs).
+; Entrada:  A = código (0..255), DE = X px (con signo), HL = Y px (con signo)
+; ------------------------------------------------------------------------------
+VDP_DRAW_CHAR_V5:
+    LD      (UDG_CUR_X), DE
+    LD      (UDG_CUR_Y), HL
+    PUSH    AF
+    CALL    VDP_GET_CHAR_WIDTH
+    LD      (CHAR_WIDTH), A
+    POP     AF
+    CALL    FETCH_CHAR_GLYPH    ; HL = puntero a 8 bytes del glifo 1bpp
 
     LD      B, 8                ; 8 filas
-@ROW_LOOP:
+@DC5_ROW:
     PUSH    BC
     LD      A, (HL)             ; Byte de la fila actual (bit 7 = izquierda)
     INC     HL
     PUSH    HL
     OR      A
-    JR      Z, @NEXT_ROW        ; Fila vacía: saltar rápido
+    JR      Z, @DC5_NEXT        ; Fila vacía: saltar rápido
 
     LD      DE, (UDG_CUR_X)
     LD      HL, (UDG_CUR_Y)
     LD      C, A                ; C = patrón de bits de la fila
-    LD      A, (UDG_WIDTH)
-    LD      B, A                ; B = 6 u 8 píxeles
-@COL_LOOP:
+    LD      A, (CHAR_WIDTH)
+    LD      B, A                ; B = 6 (S6/S7) u 8 (S5/S8) píxeles
+@DC5_COL:
     RLC     C                   ; Bit 7 -> Carry
-    JR      NC, @SKIP_PX
+    JR      NC, @DC5_SKIP
     PUSH    BC
     PUSH    DE
     PUSH    HL
-    LD      A, (UDG_COLOR)
-    CALL    VDP_RAW_PSET
+    LD      (END_X), DE
+    LD      (END_Y), HL
+    CALL    VDP_PLOT_POINT      ; PSET recortado al viewport + LOG_OP + ACPAGE
     POP     HL
     POP     DE
     POP     BC
-@SKIP_PX:
+@DC5_SKIP:
     INC     DE
-    DJNZ    @COL_LOOP
+    DJNZ    @DC5_COL
 
-@NEXT_ROW:
+@DC5_NEXT:
     LD      HL, (UDG_CUR_Y)
     INC     HL
     LD      (UDG_CUR_Y), HL
     POP     HL
     POP     BC
-    DJNZ    @ROW_LOOP
+    DJNZ    @DC5_ROW
     RET
 
 ; ==============================================================================
@@ -3601,23 +3696,10 @@ VDP_FILL_HLINE:
     LD      (FF_REF_COLOR), A
 
     ; 1. Comprobar que la semilla está dentro del viewport activo
-    LD      HL, (START_X)
-    LD      DE, (VDU_GVOX)
-    CALL    CMP_SIGNED_HL_DE
-    RET     C                   ; X < VDU_GVOX -> fuera
-    EX      DE, HL
-    LD      HL, (VDU_GVEX)
-    CALL    CMP_SIGNED_HL_DE
-    RET     C                   ; VDU_GVEX < X -> fuera
-
+    LD      DE, (START_X)
     LD      HL, (START_Y)
-    LD      DE, (VDU_GVOY)
-    CALL    CMP_SIGNED_HL_DE
-    RET     C                   ; Y < VDU_GVOY -> fuera
-    EX      DE, HL
-    LD      HL, (VDU_GVEY)
-    CALL    CMP_SIGNED_HL_DE
-    RET     C                   ; VDU_GVEY < Y -> fuera
+    CALL    VDP_CHK_IN_VP
+    RET     C
 
     ; Preparar coordenadas para FF_SRCH_EXEC
     LD      HL, (START_X)
@@ -4176,8 +4258,7 @@ DRAW_HSPAN:
     PUSH    DE
     CALL    WAIT_VDP_READY
     LD      A, 36
-    CALL    VDP_SET_R17
-    EI
+    CALL    VDP_SET_R17         ; DI + R#17 := 36
     POP     DE                  ; DE = X1
     POP     HL                  ; HL = X0
 
@@ -4187,9 +4268,9 @@ DRAW_HSPAN:
     OUT     (C), L              ; R#36: DX bajo
     OUT     (C), H              ; R#37: DX alto
     OUT     (C), A              ; R#38: DY bajo
-    LD      A, (VDP_ACT_PAGE)
+    CALL    VDP_GET_ACT_PAGE
     ADD     A, B
-    OUT     (C), A              ; R#39: DY alto + VDP_ACT_PAGE
+    OUT     (C), A              ; R#39: DY alto + ACPAGE
 
     ; NX = X1 - X0 + 1
     EX      DE, HL              ; HL = X1, DE = X0
@@ -4209,6 +4290,7 @@ DRAW_HSPAN:
     LD      A, (LOG_OP)
     OR      VDP_CMD_LMMV
     OUT     (C), A              ; R#46: LMMV + LOG_OP
+    EI
     POP     BC
     RET
 
@@ -5524,22 +5606,9 @@ VDP_FLOOD_FILL:
 
 @FF_CHK_BOUNDS:
     ; Comprobar que la semilla está dentro del viewport activo
-    LD      HL, (START_X)
-    LD      DE, (VDU_GVOX)
-    CALL    CMP_SIGNED_HL_DE
-    RET     C
-    EX      DE, HL
-    LD      HL, (VDU_GVEX)
-    CALL    CMP_SIGNED_HL_DE
-    RET     C
-
+    LD      DE, (START_X)
     LD      HL, (START_Y)
-    LD      DE, (VDU_GVOY)
-    CALL    CMP_SIGNED_HL_DE
-    RET     C
-    EX      DE, HL
-    LD      HL, (VDU_GVEY)
-    CALL    CMP_SIGNED_HL_DE
+    CALL    VDP_CHK_IN_VP
     RET     C
 
     ; Comprobar que el píxel semilla es rellenable
@@ -5636,28 +5705,34 @@ VDP_FLOOD_FILL:
 ; Salida:   Carry = 0 si rellenable, Carry = 1 si es borde
 ; ------------------------------------------------------------------------------
 FF_IS_FILLABLE:
-    LD      B, A
+    LD      C, A                ; C = color leído del píxel
     LD      A, (SCRMOD)
     CP      8
-    LD      A, B
-    JR      Z, @MASK_OK
-    AND     0FH                 ; Modos 4/5/6/7: color en 4 bits bajos
-@MASK_OK:
-    LD      B, A                ; B = color del píxel enmascarado
-    LD      HL, FF_REF_COLOR
+    LD      B, 0FFH             ; SCREEN 8: 8 bits
+    JR      Z, @MASK_RDY
+    CP      6
+    LD      B, 03H              ; SCREEN 6: 2 bits (4 colores)
+    JR      Z, @MASK_RDY
+    LD      B, 0FH              ; SCREEN 4/5/7: 4 bits (16 colores)
+@MASK_RDY:
+    LD      A, (FF_REF_COLOR)
+    AND     B
+    LD      L, A                ; L = ref enmascarado
+    LD      A, C
+    AND     B                   ; A = píxel enmascarado
+    LD      C, A
     LD      A, (FF_MODE)
     OR      A
+    LD      A, C
     JR      NZ, @IS_FG_MODE
-    ; Modo 0: rellenable si B == FF_REF_COLOR
-    LD      A, B
-    CP      (HL)
+    ; Modo 0: rellenable si píxel == ref
+    CP      L
     JR      Z, @FILL_YES
     SCF
     RET
 @IS_FG_MODE:
-    ; Modo 1: rellenable si B != FF_REF_COLOR
-    LD      A, B
-    CP      (HL)
+    ; Modo 1: rellenable si píxel != ref
+    CP      L
     JR      NZ, @FILL_YES
     SCF
     RET
@@ -5687,20 +5762,19 @@ FF_SRCH_DIR:
 FF_SRCH_EXEC:
     CALL    WAIT_VDP_READY
     LD      A, 32
-    CALL    VDP_SET_R17
-    EI
+    CALL    VDP_SET_R17         ; DI + R#17 := 32
     LD      C, VDP_INDR_PORT
     OUT     (C), L              ; R#32: SX bajo
     OUT     (C), H              ; R#33: SX alto
-    CALL    VDP_OUT_Y_DE
+    CALL    VDP_OUT_Y_DE        ; R#34..R#35: SY + ACPAGE
     LD      A, 44
-    CALL    VDP_SET_R17
-    EI
+    CALL    VDP_SET_R17         ; R#17 := 44
     LD      A, (FF_REF_COLOR)
     OUT     (C), A              ; R#44: CLR
     OUT     (C), B              ; R#45: ARG (DIX | EQ)
     LD      A, VDP_CMD_SRCH
     OUT     (C), A              ; R#46: SRCH
+    EI
 
     CALL    WAIT_VDP_READY
     LD      A, 2
@@ -5952,45 +6026,15 @@ RENDER_LOOP:
     RET     Z
 @LOOP:
     PUSH    BC
-
-    LD      HL, (EDGE_LONG + 0)
-    LD      (SCAN_X0), HL
+    LD      DE, (EDGE_LONG + 0)
     LD      HL, (EDGE_ACTIVE + 0)
-    LD      (SCAN_X1), HL
+    CALL    CMP_SIGNED_HL_DE    ; Carry = 1 si ACTIVE < LONG
+    JR      NC, @RL_ORD
+    EX      DE, HL              ; Garantizar DE <= HL
+@RL_ORD:
+    LD      BC, (SCAN_Y0)
+    CALL    DRAW_HSPAN          ; Recorta X/Y y pinta 1 línea en ACPAGE
 
-    ; Comprobar clipping vertical (VDU_GVOY <= Y <= VDU_GVEY)
-    LD      HL, (SCAN_Y0)
-    LD      DE, (VDU_GVOY)
-    CALL    CMP_SIGNED_HL_DE
-    JR      C, @NEXT_LINE       ; Por encima del viewport
-
-    LD      DE, (VDU_GVEY)
-    INC     DE
-    CALL    CMP_SIGNED_HL_DE
-    JR      NC, @NEXT_LINE      ; Por debajo del viewport
-
-    INC     HL
-    LD      (SCAN_Y1), HL
-
-    ; Preparar tramo horizontal recortado y enviarlo al VDP
-    LD      HL, (SCAN_X0)
-    LD      (START_X), HL
-    LD      HL, (SCAN_Y0)
-    LD      (START_Y), HL
-    LD      HL, (SCAN_X1)
-    LD      (END_X), HL
-    LD      HL, (SCAN_Y1)
-    LD      (END_Y), HL
-
-    CALL    CLIP_HORIZONTAL
-    LD      HL, (START_X)
-    LD      DE, (END_X)
-    CALL    CMP_SIGNED_HL_DE
-    JR      Z, @NEXT_LINE       ; Ancho nulo tras recortar
-
-    CALL    VDP_FILL_RECT
-
-@NEXT_LINE:
     ; Avanzar ambos bordes para el siguiente scanline
     LD      IY, EDGE_LONG
     CALL    UPDATE_EDGE
@@ -6005,7 +6049,7 @@ RENDER_LOOP:
     DEC     BC
     LD      A, B
     OR      C
-    JP      NZ, @LOOP
+    JR      NZ, @LOOP
     RET
 
 ; ------------------------------------------------------------------------------
@@ -6178,8 +6222,8 @@ SCALE_TEXT_POS:
     CALL    @Y_CALC
     LD      A, L
     SLA     A                   ; Columna * 2
-    ADD     A, L                ; Columna * 3
-    SLA     A                   ; Columna * 6 (Carry contiene el bit 8 si >= 256)
+    ADD     A, L                ; Columna * 3 (0..237)
+    SLA     A                   ; Columna * 6 (Carry = bit 8 si >= 256)
     LD      D, A
     RET
 
@@ -6259,6 +6303,10 @@ SCALE_GRAPHIC_POS:
     JR      NZ, @FORCE_INTEGERS
 
 @USE_LUT:
+    ; Si el modo actual es de 192 líneas (bit 2 de VDU_GVXH == 0), usar cálculo exacto
+    LD      A, (VDU_GVXH)
+    BIT     2, A
+    JR      Z, @FORCE_INTEGERS
     POP     DE
     POP     HL
     CALL    LUT_SCALE_GRAPHIC_POS
@@ -6316,13 +6364,7 @@ LUT_SCALE_GRAPHIC_POS:
     JR      NZ, @HL_IS_NEGATIVE
     RES     1, C
 @SCALE_HL:
-    BIT     2, C                ; Distinguir alto 212 (bit 2 = 1) vs 192 (bit 2 = 0)
-    JR      Z, @HEIGHT_192
     LD      DE, lut_scale_212
-    JR      @DO_SCALE_Y
-@HEIGHT_192:
-    LD      DE, lut_scale_192
-@DO_SCALE_Y:
     ADD     HL, DE
     LD      L, (HL)
     LD      H, 0

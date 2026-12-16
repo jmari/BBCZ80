@@ -1,11 +1,12 @@
 ; ==============================================================================
 ; TITULO:   EMULADOR DE MAQUINA DE ESTADOS VDU (BBC BASIC PARA MSX-DOS 2)
 ; AUTOR:    COPYRIGHT (C) J.MARI-AGUIRRE 2025-2042
-; VERSION:  2.6 (Tiles SCREEN 2/4/5/6/7/8 + Scroll suave + Sprites MSX2)
+; VERSION:  2.11 (GCOL 0..4 BBC->V9938, EXTBIO fn 2 POS/VPOS, VDU 1 = 1 byte)
 ; ==============================================================================
 
 ; --- Punto de entrada público invocado desde EXTBIO (grxextbios.asm) ---
     PUBLIC  VDU_CMD_W
+    PUBLIC  VDU_GET_POS
 
 ; --- Variables de estado y trabajo exportadas por vdpsub.asm ---
     EXTERN  START_X
@@ -84,8 +85,9 @@
     EXTERN  VDP_BTILE_PUT8
     EXTERN  VDP_RESET_UDGS
     EXTERN  VDP_DEFINE_UDG
-    EXTERN  VDP_IS_UDG_DEFINED
-    EXTERN  VDP_DRAW_UDG
+    EXTERN  VDP_GET_CHAR_WIDTH
+    EXTERN  VDP_DRAW_CHAR_V4
+    EXTERN  VDP_DRAW_CHAR_V5
     EXTERN  VDP_OUTLINE_ELLIPSE
     EXTERN  VDP_FILL_ELLIPSE
     EXTERN  VDP_COPY_BLOCK
@@ -111,6 +113,7 @@
 ; CONSTANTES DE BIOS MSX, BDOS Y CARACTERES DE CONTROL
 ; ==============================================================================
 LINL40              EQU 0F3AEH      ; Número de columnas en modos de texto
+CSRY                EQU 0F3DCH      ; Fila cursor BIOS (1..24); CSRX en 0F3DDH
 FORCLR              EQU 0F3E9H      ; Color de primer plano actual (texto)
 BAKCLR              EQU 0F3EAH      ; Color de fondo actual (texto)
 BDRCLR              EQU 0F3EBH      ; Color del borde
@@ -123,8 +126,6 @@ EXPTBL              EQU 0FCC1H      ; Slot de la ROM BIOS principal
 
 CALSLT              EQU 001CH       ; Llamada inter-slot a la ROM BIOS
 CHGMOD              EQU 005FH       ; Cambiar modo de pantalla (A = modo)
-GRPPRT              EQU 008DH       ; Imprimir carácter sobre pantalla gráfica
-LOGOPR              EQU 0FB02H      ; Operación lógica de GRPPRT (8 = TIMP)
 
 CPM                 EQU 0005H       ; Entrada a funciones BDOS (MSX-DOS)
 BDOS_CONSOLE_OUTPUT EQU 02H         ; Función BDOS: salida por consola
@@ -174,7 +175,7 @@ WIN_Y2:             DEFW 0000H
 ; Tabla de longitud de parámetros esperados por cada código VDU (0..31)
 VDU_ARGC_LIST:
     DEFB 0          ; VDU 0  - No hace nada
-    DEFB 0          ; VDU 1  - Enviar siguiente carácter a impresora
+    DEFB 1          ; VDU 1  - Enviar siguiente carácter a impresora (descartado)
     DEFB 0          ; VDU 2  - Activar impresora
     DEFB 0          ; VDU 3  - Desactivar impresora
     DEFB 0          ; VDU 4  - Escribir texto en cursor de texto
@@ -364,24 +365,6 @@ VDU_READ_PARAMS_MODE:
     JR      EXEC_VDU_CMD
 
 
-; ==============================================================================
-; UTILIDADES DE CURSOR DE TEXTO EN MODO GRAFICO
-; ==============================================================================
-
-; ------------------------------------------------------------------------------
-; GET_CHAR_WIDTH: Devuelve en A el ancho de carácter en píxeles (6 u 8)
-; ------------------------------------------------------------------------------
-GET_CHAR_WIDTH:
-    LD      A, (SCRMOD)
-    CP      6
-    JR      Z, @W6
-    CP      7
-    JR      Z, @W6
-    LD      A, 8
-    RET
-@W6:
-    LD      A, 6
-    RET
 
 
 ; ==============================================================================
@@ -451,7 +434,7 @@ VDU8:
     JP      UPDATE_TEXT_CURSOR
 
 @V5_LEFT:
-    CALL    GET_CHAR_WIDTH
+    CALL    VDP_GET_CHAR_WIDTH
     LD      E, A
     LD      D, 0
     LD      HL, (GRPACX)
@@ -491,7 +474,7 @@ VDU9:
     JP      VDU10
 
 @V5_RIGHT:
-    CALL    GET_CHAR_WIDTH
+    CALL    VDP_GET_CHAR_WIDTH
     LD      E, A
     LD      D, 0
     LD      HL, (GRPACX)
@@ -676,23 +659,33 @@ VDU16:
 ;   n < 128 (bit 7 = 0): cambia solo primer plano (FORCLR)
 ;   n >= 128 (bit 7 = 1): cambia solo fondo (BAKCLR)
 ; ------------------------------------------------------------------------------
-VDU17:
-    LD      A, (VDU_ARGV)
-    LD      E, A                ; Guardar byte original en E
+; ------------------------------------------------------------------------------
+; VDU_RESOLVE_COLOR: Traduce byte de color BBC (A) a color físico MSX en A
+; Entrada:  A = byte de color (bit 7 = selector FG/BG)
+; Salida:   E = byte original (preserva bit 7), A = color físico MSX
+;   - Modos 0..7: paleta lógica (0..15) -> color físico vía FIND_PHYSICAL_COLOR
+;   - SCREEN 8 (GGGRRRBB): quita bit 7 y replica bit 6 en bit 7 (01xxxxxx->11xxxxxx)
+;     para obtener blanco puro (127 -> 0FFH) y verdes/amarillos/cianes brillantes.
+; ------------------------------------------------------------------------------
+VDU_RESOLVE_COLOR:
+    LD      E, A                ; Guardar byte original (con bit 7) en E
     LD      A, (SCRMOD)
     CP      8
-    JR      Z, @COLOR_256       ; En SCREEN 8 no se traduce por paleta
-
+    JR      Z, @VRC_S8
     LD      A, E
     AND     0FH                 ; Color lógico (0..15)
-    CALL    FIND_PHYSICAL_COLOR
-    JR      @APPLY_COLOR
-
-@COLOR_256:
+    JP      FIND_PHYSICAL_COLOR
+@VRC_S8:
     LD      A, E
-    AND     7FH                 ; Quitar bit 7 en modo 256 colores
+    AND     7FH                 ; Quitar bit 7 selector FG/BG
+    BIT     6, A                ; ¿Bit G1 (bit 6) activo?
+    RET     Z
+    SET     7, A                ; Replicar bit 6 -> bit 7 (127 -> 0FFH blanco puro)
+    RET
 
-@APPLY_COLOR:
+VDU17:
+    LD      A, (VDU_ARGV)
+    CALL    VDU_RESOLVE_COLOR
     BIT     7, E
     JR      NZ, @SET_BG
 
@@ -723,35 +716,65 @@ VDU17:
     OR      E
     JP      SET_TEXT_COLORS
 
-@R7_MODE8:
-    ; Modo 8: R#7 guarda directamente el color de fondo/borde de 8 bits
-    LD      A, (BAKCLR)
-    JP      SET_TEXT_COLORS
+
+; Tabla de traducción BBC GCOL (0..4) -> operación lógica V9938:
+;   BBC 0 (SET) -> VDP 0 (IMP)
+;   BBC 1 (OR)  -> VDP 2 (OR)
+;   BBC 2 (AND) -> VDP 1 (AND)
+;   BBC 3 (EOR) -> VDP 3 (EOR)
+;   BBC 4 (INV) -> VDP 3 (EOR) + máscara de inversión del modo (0FH/03H/0FFH)
+GCOL_LOGOP_TBL:
+    DEFB    00H, 02H, 01H, 03H, 03H
+
+; ------------------------------------------------------------------------------
+; GET_INVERT_MASK: Devuelve en A la máscara de inversión del modo actual
+;   SCREEN 6 -> 03H | SCREEN 8 -> 0FFH | Resto (S5/S7) -> 0FH
+; Preserva: BC, DE, HL
+; ------------------------------------------------------------------------------
+GET_INVERT_MASK:
+    LD      A, (SCRMOD)
+    CP      8
+    JR      Z, @IM_S8
+    CP      6
+    JR      Z, @IM_S6
+    LD      A, 0FH
+    RET
+@IM_S6:
+    LD      A, 03H
+    RET
+@IM_S8:
+    LD      A, 0FFH
+    RET
 
 ; ------------------------------------------------------------------------------
 ; VDU 18: Definir acción lógica y color gráfico (GCOL accion, color)
 ;   color < 128 (bit 7 = 0): configura primer plano gráfico (FG)
 ;   color >= 128 (bit 7 = 1): configura fondo gráfico (BG)
+;   accion: 0=SET, 1=OR, 2=AND, 3=EOR, 4=INVERT (traducida a V9938)
 ; ------------------------------------------------------------------------------
 VDU18:
     LD      A, (VDU_ARGV + 0)   ; Byte de color (con bit 7 selector FG/BG)
-    LD      E, A
-    LD      A, (SCRMOD)
-    CP      8
-    JR      Z, @COLOR_256       ; En SCREEN 8 (256 colores) no hay paleta indexada
-
-    LD      A, E
-    AND     0FH                 ; Color lógico (0..15)
-    CALL    FIND_PHYSICAL_COLOR
-    JR      @STORE_GCOL
-
-@COLOR_256:
-    LD      A, E
-    AND     7FH
-
-@STORE_GCOL:
+    CALL    VDU_RESOLVE_COLOR   ; E = byte original (bit 7), A = color físico MSX
     LD      B, A                ; B = Color físico listo para VDP
-    LD      A, (VDU_ARGV + 1)   ; A = Operación lógica nativa VDP (0..4)
+    LD      A, (VDU_ARGV + 1)   ; A = Acción BBC GCOL (0..4)
+    AND     07H
+    CP      5
+    JR      C, @GCOL_ACT_OK
+    XOR     A                   ; Acciones fuera de 0..4 -> IMP (0)
+@GCOL_ACT_OK:
+    CP      4                   ; ¿Acción 4 = Invertir píxel existente en pantalla?
+    JR      NZ, @GCOL_MAP
+    CALL    GET_INVERT_MASK     ; Sustituir color por máscara de inversión del modo
+    LD      B, A
+    LD      A, 4                ; Índice 4 en tabla -> VDP EOR (03H)
+@GCOL_MAP:
+    LD      HL, GCOL_LOGOP_TBL
+    ADD     A, L
+    LD      L, A
+    ADC     A, H
+    SUB     L
+    LD      H, A
+    LD      A, (HL)             ; A = operación lógica V9938 (0, 2, 1, 3)
     BIT     7, E
     JR      NZ, @SET_BG_GCOL
 
@@ -842,7 +865,7 @@ VDU19:
 VDU20:
     CALL    RESET_DEFAULT_PALETTE
 
-    ; Restaurar colores gráficos por defecto (FG = blanco, BG = negro, IMP)
+    ; Restaurar colores de texto, borde y gráficos por defecto (FG=blanco, BG=negro, IMP)
     LD      A, (SCRMOD)
     LD      B, 0FH
     CP      8
@@ -859,15 +882,17 @@ VDU20:
     LD      (GCOL_BG_ACTION), A
     LD      (LOG_OP), A
     LD      (BAKCLR), A
+    LD      (BDRCLR), A
+    CALL    VDP_SET_CURSOR_COLOR
 
-    ; Actualizar R#7 de texto/borde
+    ; Actualizar R#7 de texto/borde (blanco/negro en texto, borde negro en gráficos)
     LD      A, (SCRMOD)
     CP      8
     JR      Z, @R7_M8_20
-    LD      A, 0F0H             ; Blanco sobre negro
+    LD      A, 0F0H             ; FG=15 (blanco), BG/borde=0 (negro)
     JP      SET_TEXT_COLORS
 @R7_M8_20:
-    XOR     A
+    XOR     A                   ; Borde negro en SCREEN 8
     JP      SET_TEXT_COLORS
 
 VDU21:
@@ -880,29 +905,6 @@ VDU21:
 ; ------------------------------------------------------------------------------
 VDU22:
     LD      A, (VDU_ARGV)
-    LD      HL, 0
-    LD      (VDU_GVOX), HL
-    LD      (VDU_GVOY), HL
-    LD      (VDU_ORG_X), HL     ; Reiniciar origen gráfico (ORIGIN 0, 0)
-    LD      (VDU_ORG_Y), HL
-
-    ; Restablecer colores gráficos por defecto (FG = blanco, BG = negro, IMP)
-    PUSH    AF
-    LD      B, 0FH
-    CP      8
-    JR      NZ, @DEF_GCOL
-    LD      B, 0FFH             ; Blanco en SCREEN 8
-@DEF_GCOL:
-    LD      A, B
-    LD      (GCOL_FG_COLOR), A
-    LD      (COLOR), A
-    XOR     A
-    LD      (GCOL_FG_ACTION), A
-    LD      (GCOL_BG_COLOR), A
-    LD      (GCOL_BG_ACTION), A
-    LD      (LOG_OP), A
-    POP     AF
-
     CP      0
     JR      Z, @MODE_TEXT_1
     CP      1
@@ -920,36 +922,24 @@ VDU22:
 @SET_VIEWPORT_MR:
     LD      HL, 256
     LD      (VDU_GVXW), HL
-    DEC     HL
-    LD      (VDU_GVEX), HL
     LD      HL, 212
     LD      (VDU_GVXH), HL
-    DEC     HL
-    LD      (VDU_GVEY), HL
     JR      @CALL_CHGMOD
 
     ; Baja resolución vertical (256 x 192: modo 2 / 3)
 @SET_VIEWPORT_LR:
     LD      HL, 256
     LD      (VDU_GVXW), HL
-    DEC     HL
-    LD      (VDU_GVEX), HL
     LD      HL, 192
     LD      (VDU_GVXH), HL
-    DEC     HL
-    LD      (VDU_GVEY), HL
     JR      @CALL_CHGMOD
 
     ; Alta resolución horizontal (512 x 212: modos 6 y 7)
 @SET_VIEWPORT_HR:
     LD      HL, 512
     LD      (VDU_GVXW), HL
-    DEC     HL
-    LD      (VDU_GVEX), HL
     LD      HL, 212
     LD      (VDU_GVXH), HL
-    DEC     HL
-    LD      (VDU_GVEY), HL
     JR      @CALL_CHGMOD
 
 @MODE_TEXT_1:
@@ -972,22 +962,32 @@ VDU22:
     PUSH    AF
     CALL    RESET_TEXT_WINDOW_FOR_MODE
     POP     AF
-    CP      5
-    JR      C, @V22_DO_CHGMOD
+
+    ; Comportamiento BBC Micro: restaurar colores por defecto en TODOS los modos
+    ; antes de CHGMOD para que la BIOS inicialice VRAM y R#7 en blanco/negro.
     PUSH    AF
+    LD      B, 0FH
+    CP      8
+    JR      NZ, @V22_FOK
+    LD      B, 0FFH             ; Blanco puro en SCREEN 8
+@V22_FOK:
+    LD      A, B
+    LD      (FORCLR), A
     XOR     A
     LD      (BAKCLR), A
     LD      (BDRCLR), A
     POP     AF
-@V22_DO_CHGMOD:
+
     LD      IY, (EXPTBL - 1)
     LD      IX, CHGMOD
     CALL    CALSLT
-    LD      A, (BAKCLR)
-    LD      (GCOL_BG_COLOR), A
+
+    ; Restaurar páginas/scroll, paleta VDP/RAM y colores lógicos (VDU 20)
+    CALL    VDP_SCROLL_RESET
+    CALL    VDU20
+
     LD      A, 1
     LD      (VDU_CUR_VISIBLE), A
-    CALL    VDP_SCROLL_RESET
     LD      A, (SCRMOD)
     CP      2
     JR      Z, @V22_CLR_TILE
@@ -1001,18 +1001,12 @@ VDU22:
     CALL    VDP_TILE_INIT
 @V22_NO_TILE:
     CALL    VDP_RESET_UDGS
-    CALL    VDP_RESET_DOT_PATTERN
     CALL    VDP_INIT_CURSOR
-    JP      UPDATE_TEXT_CURSOR
+    ; Restaurar ventanas gráfica/texto, ORIGIN 0,0, cursores y patrón punteado (VDU 26)
+    JP      VDU26
 
-; Inicializa dimensiones máximas y viewport de texto según el modo en VDU_ARGV
+; Inicializa dimensiones máximas de texto (VDU_TVXW/TVXH) según el modo en VDU_ARGV
 RESET_TEXT_WINDOW_FOR_MODE:
-    XOR     A
-    LD      (VDU_VDU5_MODE), A
-    LD      (VDU_TVOX), A
-    LD      (VDU_TVOY), A
-    LD      (TXT_CUR_X), A
-    LD      (TXT_CUR_Y), A
     LD      A, (VDU_ARGV)       ; Modo solicitado en VDU 22
     CP      0
     JR      Z, @TW_40x24
@@ -1022,11 +1016,13 @@ RESET_TEXT_WINDOW_FOR_MODE:
     JR      Z, @TW_32x24
     CP      4
     JR      Z, @TW_32x24
+    CP      9
+    JR      Z, @TW_32x24
     CP      6
     JR      Z, @TW_80x26
     CP      7
     JR      Z, @TW_80x26
-    ; Modos 4, 5, 8 (256 x 212): 32 x 26
+    ; Modos 5 y 8 (256 x 212): 32 x 26
     LD      B, 32
     LD      C, 26
     JR      @STORE_TW
@@ -1048,12 +1044,8 @@ RESET_TEXT_WINDOW_FOR_MODE:
 @STORE_TW:
     LD      A, B
     LD      (VDU_TVXW), A
-    DEC     A
-    LD      (VDU_TVEX), A
     LD      A, C
     LD      (VDU_TVXH), A
-    DEC     A
-    LD      (VDU_TVEY), A
     RET
 
 
@@ -1259,6 +1251,22 @@ VDU24:
     CALL    CMP_SIGNED_HL_DE
     RET     C                   ; Y1 < Y2 -> ventana inválida
 
+    ; 3b. Rechazar si queda completamente fuera de la pantalla física
+    LD      HL, (WIN_X2)
+    BIT     7, H
+    RET     NZ                  ; X2 < 0
+    LD      HL, (WIN_Y1)
+    BIT     7, H
+    RET     NZ                  ; Y1 < 0
+    LD      HL, (WIN_X1)
+    LD      DE, (VDU_GVXW)
+    CALL    CMP_SIGNED_HL_DE
+    RET     NC                  ; X1 >= GVXW
+    LD      HL, (WIN_Y2)
+    LD      DE, (VDU_GVXH)
+    CALL    CMP_SIGNED_HL_DE
+    RET     NC                  ; Y2 >= GVXH
+
     ; 4. Recortar a los límites físicos de pantalla [0..GVXW-1, 0..GVXH-1]
     LD      HL, (WIN_X1)
     CALL    CLAMP_SCREEN_X
@@ -1372,14 +1380,7 @@ SELECT_PLOT_STYLE:
     ; Acción 2: Inversión lógica del píxel existente (XOR con máscara de color)
     LD      A, VDP_LOGOP_XOR
     LD      (LOG_OP), A
-    LD      A, (SCRMOD)
-    CP      8
-    JR      Z, @INV_MODE8
-    LD      A, 0FH
-    LD      (COLOR), A
-    RET
-@INV_MODE8:
-    LD      A, 0FFH
+    CALL    GET_INVERT_MASK
     LD      (COLOR), A
     RET
 
@@ -1972,6 +1973,7 @@ VDU31:
     LD      A, (VDU_TVOX)
     LD      HL, VDU_ARGV + 1    ; x relativa
     ADD     A, (HL)
+    RET     C                   ; Desbordamiento 8 bits -> ignorar
     LD      E, A                ; E = columna absoluta
     LD      HL, VDU_TVEX
     CP      (HL)
@@ -1981,6 +1983,7 @@ VDU31:
     LD      A, (VDU_TVOY)
     LD      HL, VDU_ARGV + 0    ; y relativa
     ADD     A, (HL)
+    RET     C                   ; Desbordamiento 8 bits -> ignorar
     LD      L, A                ; L = fila absoluta
     LD      HL, VDU_TVEY
     CP      (HL)
@@ -2030,17 +2033,34 @@ VDU127:
     JP      VDP_CLEAR_CHAR_CELL
 
 @DEL_VDU5:
-    ; VDU 5: retroceder GRPACX y limpiar celda con GCOL_BG_COLOR
+    ; VDU 5: retroceder GRPACX y limpiar celda recortada al viewport gráfico
     CALL    VDU8
-    LD      A, (BAKCLR)
+    LD      A, (COLOR)
+    PUSH    AF
+    LD      A, (LOG_OP)
     PUSH    AF
     LD      A, (GCOL_BG_COLOR)
-    LD      (BAKCLR), A
-    LD      DE, (GRPACX)
+    LD      (COLOR), A
+    LD      A, (GCOL_BG_ACTION)
+    LD      (LOG_OP), A
+    LD      HL, (GRPACX)
+    LD      (START_X), HL
+    CALL    VDP_GET_CHAR_WIDTH
+    DEC     A                   ; +5 (6px) o +7 (8px) inclusivo
+    LD      E, A
+    LD      D, 0
+    ADD     HL, DE
+    LD      (END_X), HL
     LD      HL, (GRPACY)
-    CALL    VDP_CLEAR_CHAR_CELL
+    LD      (START_Y), HL
+    LD      DE, 7
+    ADD     HL, DE
+    LD      (END_Y), HL
+    CALL    VDP_FILL_RECT
     POP     AF
-    LD      (BAKCLR), A
+    LD      (LOG_OP), A
+    POP     AF
+    LD      (COLOR), A
     RET
 
 @DEL_TEXT_MODE:
@@ -2091,14 +2111,9 @@ GOSWRCH:
     JP      VDU9
 
 @V4_BITMAP:
-    ; --- MODO VDU 4 (Cursor de texto independiente y ventana VDU 28) ---
+    ; --- MODO VDU 4 (Blitter LMMC propio 6x8 en S6/S7, 8x8 en S5/S8) ---
+    ; No modifica GRPACX/GRPACY ni llama a BIOS GRPPRT; respeta ACPAGE y VDU 28.
     PUSH    DE                  ; Guardar carácter en E
-    LD      HL, (GRPACX)
-    PUSH    HL                  ; Preservar cursor gráfico X
-    LD      HL, (GRPACY)
-    PUSH    HL                  ; Preservar cursor gráfico Y
-
-    ; Calcular posición en píxeles de (TXT_CUR_X, TXT_CUR_Y)
     LD      A, (TXT_CUR_X)
     LD      L, A
     LD      A, (TXT_CUR_Y)
@@ -2110,92 +2125,31 @@ GOSWRCH:
 @X_LT_256:
     LD      L, D                ; HL = X en píxeles
     LD      D, 0                ; DE = Y en píxeles
-    LD      (GRPACX), HL
-    LD      (GRPACY), DE
-
-    ; Limpiar la celda de carácter con BAKCLR antes de pintar el glifo
-    PUSH    HL
-    PUSH    DE
-    EX      DE, HL              ; DE = X, HL = Y
-    CALL    VDP_CLEAR_CHAR_CELL
-    POP     DE
-    POP     HL
-
-    ; Recuperar carácter y dibujarlo (UDG si está definido, si no BIOS GRPPRT)
-    POP     BC                  ; GRPACY original
-    POP     HL                  ; GRPACX original
-    POP     DE                  ; Carácter original en E
-    PUSH    HL                  ; Re-apilar GRPACX original
-    PUSH    BC                  ; Re-apilar GRPACY original
-
-    LD      A, E
-    CALL    VDP_IS_UDG_DEFINED
-    JR      Z, @V4_BIOS_CHAR
-
-    ; Dibujar UDG 8x8 (o 6x8) en (GRPACX, GRPACY) con FORCLR
-    LD      A, (FORCLR)
-    LD      C, A
-    LD      A, E
-    LD      DE, (GRPACX)
-    LD      HL, (GRPACY)
-    CALL    VDP_DRAW_UDG
-    JR      @V4_RESTORE_CUR
-
-@V4_BIOS_CHAR:
-    LD      A, E
-    LD      IX, GRPPRT
-    LD      IY, (EXPTBL - 1)
-    CALL    CALSLT
-
-@V4_RESTORE_CUR:
-    ; Restaurar cursor gráfico intacto
-    POP     HL
-    LD      (GRPACY), HL
-    POP     HL
-    LD      (GRPACX), HL
-
-    ; Avanzar cursor de texto (con wrap y scroll dentro de la ventana VDU 28)
-    JP      VDU9
+    EX      DE, HL              ; DE = X en píxeles, HL = Y en píxeles
+    POP     BC                  ; C = carácter original
+    LD      A, C
+    CALL    VDP_DRAW_CHAR_V4
+    JP      VDU9                ; Avanzar cursor de texto dentro de VDU 28
 
 @PRINT_VDU5:
-    ; --- MODO VDU 5 (Texto transparente en cursor gráfico con color FG de GCOL) ---
-    LD      A, E
-    CALL    VDP_IS_UDG_DEFINED
-    JR      Z, @V5_BIOS_CHAR
-
-    ; Dibujar UDG transparente en (GRPACX, GRPACY) y avanzar cursor gráfico
+    ; --- MODO VDU 5 (Texto transparente 6x8/8x8 con clipping de viewport VDU 24) ---
+    LD      A, (COLOR)
+    PUSH    AF
+    LD      A, (LOG_OP)
+    PUSH    AF
     LD      A, (GCOL_FG_COLOR)
-    LD      C, A
+    LD      (COLOR), A
+    LD      A, (GCOL_FG_ACTION)
+    LD      (LOG_OP), A
     LD      A, E
     LD      DE, (GRPACX)
     LD      HL, (GRPACY)
-    CALL    VDP_DRAW_UDG
-    JP      VDU9                ; Avanzar GRPACX un carácter
-
-@V5_BIOS_CHAR:
-    LD      A, (FORCLR)
-    PUSH    AF
-    LD      A, (BAKCLR)
-    PUSH    AF
-    LD      A, (LOGOPR)
-    PUSH    AF
-    LD      A, (GCOL_FG_COLOR)
-    LD      (FORCLR), A         ; En VDU 5 se usa el color gráfico de primer plano
-    XOR     A
-    LD      (BAKCLR), A         ; Fondo = 0 para que TIMP lo omita (transparente)
-    LD      A, 8                ; TIMP: fondo transparente sobre gráficos
-    LD      (LOGOPR), A
-    LD      A, E
-    LD      IX, GRPPRT
-    LD      IY, (EXPTBL - 1)
-    CALL    CALSLT
+    CALL    VDP_DRAW_CHAR_V5
     POP     AF
-    LD      (LOGOPR), A
+    LD      (LOG_OP), A
     POP     AF
-    LD      (BAKCLR), A
-    POP     AF
-    LD      (FORCLR), A
-    RET
+    LD      (COLOR), A
+    JP      VDU9                ; Avanzar GRPACX (+6 en S6/S7, +8 en S5/S8)
 
 @TEXT_MODE:
     LD      C, BDOS_CONSOLE_OUTPUT
@@ -2219,3 +2173,31 @@ UPDATE_TEXT_CURSOR:
     LD      A, (TXT_CUR_Y)
     LD      L, A
     JP      VDP_SET_CURSOR_POS
+
+; ------------------------------------------------------------------------------
+; VDU_GET_POS: Devuelve la posición del cursor de texto relativa a VDU 28
+;   - Modos gráficos (SCRMOD >= 2): L = TXT_CUR_X - VDU_TVOX, H = TXT_CUR_Y - VDU_TVOY
+;   - Modos de texto (SCRMOD < 2):  L = (CSRX) - 1, H = (CSRY) - 1
+; Salida:   L = POS (0..79), H = VPOS (0..25), A = POS
+; Preserva: BC, DE, IX, IY
+; ------------------------------------------------------------------------------
+VDU_GET_POS:
+    LD      A, (SCRMOD)
+    CP      2
+    JR      C, @GP_TEXT
+    LD      HL, (VDU_TVOX)      ; L = VDU_TVOX, H = VDU_TVOY (contiguos en vdpsub.asm)
+    LD      A, (TXT_CUR_Y)
+    SUB     H
+    LD      H, A                ; H = VPOS relativo (0..25)
+    LD      A, (TXT_CUR_X)
+    SUB     L
+    LD      L, A                ; L = POS relativo (0..79), A = POS
+    RET
+@GP_TEXT:
+    LD      HL, (CSRY)          ; L = CSRY (0F3DCH, 1..24), H = CSRX (0F3DDH, 1..80)
+    DEC     H                   ; H = POS (0..79)
+    DEC     L                   ; L = VPOS (0..23)
+    LD      A, H
+    LD      H, L                ; H = VPOS
+    LD      L, A                ; L = POS, A = POS
+    RET

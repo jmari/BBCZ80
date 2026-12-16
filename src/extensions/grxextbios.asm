@@ -1,10 +1,11 @@
 ; ==============================================================================
 ; TITULO:   CONTROLADOR EXTBIO PARA DRIVER GRAFICO BBC VDU (MSX-DOS 2)
 ; AUTOR:    COPYRIGHT (C) J.MARI-AGUIRRE 2025-2042
-; VERSION:  2.5
+; VERSION:  2.6
 ; ==============================================================================
 
     EXTERN  VDU_CMD_W
+    EXTERN  VDU_GET_POS
 
 KFUNC               EQU 0F87FH      ; Área de trabajo BASIC para devolver nombre
 
@@ -17,13 +18,15 @@ DEVICE_ID:
 DEVICE_NAME:
     DEFM    "BBC VDU Driver", 0     ; < 16 bytes
 DEVICE_VERSION:
-    DEFW    0025H                   ; Versión 2.5
+    DEFW    0026H                   ; Versión 2.6
 
 EXEC_VDU_FUNCTION:
     PUSH    AF
     LD      A, E
     CP      1
     JR      Z, FUNC_VDU_OUT
+    CP      2
+    JR      Z, FUNC_VDU_GET_POS
     CP      0
     JR      Z, FUNC_PRESENCE
 
@@ -59,6 +62,17 @@ FUNC_VDU_OUT:
     LD      E, L                    ; L = carácter o parámetro VDU
     CALL    VDU_CMD_W
     INC     SP                      ; Descartar AF inicial sin alterar A
+    INC     SP
+    RET
+
+; ------------------------------------------------------------------------------
+; Función 2: Consultar posición del cursor de texto relativa a VDU 28 (POS/VPOS)
+; Salida:   L = POS (columna relativa 0..79), H = VPOS (fila relativa 0..25)
+;           A = POS (mismo valor que L)
+; ------------------------------------------------------------------------------
+FUNC_VDU_GET_POS:
+    CALL    VDU_GET_POS
+    INC     SP                      ; Descartar AF inicial sin alterar A/HL
     INC     SP
     RET
 
