@@ -1622,11 +1622,12 @@ FUNC_VRAM_UPLOAD:
     JR      Z, @VU_ABORT
 
     PUSH    BC                      ; Guardar length
-    LD      A, L                    ; A = vram_hi
-    EX      DE, HL                  ; HL = vram_lo
-    CALL    WAIT_VDP_READY
+    EX      DE, HL                  ; HL = vram_lo, E = vram_hi
+    CALL    WAIT_VDP_READY          ; Preserva HL y DE (solo modifica AF)
+    LD      A, E                    ; A = vram_hi intacto (0 o 1)
     DI
     CALL    VDP_SET_VRAM_WR_17
+    
     POP     DE                      ; DE = length
     POP     HL                      ; HL = src_addr
     LD      C, VDP_DATA_PORT
