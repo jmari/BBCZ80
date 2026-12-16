@@ -1,0 +1,621 @@
+10 REM PARSER.BBC v4.1 - Sintaxis, Dirs, Encliticos, Multi, Chain y PNJs
+
+20 REM Requiere TRIGRAM.BBC y WORLD.BBC instalados en Pagina 2
+
+30 DIM P_TOK$(23), P_QLST% 63, P_EXM% 63
+
+40 P_ST%=0:P_INT%=-1:P_O1%=-1:P_O2%=-1:P_DIR%=-1:P_NPC%=-1:P_PR$="":P_MSG$=""
+
+50 P_QN%=0:P_QI%=0:P_EN%=0:P_BI%=-1:P_B2%=-1:P_BN%=-1:P_PI%=-1:P_PN%=-1
+
+60 P_CI%=-1:P_C1%=-1:P_C2%=-1:P_CD%=-1:P_CN%=-1:P_QR$="":P_QNPC%=-1:P_CNPC%=-1
+
+70 P_PR1$="|con|en|sobre|dentro|hacia|contra|bajo|sin|para|a|al|"
+
+80 P_ART$="|el|la|los|las|un|una|unos|unas|de|del|mi|tu|este|esta|ese|esa|"
+
+90 P_NOE$="|habla|hablo|sale|huele|sopla|vuela|salta|jala|cuela|cala|"
+
+100 P_CMD$="|di|dile|diles|pide|pidele|ordena|ordenale|manda|mandale|"
+
+110 P_ALL$="|todo|todos|todas|":P_CON$="|luego|despues|entonces|"
+
+120 P_D1$="|n=0|norte=0|s=1|sur=1|e=2|este=2|o=3|oeste=3|w=3|ne=4|noreste=4|no=5|noroeste=5|nw=5|se=6|sureste=6|so=7|suroeste=7|sw=7|"
+
+130 P_D2$="|arriba=8|arr=8|u=8|sube=8|subir=8|abajo=9|aba=9|d=9|baja=9|bajar=9|dentro=10|adentro=10|entra=10|entrar=10|fuera=11|afuera=11|sal=11|salir=11|"
+
+140 P_DN$="norte|sur|este|oeste|noreste|noroeste|sureste|suroeste|arriba|abajo|dentro|fuera|"
+
+150 DIM P_END% 0 : END
+
+200 DEF PROCpar_clear:P_PI%=-1:P_PN%=-1:P_CI%=-1:P_QN%=0:P_QI%=0:P_QR$="":P_QNPC%=-1:P_CNPC%=-1:P_MSG$="":ENDPROC
+
+210 DEF PROCpar_clearq:P_QR$="":P_QNPC%=-1:P_CNPC%=-1:ENDPROC
+
+220 DEF FNp_err(m$):P_MSG$=m$:P_ST%=3:=3
+
+230 DEF FNp_in(l$,w$)=(INSTR(l$,"|"+w$+"|")>0)
+
+240 DEF FNp_aw$(a$,w$):IF a$="" THEN =w$ ELSE =a$+" "+w$
+
+250 DEF FNp_strip$(w$):LOCAL i%:IF FNp_in(P_ART$,LEFT$(w$,INSTR(w$+" "," ")-1)) THEN
+
+260   i%=INSTR(w$," "):IF i%>0 THEN =MID$(w$,i%+1)
+
+270 ENDIF:=w$
+
+300 DEF FNp_norm$(s$,m%)
+
+310 LOCAL i%,c%,sp%,o$:IF s$="" THEN =""
+
+315 o$="":sp%=TRUE
+
+320 FOR i%=1 TO LEN(s$):c%=ASC(MID$(s$,i%,1))
+
+330   IF m%=2 AND (c%=44 OR c%=46 OR c%=59) THEN
+
+340     IF NOT sp% THEN o$=o$+" "
+
+350     o$=o$+CHR$(c%)+" ":sp%=TRUE
+
+360   ELSE
+
+370     IF m%=TRUE AND c%=44 THEN
+
+380       IF NOT sp% THEN o$=o$+" "
+
+390       o$=o$+"y ":sp%=TRUE
+
+400     ELSE
+
+410       IF c%>=65 AND c%<=90 THEN c%=c%+32
+
+420       IF c%=160 THEN c%=97
+
+430       IF c%=130 THEN c%=101
+
+440       IF c%=161 THEN c%=105
+
+450       IF c%=162 THEN c%=111
+
+460       IF c%=163 OR c%=129 THEN c%=117
+
+470       IF c%=164 OR c%=165 THEN c%=110
+
+480       IF (c%>=97 AND c%<=122) OR (c%>=48 AND c%<=57) OR c%=124 THEN
+
+490         o$=o$+CHR$(c%):sp%=FALSE
+
+500       ELSE
+
+510         IF NOT sp% THEN o$=o$+" ":sp%=TRUE
+
+520       ENDIF
+
+530     ENDIF
+
+540   ENDIF
+
+550 NEXT i%
+
+560 IF LEN(o$)>0 AND RIGHT$(o$,1)=" " THEN o$=LEFT$(o$,LEN(o$)-1)
+
+570 =o$
+
+600 DEF FNp_split(s$):LOCAL n%,p%:n%=0
+
+610 WHILE LEN(s$)>0 AND n%<24:p%=INSTR(s$," ")
+
+620   IF p%=0 THEN P_TOK$(n%)=s$:s$="" ELSE P_TOK$(n%)=LEFT$(s$,p%-1):s$=MID$(s$,p%+1)
+
+630   n%=n%+1
+
+640 ENDWHILE:=n%
+
+660 DEF FNp_shift(n%,k%):LOCAL i%:IF k%>=n% THEN =0
+
+665 FOR i%=k% TO n%-1:P_TOK$(i%-k%)=P_TOK$(i%):NEXT i%:=n%-k%
+
+680 DEF FNp_dir(w$):LOCAL p%,k$:IF w$="" THEN =-1
+
+690 p%=INSTR(w$," "):IF p%>0 THEN w$=LEFT$(w$,p%-1)
+
+700 k$="|"+w$+"=":p%=INSTR(P_D1$,k$):IF p%>0 THEN =VAL(MID$(P_D1$,p%+LEN(k%),2))
+
+710 p%=INSTR(P_D2$,k$):IF p%>0 THEN =VAL(MID$(P_D2$,p%+LEN(k%),2)) ELSE =-1
+
+730 DEF FNp_encl$(v$):P_EN%=FALSE
+
+740 IF LEN(v$)>=5 AND NOT FNp_in(P_NOE$,v$) THEN
+
+750   IF RIGHT$(v$,3)="los" OR RIGHT$(v$,3)="las" OR RIGHT$(v$,3)="les" THEN
+
+760     v$=LEFT$(v$,LEN(v$)-3):P_EN%=TRUE
+
+770   ELSE
+
+780     IF RIGHT$(v$,2)="lo" OR RIGHT$(v$,2)="la" OR RIGHT$(v$,2)="le" THEN v$=LEFT$(v$,LEN(v$)-2):P_EN%=TRUE
+
+790   ENDIF
+
+800 ENDIF:=v$
+
+830 DEF FNp_val(id%,o1%,o2%,d%,np%,s%)
+
+840 LOCAL st%
+
+850 IF id%=9 AND o1%<0 AND o2%>=0 THEN o1%=o2%:o2%=-1
+
+860 st%=FNwld_validate(id%,o1%,o2%,np%,s%)
+
+870 P_INT%=id%:P_O1%=o1%:P_O2%=FNwld_o2:P_DIR%=d%:P_NPC%=np%:P_MSG$=FNwld_msg$:P_ST%=st%:=st%
+
+900 DEF FNp_addseg(t$,s%,a%,pr%,ex%)
+
+910 LOCAL u$,w$,g$,p%,o%,j%,d%,mx%:u$=t$+" y":g$="":mx%=FNwld_max
+
+920 WHILE LEN(u$)>0:p%=INSTR(u$," ")
+
+930   IF p%=0 THEN w$=u$:u$="" ELSE w$=LEFT$(u$,p%-1):u$=MID$(u$,p%+1)
+
+940   IF w$="y" OR w$="e" THEN
+
+950     IF g$<>"" THEN
+
+960       o%=FNwld_findobj(g$,s%,pr%,a%)
+
+970       IF ex% THEN
+
+980         IF o%>=0 THEN P_EXM%?o%=1
+
+990       ELSE
+
+1000         IF o%<0 THEN =FNp_err("No veo ningun '"+g$+"' por aqui.")
+
+1010         IF P_EXM%?o%=0 THEN
+
+1020           d%=FALSE
+
+1022           IF P_QN%>0 THEN
+
+1024             FOR j%=0 TO P_QN%-1:IF P_QLST%?j%=o% THEN d%=TRUE
+
+1026             NEXT j%
+
+1028           ENDIF
+
+1040           IF NOT d% AND P_QN%<=mx% THEN P_QLST%?P_QN%=o%:P_QN%=P_QN%+1
+
+1050         ENDIF
+
+1060       ENDIF
+
+1070       g$=""
+
+1080     ENDIF
+
+1090   ELSE
+
+1100     g$=FNp_aw$(g$,w$)
+
+1110   ENDIF
+
+1120 ENDWHILE:=0
+
+1150 DEF FNp_expall(id%,s%,a%)
+
+1160 LOCAL i%,n%,mx%,sr%:sr%=0:n%=FNwld_count:mx%=FNwld_max
+
+1170 IF id%=0 AND P_O2%>=0 AND (P_PR$="de" OR P_PR$="del" OR P_PR$="en" OR P_PR$="dentro") THEN
+
+1180   IF (FNwld_getaff(P_O2%) AND 1024)<>0 THEN
+
+1190     IF (FNwld_getaff(P_O2%) AND 2048)=0 THEN =FNp_err(FNwld_name$(P_O2%)+" esta cerrado.")
+
+1200     sr%=FNwld_in(P_O2%):P_O2%=-1
+
+1210   ENDIF
+
+1220 ENDIF
+
+1230 IF id%>7 AND id%<>14 THEN =FNp_err("No puedes hacer eso con todo a la vez.")
+
+1235 IF n%>0 THEN
+
+1240   FOR i%=0 TO n%-1
+
+1250     IF P_EXM%?i%=0 AND i%<>P_O2% AND i%<>a% THEN
+
+1260       IF FNwld_match(id%,i%,s%,a%,sr%) AND P_QN%<=mx% THEN P_QLST%?P_QN%=i%:P_QN%=P_QN%+1
+
+1270     ENDIF
+
+1280   NEXT i%
+
+1285 ENDIF
+
+1290 IF P_QN%=0 THEN =FNp_err("No hay nada adecuado para "+FNtri_name$(id%)+".") ELSE =0
+
+1320 DEF FNp_build(id%,o1$,s%)
+
+1330 LOCAL i%,t$,ic$,ex$,p%,q%,kl%,pr%,rc%:P_QN%=0:P_QI%=0
+
+1340 FOR i%=0 TO 60 STEP 4:P_EXM%!i%=0:NEXT i%
+
+1350 t$=" "+o1$+" ":p%=0:kl%=0
+
+1360 q%=INSTR(t$," menos "):IF q%>0 THEN p%=q%:kl%=7
+
+1370 q%=INSTR(t$," excepto "):IF q%>0 AND (p%=0 OR q%<p%) THEN p%=q%:kl%=9
+
+1380 q%=INSTR(t$," salvo "):IF q%>0 AND (p%=0 OR q%<p%) THEN p%=q%:kl%=7
+
+1390 IF p%>0 THEN ic$=MID$(t$,2,p%-2):ex$=MID$(t$,p%+kl%) ELSE ic$=o1$:ex$=""
+
+1400 IF LEN(ex$)>0 AND RIGHT$(ex$,1)=" " THEN ex$=LEFT$(ex$,LEN(ex$)-1)
+
+1410 IF RIGHT$(ic$,2)=" y" THEN ic$=LEFT$(ic$,LEN(ic$)-2)
+
+1420 pr%=(id%=1 OR id%=7 OR id%=14)
+
+1430 IF ex$<>"" THEN rc%=FNp_addseg(ex$,s%,P_NPC%,pr%,TRUE)
+
+1440 IF FNp_in(P_ALL$,ic$) THEN =FNp_expall(id%,s%,P_NPC%)
+
+1450 rc%=FNp_addseg(ic$,s%,P_NPC%,pr%,FALSE):IF rc%<>0 THEN =rc%
+
+1460 IF P_QN%=0 THEN =FNp_err("No queda ningun objeto tras excluir.") ELSE =0
+
+1500 DEF FNpar_next(s%):P_QI%=P_QI%+1:IF P_QI%>=P_QN% THEN =-1
+
+1510 =FNp_val(P_BI%,P_QLST%?P_QI%,P_B2%,P_DIR%,P_BN%,s%)
+
+1530 DEF FNpar_confirm(s%):LOCAL st%
+
+1540 IF P_CI%<0 THEN P_ST%=0:P_MSG$="No hay nada que confirmar.":=0
+
+1550 P_BI%=P_CI%:P_B2%=P_C2%:P_BN%=P_CN%:P_QI%=0
+
+1560 st%=FNp_val(P_CI%,P_C1%,P_C2%,P_CD%,P_CN%,s%):P_CI%=-1:=st%
+
+1600 DEF FNp_exec1(ln$,s%)
+
+1610 LOCAL u$,w$,nt%,i%,q%,cp%,v$,o1$,o2$,en%,ip%,sp%,i1%,i2%,s1%,s2%,cf%,b1%,b2%,rq%,d%,np%,an%,rc%
+
+1620 P_ST%=0:P_INT%=-1:P_O1%=-1:P_O2%=-1:P_DIR%=-1:P_NPC%=-1:P_PR$="":P_MSG$="":P_QN%=0:P_QI%=0
+
+1630 cp%=INSTR(ln$,",")
+
+1640 IF cp%>1 THEN
+
+1650   w$=FNp_strip$(FNp_norm$(LEFT$(ln$,cp%-1),0)):np%=FNwld_findnpc(w$,s%,FALSE)
+
+1660   IF np%>=0 THEN
+
+1670     P_NPC%=np%:u$=FNp_norm$(MID$(ln$,cp%+1),TRUE)
+
+1680     IF u$="" THEN P_MSG$="Que quieres decirle a "+FNwld_name$(np%)+"?":=0
+
+1690   ELSE
+
+1700     an%=FNwld_findnpc(w$,s%,TRUE):IF an%>=0 THEN =FNp_err(FNwld_name$(an%)+" no esta aqui.")
+
+1710     u$=FNp_norm$(ln$,TRUE)
+
+1720   ENDIF
+
+1730 ELSE
+
+1740   u$=FNp_norm$(ln$,0)
+
+1750 ENDIF
+
+1760 IF u$="" THEN P_MSG$="Escribe una orden.":=0
+
+1770 nt%=FNp_split(u$)
+
+1790 IF P_PI%>=0 AND P_NPC%<0 THEN
+
+1800   o1$="":FOR i%=0 TO nt%-1:IF NOT FNp_in(P_ART$,P_TOK$(i%)) THEN o1$=FNp_aw$(o1$,P_TOK$(i%))
+
+1810   NEXT i%
+
+1820   IF P_PI%=10 THEN
+
+1830     d%=FNp_dir(o1$):IF d%>=0 THEN P_NPC%=P_PN%:P_PI%=-1:P_PN%=-1:P_INT%=10:P_DIR%=d%:P_ST%=1:=1
+
+1840   ELSE
+
+1850     P_NPC%=P_PN%
+
+1860     IF LEFT$(o1$,4)="todo" OR FNwld_findobj(o1$,s%,FALSE,P_NPC%)>=0 THEN
+
+1870       i1%=P_PI%:P_PI%=-1:P_PN%=-1:rc%=FNp_build(i1%,o1$,s%):IF rc%<>0 THEN P_ST%=rc%:=rc%
+
+1880       P_BI%=i1%:P_B2%=-1:P_BN%=P_NPC%:=FNp_val(i1%,P_QLST%?0,-1,-1,P_NPC%,s%)
+
+1890     ENDIF
+
+1900     P_NPC%=-1
+
+1910   ENDIF
+
+1920 ENDIF
+
+1930 P_PI%=-1:P_PN%=-1
+
+1950 IF P_NPC%<0 THEN
+
+1960   IF nt%>=4 AND FNp_in(P_CMD$,P_TOK$(0)) THEN
+
+1970     q%=-1:FOR i%=2 TO nt%-2:IF P_TOK$(i%)="que" AND q%=-1 THEN q%=i%
+
+1980     NEXT i%
+
+1990     IF q%>0 THEN
+
+2000       w$="":FOR i%=1 TO q%-1
+
+2010         IF P_TOK$(i%)<>"a" AND P_TOK$(i%)<>"al" AND NOT FNp_in(P_ART$,P_TOK$(i%)) THEN w$=FNp_aw$(w$,P_TOK$(i%))
+
+2020       NEXT i%
+
+2030       np%=FNwld_findnpc(w$,s%,FALSE)
+
+2040       IF np%<0 THEN
+
+2050         an%=FNwld_findnpc(w$,s%,TRUE)
+
+2060         IF an%>=0 THEN =FNp_err(FNwld_name$(an%)+" no esta aqui.") ELSE =FNp_err("No veo a '"+w$+"' por aqui.")
+
+2070       ENDIF
+
+2080       P_NPC%=np%:nt%=FNp_shift(nt%,q%+1)
+
+2090     ENDIF
+
+2100   ENDIF
+
+2110   IF P_NPC%<0 THEN
+
+2120     np%=FNwld_findnpc(P_TOK$(0),s%,FALSE)
+
+2130     IF np%>=0 THEN
+
+2140       IF nt%=1 THEN P_MSG$="Que quieres decirle a "+FNwld_name$(np%)+"?":=0
+
+2150       P_NPC%=np%:nt%=FNp_shift(nt%,1)
+
+2160     ELSE
+
+2170       IF nt%>=3 AND FNp_in(P_ART$,P_TOK$(0)) THEN
+
+2180         np%=FNwld_findnpc(P_TOK$(1),s%,FALSE):IF np%>=0 THEN P_NPC%=np%:nt%=FNp_shift(nt%,2)
+
+2190       ENDIF
+
+2200     ENDIF
+
+2210   ENDIF
+
+2220 ENDIF
+
+2230 IF P_NPC%<0 AND P_CNPC%>=0 AND FNwld_getloc(P_CNPC%)=s% THEN P_NPC%=P_CNPC%
+
+2250 IF nt%=1 THEN
+
+2260   IF P_TOK$(0)="i" OR P_TOK$(0)="inv" THEN P_INT%=15:P_ST%=1:=1
+
+2270   IF P_TOK$(0)="m" OR P_TOK$(0)="l" THEN P_INT%=2:P_ST%=1:=1
+
+2280   d%=FNp_dir(P_TOK$(0)):IF d%>=0 THEN P_INT%=10:P_DIR%=d%:P_ST%=1:=1
+
+2290 ENDIF
+
+2310 v$=FNp_encl$(P_TOK$(0)):en%=P_EN%:o1$="":o2$="":ip%=FALSE
+
+2315 IF nt%>1 THEN
+
+2320   FOR i%=1 TO nt%-1
+
+2330     sp%=FNp_in(P_PR1$,P_TOK$(i%))
+
+2340     IF NOT sp% AND (P_TOK$(i%)="de" OR P_TOK$(i%)="del") AND LEFT$(o1$,4)="todo" THEN sp%=TRUE
+
+2350     IF NOT ip% AND sp% THEN
+
+2360       P_PR$=P_TOK$(i%):ip%=TRUE
+
+2370     ELSE
+
+2380       IF NOT FNp_in(P_ART$,P_TOK$(i%)) THEN
+
+2390         IF NOT ip% THEN o1$=FNp_aw$(o1$,P_TOK$(i%)) ELSE o2$=FNp_aw$(o2$,P_TOK$(i%))
+
+2400       ENDIF
+
+2410     ENDIF
+
+2420   NEXT i%
+
+2425 ENDIF
+
+2440 d%=FNp_dir(o1$):IF d%<0 THEN d%=FNp_dir(o2$)
+
+2450 IF d%<0 THEN d%=FNp_dir(v$)
+
+2460 P_DIR%=d%
+
+2470 IF en% AND o1$="" THEN
+
+2480   P_O1%=FNwld_getlast
+
+2490 ELSE
+
+2500   IF LEFT$(o1$,4)<>"todo" THEN P_O1%=FNwld_findobj(o1$,s%,FALSE,P_NPC%)
+
+2510 ENDIF
+
+2520 P_O2%=FNwld_findobj(o2$,s%,TRUE,P_NPC%)
+
+2540 i1%=FNtri_eval(v$):s1%=FNtri_sc1:i2%=FNtri_top2:s2%=FNtri_sc2:cf%=FNtri_conf
+
+2550 IF (i1%<0 OR s1%<=0) AND P_DIR%>=0 THEN i1%=10:s1%=4:cf%=4
+
+2560 IF i1%<0 OR s1%<=0 THEN P_MSG$="No entiendo el verbo '"+v$+"'." : P_ST%=0 : =0
+
+2570 IF i2%>=0 AND cf%<4 THEN
+
+2580   b1%=FNwld_bonus(i1%,P_O1%,P_O2%,P_DIR%):b2%=FNwld_bonus(i2%,P_O1%,P_O2%,P_DIR%)
+
+2590   IF (s2%+b2%)>(s1%+b1%) THEN
+
+2600     i%=i1%:i1%=i2%:i2%=i%:i%=s1%:s1%=s2%:s2%=i%:cf%=(s1%+b2%)-(s2%+b1%)
+
+2610   ELSE
+
+2620     cf%=(s1%+b1%)-(s2%+b2%)
+
+2630   ENDIF
+
+2640 ENDIF
+
+2660 IF i1%=10 THEN
+
+2670   IF P_DIR%>=0 THEN P_INT%=10:P_ST%=1:=1
+
+2680   IF P_O1%<0 AND P_O2%<0 THEN P_PI%=10:P_PN%=P_NPC%:P_MSG$="Hacia donde quieres ir?":P_ST%=4:=4
+
+2690 ENDIF
+
+2700 IF o2$<>"" AND P_O2%<0 AND FNp_dir(o2$)<0 THEN =FNp_err("No tienes ni ves '"+o2$+"'.")
+
+2710 IF o1$<>"" AND i1%<>10 AND FNp_dir(o1$)<0 THEN
+
+2720   rc%=FNp_build(i1%,o1$,s%):IF rc%<>0 THEN P_ST%=rc%:=rc%
+
+2730   P_O1%=P_QLST%?0
+
+2740 ELSE
+
+2750   IF en% AND P_O1%>=0 THEN P_QLST%?0=P_O1%:P_QN%=1
+
+2760 ENDIF
+
+2770 rq%=(i1%=0 OR i1%=1 OR i1%=3 OR i1%=4 OR i1%=5 OR i1%=6 OR i1%=7 OR i1%=14)
+
+2780 IF rq% AND P_O1%<0 THEN
+
+2790   P_PI%=i1%:P_PN%=P_NPC%
+
+2800   IF P_NPC%>=0 THEN P_MSG$="Sobre que quieres que actue "+FNwld_name$(P_NPC%)+"?" ELSE P_MSG$="Sobre que quieres "+FNtri_name$(i1%)+"?"
+
+2810   P_ST%=4:=4
+
+2820 ENDIF
+
+2840 IF s1%<3 OR (cf%<=1 AND s2%>0) THEN
+
+2850   P_CI%=i1%:P_C1%=P_O1%:P_C2%=P_O2%:P_CD%=P_DIR%:P_CN%=P_NPC%
+
+2860   IF P_NPC%>=0 THEN P_MSG$="Quieres ordenarle a "+FNwld_name$(P_NPC%)+" "+FNtri_name$(i1%) ELSE P_MSG$="Quieres intentar "+FNtri_name$(i1%)
+
+2870   IF P_QN%>1 THEN P_MSG$=P_MSG$+" "+STR$(P_QN%)+" objetos" ELSE IF P_O1%>=0 THEN P_MSG$=P_MSG$+" "+FNwld_name$(P_O1%)
+
+2880   IF P_O2%>=0 THEN P_MSG$=P_MSG$+" con "+FNwld_name$(P_O2%)
+
+2890   P_MSG$=P_MSG$+"? (S/N)":P_ST%=2:=2
+
+2900 ENDIF
+
+2920 P_BI%=i1%:P_B2%=P_O2%:P_BN%=P_NPC%:P_QI%=0
+
+2930 =FNp_val(i1%,P_O1%,P_O2%,P_DIR%,P_NPC%,s%)
+
+3000 DEF FNp_isstart(w$,s%,np%):LOCAL v$,id%:IF w$="" THEN =FALSE
+
+3010 IF w$="i" OR w$="inv" OR w$="m" OR w$="l" OR FNp_dir(w$)>=0 OR FNp_in(P_CMD$,w$) THEN =TRUE
+
+3020 IF FNp_in(P_ART$,w$) OR FNp_in(P_PR1$,w$) OR w$="menos" OR w$="excepto" OR w$="salvo" OR FNp_in(P_ALL$,w$) THEN =FALSE
+
+3030 IF FNwld_findnpc(w$,s%,FALSE)>=0 THEN =TRUE
+
+3040 IF FNwld_findobj(w$,s%,FALSE,np%)>=0 THEN =FALSE
+
+3050 v$=FNp_encl$(w$):id%=FNtri_eval(v$):=(id%>=0 AND FNtri_sc1>=3)
+
+3080 DEF FNp_cut$(s$,sl%)
+
+3090 LOCAL rm$,c$,w$,nw$,r2$,p%,q%,wc%,vc%,nv%:rm$=s$:c$="":wc%=0:vc%=P_CNPC%
+
+3100 WHILE LEN(rm$)>0:p%=INSTR(rm$," ")
+
+3110   IF p%=0 THEN w$=rm$:rm$="" ELSE w$=LEFT$(rm$,p%-1):rm$=MID$(rm$,p%+1)
+
+3120   IF c$<>"" OR NOT (w$="," OR w$="." OR w$=";" OR w$="y" OR w$="e" OR FNp_in(P_CON$,w$)) THEN
+
+3140     IF w$="." OR w$=";" THEN P_QNPC%=-1:P_QR$=rm$:=c$
+
+3150     IF FNp_in(P_CON$,w$) THEN P_QNPC%=vc%:P_QR$=rm$:=c$
+
+3160     IF w$="," OR w$="y" OR w$="e" THEN
+
+3170       q%=INSTR(rm$," "):IF q%=0 THEN nw$=rm$:r2$="" ELSE nw$=LEFT$(rm$,q%-1):r2$=MID$(rm$,q%+1)
+
+3180       IF w$="," AND vc%<0 AND wc%<=2 THEN
+
+3190         nv%=FNwld_findnpc(FNp_strip$(c$),sl%,TRUE):IF nv%>=0 THEN vc%=nv%:c$=c$+" ,":wc%=wc%+1:nw$=""
+
+3200       ENDIF
+
+3210       IF nw$<>"" THEN
+
+3220         IF FNp_in(P_CON$,nw$) THEN P_QNPC%=vc%:P_QR$=r2$:=c$
+
+3230         IF FNp_isstart(nw$,sl%,vc%) THEN P_QNPC%=vc%:P_QR$=rm$:=c$
+
+3240         c$=c$+" "+w$:wc%=wc%+1
+
+3250       ENDIF
+
+3260     ELSE
+
+3270       c$=FNp_aw$(c$,w$):wc%=wc%+1
+
+3280     ENDIF
+
+3290   ENDIF
+
+3300 ENDWHILE:P_QNPC%=-1:P_QR$="":=c$
+
+3330 DEF FNpar_parse(l$,s%):LOCAL c$:P_CNPC%=-1:P_QNPC%=-1:P_QR$="":c$=FNp_cut$(FNp_norm$(l$,2),s%):=FNp_exec1(c$,s%)
+
+3340 DEF FNpar_nextcmd(s%):LOCAL c$:IF P_QR$="" THEN =-1
+
+3350 P_CNPC%=P_QNPC%:c$=FNp_cut$(P_QR$,s%):IF c$="" THEN P_QNPC%=-1:=-1 ELSE =FNp_exec1(c$,s%)
+
+3360 DEF FNpar_hasmore=(P_QR$<>"")
+
+3370 DEF FNpar_intent=P_INT%
+
+3380 DEF FNpar_o1=P_O1%
+
+3390 DEF FNpar_o2=P_O2%
+
+3400 DEF FNpar_dir=P_DIR%
+
+3410 DEF FNpar_npc=P_NPC%
+
+3420 DEF FNpar_count=P_QN%
+
+3430 DEF FNpar_prep$=P_PR$
+
+3440 DEF FNpar_msg$=P_MSG$
+
+3450 DEF FNpar_dirname$(d%):LOCAL i%,p%,q%:IF d%<0 OR d%>11 THEN =""
+
+3460 p%=1:FOR i%=0 TO d%:q%=INSTR(P_DN$,"|",p%):IF i%=d% THEN =MID$(P_DN$,p%,q%-p%)
+
+3470 p%=q%+1:NEXT i%:=""
+
+3480 DEF FNpar_free=&C000-P_END%
