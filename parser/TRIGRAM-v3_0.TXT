@@ -1,0 +1,126 @@
+   10 REM =============================================================
+   20 REM TRIGRAM.BBC v3.0 - Clasificador trigramas int4 (100% BASIC)
+   30 REM Array estandar DIM W&(4095) estrictamente dentro del segmento
+   40 REM Sin bloques crudos, sin punteros, sin codigo maquina inline
+   50 REM =============================================================
+   60 NB% = 512 : BM% = 511 : NI% = 16 : RB% = 8 : ACTB% = 8
+   70 T1% = -1 : S1% = 0 : T2% = -1 : S2% = 0 : CF% = 0
+   80 IF LOMEM + 5000 > &BFFF THEN PRINT "ERROR TRIGRAM: sin espacio en P2" : END
+   90 DIM W&(4095), SC%(15), NM$(15)
+  100 NM$(0)="coger" : NM$(1)="soltar" : NM$(2)="examinar"
+  110 NM$(3)="abrir" : NM$(4)="forzar" : NM$(5)="cortar"
+  120 NM$(6)="quemar" : NM$(7)="insertar" : NM$(8)="usar"
+  130 NM$(9)="hablar" : NM$(10)="ir" : NM$(11)="empujar"
+  140 NM$(12)="tirar" : NM$(13)="combinar" : NM$(14)="dar"
+  150 NM$(15)="inventario"
+  160 DIM FEND% 0
+  170 END
+  180 :
+  190 REM --- Poner a cero los 4096 bytes de la matriz W&() ---
+  200 DEF PROCtri_clear
+  210 LOCAL i%
+  220 FOR i% = 0 TO 4095
+  230   W&(i%) = 0
+  240 NEXT i%
+  250 ENDPROC
+  260 :
+  270 REM --- Configurar intenciones activas (max 16) ---
+  280 DEF PROCtri_setni(n%)
+  290 IF n% < 2 THEN n% = 2
+  300 IF n% > NI% THEN n% = NI%
+  310 ACTB% = (n% + 1) DIV 2
+  320 ENDPROC
+  330 :
+  340 REM --- Cargar matriz pre-entrenada (4096 B o 8192 B) ---
+  350 DEF FNtri_load(fich$)
+  360 LOCAL ch%, sz%, h%, k%, row%, skip8%
+  370 ch% = OPENIN(fich$)
+  380 IF ch% = 0 THEN = FALSE
+  390 sz% = EXT#ch%
+  400 IF sz% < 4096 THEN CLOSE#ch% : = FALSE
+  410 skip8% = (sz% >= 8192)
+  420 FOR h% = 0 TO 511
+  430   row% = h% * 8
+  440   FOR k% = 0 TO 7
+  450     W&(row% + k%) = BGET#ch%
+  460   NEXT k%
+  470   IF skip8% AND h% < 511 THEN PTR#ch% = PTR#ch% + 8
+  480 NEXT h%
+  490 CLOSE#ch%
+  500 = TRUE
+  510 :
+  520 REM --- Normalizar a ASCII minusculas (incluye tildes MSX) ---
+  530 DEF FNt_norm$(s$)
+  540 LOCAL i%, c%, sp%, o$
+  550 IF s$ = "" THEN = ""
+  560 o$ = "" : sp% = TRUE
+  570 FOR i% = 1 TO LEN(s$)
+  580   c% = ASC(MID$(s$, i%, 1))
+  590   IF c% >= 65 AND c% <= 90 THEN c% = c% + 32
+  600   IF c% = 160 THEN c% = 97
+  610   IF c% = 130 THEN c% = 101
+  620   IF c% = 161 THEN c% = 105
+  630   IF c% = 162 THEN c% = 111
+  640   IF c% = 163 OR c% = 129 THEN c% = 117
+  650   IF c% = 164 OR c% = 165 THEN c% = 110
+  660   IF (c% >= 97 AND c% <= 122) OR (c% >= 48 AND c% <= 57) THEN
+  670     o$ = o$ + CHR$(c%) : sp% = FALSE
+  680   ELSE
+  690     IF NOT sp% THEN o$ = o$ + " " : sp% = TRUE
+  700   ENDIF
+  710 NEXT i%
+  720 IF LEN(o$) > 0 AND RIGHT$(o$, 1) = " " THEN o$ = LEFT$(o$, LEN(o$) - 1)
+  730 = o$
+  740 :
+  750 REM --- Inferencia en BASIC puro (sin multiplicaciones en matriz) ---
+  760 DEF FNtri_eval(frase$)
+  770 LOCAL s$, i%, k%, j%, c0%, c1%, c2%, h%, row%, b%, lo%, hi%, nact%
+  780 nact% = ACTB% * 2
+  790 FOR i% = 0 TO nact% - 1 : SC%(i%) = 0 : NEXT i%
+  800 IF LEN(frase$) > 60 THEN frase$ = LEFT$(frase$, 60)
+  810 s$ = " " + FNt_norm$(frase$) + " "
+  820 IF LEN(s$) >= 3 THEN
+  830   FOR i% = 1 TO LEN(s$) - 2
+  840     c0% = ASC(MID$(s$, i%, 1))
+  850     c1% = ASC(MID$(s$, i% + 1, 1))
+  860     c2% = ASC(MID$(s$, i% + 2, 1))
+  870     h% = ((c0% * 31 + c1%) * 31 + c2%) AND BM%
+  880     row% = h% * RB%
+  890     FOR k% = 0 TO ACTB% - 1
+  900       b% = W&(row% + k%)
+  910       IF b% <> 0 THEN
+  920         lo% = b% AND 15 : IF lo% > 7 THEN lo% = lo% - 16
+  930         hi% = b% DIV 16 : IF hi% > 7 THEN hi% = hi% - 16
+  940         j% = k% * 2
+  950         SC%(j%) = SC%(j%) + lo%
+  960         SC%(j% + 1) = SC%(j% + 1) + hi%
+  970       ENDIF
+  980     NEXT k%
+  990   NEXT i%
+ 1000 ENDIF
+ 1010 T1% = -1 : S1% = -32768 : T2% = -1 : S2% = -32768
+ 1020 FOR i% = 0 TO nact% - 1
+ 1030   IF SC%(i%) > S1% THEN
+ 1040     T2% = T1% : S2% = S1%
+ 1050     T1% = i% : S1% = SC%(i%)
+ 1060   ELSE
+ 1070     IF SC%(i%) > S2% THEN T2% = i% : S2% = SC%(i%)
+ 1080   ENDIF
+ 1090 NEXT i%
+ 1100 IF S1% <= 0 THEN T1% = -1 : CF% = 0 ELSE CF% = S1% - S2%
+ 1110 = T1%
+ 1120 :
+ 1130 REM --- Getters de resultados y diagnostico de memoria ---
+ 1140 DEF FNtri_top1 = T1%
+ 1150 DEF FNtri_sc1 = S1%
+ 1160 DEF FNtri_top2 = T2%
+ 1170 DEF FNtri_sc2 = S2%
+ 1180 DEF FNtri_conf = CF%
+ 1190 DEF FNtri_score(id%)
+ 1200 IF id% < 0 OR id% >= NI% THEN = 0
+ 1210 = SC%(id%)
+ 1220 DEF FNtri_name$(id%)
+ 1230 IF id% < 0 OR id% > 15 THEN = "?"
+ 1240 = NM$(id%)
+ 1250 DEF FNtri_free = &C000 - FEND%
+ 1260 DEF FNtri_zsize = 0

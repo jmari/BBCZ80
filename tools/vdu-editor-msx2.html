@@ -1,0 +1,3301 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MSX2 BBC BASIC VDU Editor (grx.lib v2.6)</title>
+  <style>
+/* MSX2 BBC BASIC VDU Graphics Editor (grx.lib v2.6) */
+:root {
+  --bg: #0f131a;
+  --panel: #171d27;
+  --panel-alt: #1e2634;
+  --border: #2c374b;
+  --text: #e6ecf5;
+  --muted: #8fa0bc;
+  --accent: #4aa3ff;
+  --accent-hi: #6cb8ff;
+  --ok: #38c172;
+  --warn: #f6ad55;
+  --danger: #e55353;
+  --mono: "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  overflow: hidden;
+}
+
+/* Header */
+.topbar {
+  height: 44px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  gap: 8px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+.brand .badge {
+  background: #233a5e;
+  color: var(--accent-hi);
+  border: 1px solid #35588c;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: var(--mono);
+}
+
+.topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+button, select, input[type="number"], input[type="text"] {
+  background: var(--panel-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+button {
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+  white-space: nowrap;
+}
+button:hover { background: #263144; border-color: #415270; }
+button.primary { background: #20528a; border-color: #3676bd; color: #fff; }
+button.primary:hover { background: #2763a6; }
+button.danger { background: #4a2025; border-color: #7c323a; color: #ffd5d5; }
+button.danger:hover { background: #642830; }
+button.active {
+  background: #244b7a;
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(74, 163, 255, 0.35);
+}
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Main 3-column workspace */
+.workspace {
+  height: calc(100vh - 44px - 26px);
+  display: grid;
+  grid-template-columns: 248px 1fr 390px;
+  overflow: hidden;
+}
+
+.sidebar-left, .sidebar-right {
+  background: var(--panel);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.sidebar-left { border-right: 1px solid var(--border); }
+.sidebar-right { border-left: 1px solid var(--border); }
+
+.section {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 10px;
+}
+.section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  margin: 0 0 6px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* Tool grid */
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+.tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 7px;
+  font-size: 11.5px;
+  text-align: left;
+  gap: 4px;
+}
+.tool-btn .k {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  background: #11161f;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.tool-btn.active .k { color: #cce6ff; background: #193659; }
+
+.sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.sub-row label {
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Palette */
+.fg-bg-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.color-chip-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+}
+.chip-lg {
+  width: 24px;
+  height: 20px;
+  border-radius: 3px;
+  border: 1px solid #fff6;
+  display: inline-block;
+}
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+}
+.swatch {
+  height: 24px;
+  border-radius: 3px;
+  border: 2px solid #0008;
+  cursor: pointer;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #000, 0 0 2px #000;
+  color: #fff;
+  user-select: none;
+}
+.swatch.sel-fg { border-color: #ffffff; box-shadow: 0 0 0 1px var(--accent); }
+.swatch.sel-bg::after {
+  content: "B";
+  position: absolute;
+  bottom: 0;
+  right: 1px;
+  font-size: 8px;
+  color: var(--warn);
+}
+.swatch.modified::before {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent-hi);
+}
+
+.rgb-sliders {
+  margin-top: 7px;
+  display: grid;
+  grid-template-columns: 18px 1fr 22px;
+  gap: 4px 6px;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.rgb-sliders input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* Dot pattern editor (8x8 = 64 bits) */
+.dot-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+  margin-top: 4px;
+}
+.dot-bit {
+  height: 14px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: #10151e;
+  cursor: pointer;
+}
+.dot-bit.on { background: var(--accent); border-color: var(--accent-hi); }
+
+/* Center Canvas Stage */
+.stage-wrap {
+  background: #0a0d12;
+  background-image: radial-gradient(#1b2333 1px, transparent 1px);
+  background-size: 16px 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+.stage-toolbar {
+  background: #141923;
+  border-bottom: 1px solid var(--border);
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stage-scroll {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.canvas-holder {
+  position: relative;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7), 0 0 0 1px #36455e;
+  background: #000;
+  line-height: 0;
+}
+#msxCanvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  cursor: crosshair;
+  display: block;
+}
+#overlayCanvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+#traceImg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+  display: none;
+}
+
+/* Right sidebar: Tabs (Primitivas / Codigo VDU) */
+.tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: #131822;
+}
+.tab-btn {
+  flex: 1;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 8px 6px;
+  background: transparent;
+  font-weight: 600;
+  color: var(--muted);
+}
+.tab-btn.active {
+  color: #fff;
+  border-bottom-color: var(--accent);
+  background: var(--panel);
+  box-shadow: none;
+}
+.tab-pane {
+  display: none;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tab-pane.active { display: flex; }
+
+/* Primitive list */
+.prim-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.prim-item {
+  display: grid;
+  grid-template-columns: 20px 14px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background: var(--panel-alt);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 11.5px;
+}
+.prim-item:hover { border-color: #3a4a66; }
+.prim-item.selected { border-color: var(--accent); background: #1e314d; }
+.prim-item.hidden-item { opacity: 0.45; }
+.prim-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  border: 1px solid #fff5;
+}
+.prim-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.prim-actions {
+  display: flex;
+  gap: 2px;
+}
+.prim-actions button {
+  padding: 1px 5px;
+  font-size: 10.5px;
+}
+
+/* Inspector box */
+.inspector {
+  border-top: 1px solid var(--border);
+  padding: 8px 10px;
+  background: #131924;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.insp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+  margin-top: 4px;
+}
+.insp-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+/* Code output */
+.code-controls {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.code-area {
+  flex: 1;
+  width: 100%;
+  background: #0b0f16;
+  color: #b7e4c7;
+  border: none;
+  padding: 10px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  resize: none;
+  outline: none;
+  white-space: pre;
+  overflow: auto;
+}
+.code-footer {
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: #131822;
+}
+.stat-pill {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Status bar */
+.statusbar {
+  height: 26px;
+  background: #121720;
+  border-top: 1px solid var(--border);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.statusbar strong { color: var(--text); }
+.hint-text { color: var(--accent-hi); }
+
+/* Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.modal-backdrop.open { display: flex; }
+.modal {
+  width: min(680px, 92vw);
+  max-height: 85vh;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.modal-head {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 700;
+}
+.modal-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+.modal-body textarea {
+  width: 100%;
+  min-height: 240px;
+  background: #0b0f16;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.modal-foot {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.s8-picker {
+  display: none;
+  margin-top: 6px;
+}
+.s8-picker.visible { display: block; }
+
+</style>
+</head>
+<body>
+
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <span>MSX2 VDU Studio</span>
+      <span class="badge">grx.lib v2.6 · 1280×1060</span>
+    </div>
+
+    <div class="topbar-group">
+      <select id="modeSelect" title="Modo grafico MSX2 (VDU 22)">
+        <option value="5" selected>MODE 5 (256×212 · 16 col)</option>
+        <option value="6">MODE 6 (512×212 · 4 col)</option>
+        <option value="7">MODE 7 (512×212 · 16 col)</option>
+        <option value="8">MODE 8 (256×212 · 256 col)</option>
+      </select>
+      <button id="btnUndo" title="Deshacer (Ctrl+Z)">↶ Deshacer</button>
+      <button id="btnRedo" title="Rehacer (Ctrl+Y)">↷ Rehacer</button>
+      <button id="btnPlay" title="Reproducir trazado paso a paso">▶ Reproducir</button>
+    </div>
+
+    <div class="topbar-group">
+      <button id="btnDemo" title="Cargar escena demo de aventura">Demo Sotano</button>
+      <button id="btnNew" class="danger" title="Limpiar escena">Nuevo</button>
+      <button id="btnOpenImport" title="Importar codigo VDU o BBC BASIC">Importar VDU</button>
+      <button id="btnSaveProj" title="Guardar proyecto editable (.json)">Guardar JSON</button>
+      <label style="cursor:pointer;">
+        <span style="display:inline-block;background:var(--panel-alt);border:1px solid var(--border);border-radius:4px;padding:4px 8px;font-size:12px;">Abrir JSON</span>
+        <input id="projFile" type="file" accept=".json" style="display:none;" />
+      </label>
+    </div>
+  </header>
+
+  <!-- MAIN 3-COLUMN WORKSPACE -->
+  <main class="workspace">
+
+    <!-- LEFT SIDEBAR: TOOLS + PALETTE + DOT PATTERN -->
+    <aside class="sidebar-left">
+
+      <div class="section">
+        <div class="section-title">
+          <span>Primitivas VDU 25 (PLOT)</span>
+        </div>
+        <div id="toolGrid" class="tool-grid"></div>
+
+        <div class="sub-row">
+          <label>GCOL:
+            <select id="gcolAction">
+              <option value="0">0 IMP</option>
+              <option value="1">1 AND</option>
+              <option value="2">2 OR</option>
+              <option value="3">3 XOR</option>
+              <option value="4">4 NOT</option>
+            </select>
+          </label>
+          <label id="optFillWrap"><input id="chkFilled" type="checkbox" /> Relleno</label>
+          <label id="optDotContWrap" style="display:none;"><input id="chkDotCont" type="checkbox" /> Continuar patron (53)</label>
+          <label id="optBlockWrap" style="display:none;"><input id="chkBlockMove" type="checkbox" /> Mover (189) vs Copiar (191)</label>
+        </div>
+
+        <div id="optPolyWrap" class="sub-row" style="display:none;">
+          <label><input id="chkPolyClosed" type="checkbox" /> Cerrar</label>
+          <label><input id="chkPolyDotted" type="checkbox" /> Punteada</label>
+        </div>
+
+        <div id="optHlineWrap" class="sub-row" style="display:none;">
+          <label>Variante:
+            <select id="selHline">
+              <option value="77">77: Izq+Der hasta !=BG</option>
+              <option value="93">93: Der hasta ==BG</option>
+              <option value="109">109: Izq+Der hasta ==FG</option>
+              <option value="127">127: Der hasta !=FG (BG)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="sub-row">
+          <button id="btnAddClg" title="Insertar CLG (VDU 16) con color BG">CLG (VDU 16)</button>
+          <button id="btnAdvVp" title="Insertar ventana VDU 24 para zona superior de aventura">Ventana Sup.</button>
+          <button id="btnResetVp" title="Restaurar pantalla completa (VDU 26)">Reset V26</button>
+        </div>
+      </div>
+
+      <!-- PALETTE MANAGER (VDU 19) -->
+      <div class="section">
+        <div class="section-title">
+          <span>Paleta V9938 (VDU 19)</span>
+          <button id="btnResetPal" title="Restaurar paleta MSX2 por defecto (VDU 20)">Reset</button>
+        </div>
+
+        <div class="fg-bg-bar">
+          <div class="color-chip-box">
+            <span id="fgChip" class="chip-lg"></span>
+            <span id="fgLabel">FG:15</span>
+          </div>
+          <div class="color-chip-box">
+            <span id="bgChip" class="chip-lg"></span>
+            <span id="bgLabel">BG:0</span>
+          </div>
+        </div>
+
+        <div class="sub-row" style="margin-top:0;margin-bottom:6px;">
+          <select id="palPreset" style="width:100%;" title="Paletas predefinidas"></select>
+        </div>
+
+        <div id="paletteGrid" class="palette-grid"></div>
+
+        <div id="v9938RgbBox">
+          <div id="palEditIdx" style="margin-top:6px;font-family:var(--mono);font-size:10.5px;color:var(--accent-hi);">Color 15</div>
+          <div class="rgb-sliders">
+            <span>R</span><input id="palR" type="range" min="0" max="7" value="7" /><span id="palRVal">7</span>
+            <span>G</span><input id="palG" type="range" min="0" max="7" value="7" /><span id="palGVal">7</span>
+            <span>B</span><input id="palB" type="range" min="0" max="7" value="7" /><span id="palBVal">7</span>
+          </div>
+        </div>
+
+        <div id="s8Picker" class="s8-picker">
+          <div style="font-size:10.5px;color:var(--accent-hi);font-family:var(--mono);margin-bottom:4px;">SCREEN 8 (GGGRRRBB 256 col)</div>
+          <div class="rgb-sliders">
+            <span>R</span><input id="s8R" type="range" min="0" max="7" value="7" /><span id="s8RVal">7</span>
+            <span>G</span><input id="s8G" type="range" min="0" max="7" value="7" /><span id="s8GVal">7</span>
+            <span>B</span><input id="s8B" type="range" min="0" max="3" value="3" /><span id="s8BVal">3</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 64-BIT DOT PATTERN EDITOR (VDU 23, 6) -->
+      <div class="section">
+        <div class="section-title">
+          <span>Patron Punteado (VDU 23,6)</span>
+          <button id="btnInsertDotPat" title="Insertar comando VDU 23,6 en la escena">+ Insertar</button>
+        </div>
+        <select id="dotPreset" style="width:100%;">
+          <option value="aa">Defecto (&amp;AA - 10101010)</option>
+          <option value="f0">Guiones (&amp;F0 - 11110000)</option>
+          <option value="dashdot">Trazo + Punto (&amp;F0,&amp;80)</option>
+          <option value="fine">Puntos finos (&amp;88)</option>
+          <option value="heavy">Trazo largo (&amp;FC)</option>
+        </select>
+        <div id="dotGrid" class="dot-grid"></div>
+        <div id="dotHex" style="margin-top:4px;font-family:var(--mono);font-size:10px;color:var(--muted);word-break:break-all;"></div>
+      </div>
+
+    </aside>
+
+    <!-- CENTER STAGE: MSX2 CANVAS -->
+    <section class="stage-wrap">
+      <div class="stage-toolbar">
+        <div class="topbar-group">
+          <label style="font-size:11px;color:var(--muted);">Zoom:
+            <select id="zoomSelect">
+              <option value="1">1×</option>
+              <option value="2">2×</option>
+              <option value="3" selected>3×</option>
+              <option value="4">4×</option>
+            </select>
+          </label>
+          <label style="font-size:11px;color:var(--muted);"><input id="chkAspect" type="checkbox" checked /> Aspecto MSX (4:3)</label>
+          <label style="font-size:11px;color:var(--muted);"><input id="chkGrid" type="checkbox" /> Rejilla</label>
+          <label style="font-size:11px;color:var(--muted);"><input id="chkAdvGuide" type="checkbox" checked /> Guia texto fila
+            <input id="advRowsInput" type="number" min="4" max="24" value="16" style="width:44px;padding:2px 4px;" />
+          </label>
+        </div>
+
+        <div class="topbar-group">
+          <label style="font-size:11px;color:var(--muted);cursor:pointer;" title="Cargar imagen de referencia para calcar encima">
+            <span style="background:var(--panel-alt);border:1px solid var(--border);border-radius:4px;padding:3px 7px;">Calco PNG/JPG</span>
+            <input id="traceFile" type="file" accept="image/*" style="display:none;" />
+          </label>
+          <input id="traceOpacity" type="range" min="0" max="90" value="35" style="width:70px;" title="Opacidad del calco" />
+          <button id="btnClearTrace" title="Quitar imagen de calco">✕</button>
+        </div>
+      </div>
+
+      <div class="stage-scroll">
+        <div class="canvas-holder">
+          <canvas id="msxCanvas" width="256" height="212"></canvas>
+          <img id="traceImg" alt="Calco" />
+          <canvas id="overlayCanvas" width="768" height="636"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT SIDEBAR: PRIMITIVES STACK & CODE EXPORT -->
+    <aside class="sidebar-right">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="paneCode">Codigo VDU / BASIC</button>
+        <button class="tab-btn" data-tab="panePrims">Primitivas (<span id="primCount">0</span>)</button>
+      </div>
+
+      <!-- TAB 1: CODE GENERATOR -->
+      <div id="paneCode" class="tab-pane active">
+        <div class="code-controls">
+          <div class="sub-row" style="margin-top:0;">
+            <label>Formato:
+              <select id="expFormat">
+                <option value="basic" selected>BBC BASIC legible (MOVE/DRAW/PLOT)</option>
+                <option value="vdu">Sentencias VDU puras (VDU 18/19/25)</option>
+                <option value="data">Compacto DATA (bytes VDU + lector)</option>
+                <option value="binary">Cargador fichero binario .VDU</option>
+              </select>
+            </label>
+          </div>
+          <div class="sub-row" style="margin-top:0;">
+            <label>Linea:<input id="expStartLine" type="number" value="1000" style="width:58px;" /></label>
+            <label>Paso:<input id="expStep" type="number" value="10" style="width:46px;" /></label>
+            <label>PROC:<input id="expProcName" type="text" value="PROC_escena" style="width:98px;" /></label>
+          </div>
+          <div class="sub-row" style="margin-top:0;">
+            <label><input id="expNumbered" type="checkbox" checked /> Numerado</label>
+            <label><input id="expWrapProc" type="checkbox" checked /> DEF PROC</label>
+            <label><input id="expOpt" type="checkbox" checked /> Optimizar</label>
+          </div>
+          <div class="sub-row" style="margin-top:0;">
+            <label><input id="expIncMode" type="checkbox" checked /> MODE/VDU 22</label>
+            <label><input id="expIncPal" type="checkbox" checked /> Paleta VDU 19</label>
+            <label><input id="expAllPal" type="checkbox" /> 16 colores</label>
+            <label><input id="expIncTxtWin" type="checkbox" /> VDU 28 texto</label>
+          </div>
+        </div>
+
+        <textarea id="codeArea" class="code-area" spellcheck="false" readonly></textarea>
+
+        <div class="code-footer">
+          <span id="byteStats" class="stat-pill">0 bytes</span>
+          <div class="topbar-group">
+            <button id="btnCopyCode" class="primary">Copiar</button>
+            <button id="btnDownloadTxt" title="Descargar codigo listo para *EXEC en MSX-DOS 2">.TXT</button>
+            <button id="btnDownloadBin" title="Descargar flujo binario puro de bytes VDU">.VDU</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: PRIMITIVES STACK & INSPECTOR -->
+      <div id="panePrims" class="tab-pane">
+        <div id="primList" class="prim-list"></div>
+        <div id="inspectorBox" class="inspector"></div>
+      </div>
+    </aside>
+
+  </main>
+
+  <!-- STATUS BAR -->
+  <footer class="statusbar">
+    <span id="statusCoords">MSX px: <strong>(0, 0)</strong> | BBC 1280x1060: <strong>(0, 1055)</strong></span>
+    <span id="statusPending" class="hint-text"></span>
+    <span id="toolHint"></span>
+  </footer>
+
+  <!-- IMPORT MODAL -->
+  <div id="importModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <span>Importar codigo BBC BASIC / VDU</span>
+        <button id="btnCloseImport">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:12px;color:var(--muted);">
+          Pega sentencias <code>MODE</code>, <code>VDU 19</code>, <code>GCOL</code>/<code>VDU 18</code>, <code>VDU 24</code>, <code>VDU 23,6</code>, <code>CLG</code>, <code>MOVE</code>, <code>DRAW</code>, <code>PLOT</code> o <code>VDU 25</code> (con o sin numeros de linea):
+        </div>
+        <textarea id="importText" placeholder="10 VDU 22,5&#10;20 VDU 19,10,255,7,6,2&#10;30 GCOL 0,10&#10;40 MOVE 200,200 : PLOT 101,1080,800"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button id="btnDoImport" class="primary">Cargar en el lienzo</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+/* ============================================================================
+ * MSX2 BBC BASIC VDU Engine (grx.lib v2.6 compatible)
+ * - Modes: MODE 5 (256x212x16), MODE 6 (512x212x4), MODE 7 (512x212x16), MODE 8 (256x212x256)
+ * - Logical coordinate space: 1280 x 1060, origin (0,0) bottom-left
+ * - Palette: MSX2 V9938 16 colors RGB 0..7 (VDU 19, l, 255, r, g, b) + SCREEN 8 GGGRRRBB
+ * - Primitives: PLOT 4..221, GCOL (VDU 18), CLG (VDU 16), Viewport (VDU 24),
+ *   Dot pattern 64-bit (VDU 23,6), Graphic text (VDU 5), Block Copy/Move (189/191)
+ * ============================================================================ */
+
+(function (global) {
+  'use strict';
+
+  // Exact MSX2 V9938 default palette from vdpsub.asm (R, G, B in 0..7)
+  const DEFAULT_MSX2_PALETTE = [
+    [0, 0, 0], // 0: Transparente / Negro
+    [0, 0, 0], // 1: Negro
+    [1, 6, 1], // 2: Verde medio
+    [3, 7, 3], // 3: Verde claro
+    [1, 1, 7], // 4: Azul oscuro
+    [2, 3, 7], // 5: Azul claro
+    [5, 1, 1], // 6: Rojo oscuro
+    [2, 6, 7], // 7: Cian
+    [7, 1, 1], // 8: Rojo medio
+    [7, 3, 3], // 9: Rojo claro
+    [6, 6, 1], // 10: Amarillo oscuro
+    [6, 6, 4], // 11: Amarillo claro
+    [1, 4, 1], // 12: Verde oscuro
+    [6, 2, 5], // 13: Magenta
+    [5, 5, 5], // 14: Gris
+    [7, 7, 7], // 15: Blanco
+  ];
+
+  const PALETTE_PRESETS = {
+    msx2: {
+      name: 'MSX2 Estandar (VDU 20)',
+      colors: DEFAULT_MSX2_PALETTE.map(c => c.slice()),
+    },
+    dungeon: {
+      name: 'Sotano / Mazmorra',
+      colors: [
+        [0, 0, 0], [1, 1, 1], [2, 2, 3], [3, 3, 4],
+        [4, 4, 5], [5, 5, 6], [2, 1, 0], [4, 2, 1],
+        [5, 3, 1], [7, 4, 1], [7, 6, 2], [7, 7, 5],
+        [1, 3, 2], [2, 5, 3], [6, 1, 1], [7, 7, 7],
+      ],
+    },
+    scifi: {
+      name: 'Sci-Fi / Estacion',
+      colors: [
+        [0, 0, 1], [0, 1, 2], [1, 2, 3], [2, 3, 5],
+        [3, 4, 6], [5, 6, 7], [0, 4, 5], [1, 6, 7],
+        [4, 7, 7], [0, 5, 2], [3, 7, 4], [6, 2, 1],
+        [7, 4, 1], [7, 6, 2], [6, 2, 6], [7, 7, 7],
+      ],
+    },
+    forest: {
+      name: 'Bosque / Fantasia',
+      colors: [
+        [0, 0, 0], [0, 1, 1], [1, 2, 1], [1, 4, 1],
+        [2, 5, 2], [4, 6, 3], [2, 1, 0], [4, 2, 1],
+        [5, 4, 2], [1, 2, 5], [2, 4, 7], [4, 6, 7],
+        [6, 2, 1], [7, 5, 2], [5, 5, 5], [7, 7, 7],
+      ],
+    },
+    sunset: {
+      name: 'Atardecer / Desierto',
+      colors: [
+        [0, 0, 0], [1, 0, 2], [2, 1, 3], [4, 1, 3],
+        [5, 2, 2], [6, 3, 1], [7, 4, 1], [7, 6, 2],
+        [7, 7, 4], [3, 2, 1], [5, 3, 2], [6, 5, 3],
+        [2, 3, 4], [4, 5, 6], [6, 1, 1], [7, 7, 7],
+      ],
+    },
+    amber: {
+      name: 'Monocromo Ambar / Sepia',
+      colors: [
+        [0, 0, 0], [1, 0, 0], [1, 1, 0], [2, 1, 0],
+        [2, 2, 0], [3, 2, 0], [3, 2, 1], [4, 3, 1],
+        [4, 3, 2], [5, 4, 2], [5, 4, 3], [6, 5, 3],
+        [6, 5, 4], [7, 6, 4], [7, 6, 5], [7, 7, 6],
+      ],
+    },
+  };
+
+  const MODE_SPECS = {
+    5: { name: 'MODE 5 (256x212, 16 col)', w: 256, h: 212, colors: 16, aspectX: 1, charW: 8 },
+    6: { name: 'MODE 6 (512x212, 4 col)',  w: 512, h: 212, colors: 4,  aspectX: 0.5, charW: 6 },
+    7: { name: 'MODE 7 (512x212, 16 col)', w: 512, h: 212, colors: 16, aspectX: 0.5, charW: 6 },
+    8: { name: 'MODE 8 (256x212, 256 col)', w: 256, h: 212, colors: 256, aspectX: 1, charW: 8 },
+  };
+
+  const LOGOP_NAMES = ['IMP', 'AND', 'OR', 'XOR', 'NOT'];
+
+  // Compact 5x7 ASCII bitmap font (32..126) rendered inside 8x8 / 6x8 cell for VDU 5
+  const FONT5X7 = {
+    ' ': [0x00,0x00,0x00,0x00,0x00,0x00,0x00],
+    '!': [0x20,0x20,0x20,0x20,0x20,0x00,0x20],
+    '"': [0x50,0x50,0x50,0x00,0x00,0x00,0x00],
+    '#': [0x50,0x50,0xF8,0x50,0xF8,0x50,0x50],
+    '$': [0x20,0x78,0xA0,0x70,0x28,0xF0,0x20],
+    '%': [0xC8,0xC8,0x10,0x20,0x40,0x98,0x98],
+    '&': [0x60,0x90,0xA0,0x40,0xA8,0x90,0x68],
+    "'": [0x20,0x20,0x40,0x00,0x00,0x00,0x00],
+    '(': [0x10,0x20,0x40,0x40,0x40,0x20,0x10],
+    ')': [0x40,0x20,0x10,0x10,0x10,0x20,0x40],
+    '*': [0x00,0x20,0xA8,0x70,0xA8,0x20,0x00],
+    '+': [0x00,0x20,0x20,0xF8,0x20,0x20,0x00],
+    ',': [0x00,0x00,0x00,0x00,0x00,0x20,0x40],
+    '-': [0x00,0x00,0x00,0xF8,0x00,0x00,0x00],
+    '.': [0x00,0x00,0x00,0x00,0x00,0x60,0x60],
+    '/': [0x08,0x10,0x10,0x20,0x40,0x40,0x80],
+    '0': [0x70,0x88,0x98,0xA8,0xC8,0x88,0x70],
+    '1': [0x20,0x60,0x20,0x20,0x20,0x20,0x70],
+    '2': [0x70,0x88,0x08,0x30,0x40,0x80,0xF8],
+    '3': [0xF8,0x08,0x10,0x30,0x08,0x88,0x70],
+    '4': [0x10,0x30,0x50,0x90,0xF8,0x10,0x10],
+    '5': [0xF8,0x80,0xF0,0x08,0x08,0x88,0x70],
+    '6': [0x30,0x40,0x80,0xF0,0x88,0x88,0x70],
+    '7': [0xF8,0x08,0x10,0x20,0x40,0x40,0x40],
+    '8': [0x70,0x88,0x88,0x70,0x88,0x88,0x70],
+    '9': [0x70,0x88,0x88,0x78,0x08,0x10,0x60],
+    ':': [0x00,0x60,0x60,0x00,0x60,0x60,0x00],
+    ';': [0x00,0x20,0x20,0x00,0x20,0x20,0x40],
+    '<': [0x10,0x20,0x40,0x80,0x40,0x20,0x10],
+    '=': [0x00,0x00,0xF8,0x00,0xF8,0x00,0x00],
+    '>': [0x40,0x20,0x10,0x08,0x10,0x20,0x40],
+    '?': [0x70,0x88,0x08,0x10,0x20,0x00,0x20],
+    '@': [0x70,0x88,0xB8,0xA8,0xB8,0x80,0x70],
+    'A': [0x70,0x88,0x88,0xF8,0x88,0x88,0x88],
+    'B': [0xF0,0x88,0x88,0xF0,0x88,0x88,0xF0],
+    'C': [0x70,0x88,0x80,0x80,0x80,0x88,0x70],
+    'D': [0xE0,0x90,0x88,0x88,0x88,0x90,0xE0],
+    'E': [0xF8,0x80,0x80,0xF0,0x80,0x80,0xF8],
+    'F': [0xF8,0x80,0x80,0xF0,0x80,0x80,0x80],
+    'G': [0x70,0x88,0x80,0xB8,0x88,0x88,0x78],
+    'H': [0x88,0x88,0x88,0xF8,0x88,0x88,0x88],
+    'I': [0x70,0x20,0x20,0x20,0x20,0x20,0x70],
+    'J': [0x38,0x10,0x10,0x10,0x90,0x90,0x60],
+    'K': [0x88,0x90,0xA0,0xC0,0xA0,0x90,0x88],
+    'L': [0x80,0x80,0x80,0x80,0x80,0x80,0xF8],
+    'M': [0x88,0xD8,0xA8,0xA8,0x88,0x88,0x88],
+    'N': [0x88,0xC8,0xA8,0x98,0x88,0x88,0x88],
+    'O': [0x70,0x88,0x88,0x88,0x88,0x88,0x70],
+    'P': [0xF0,0x88,0x88,0xF0,0x80,0x80,0x80],
+    'Q': [0x70,0x88,0x88,0x88,0xA8,0x90,0x68],
+    'R': [0xF0,0x88,0x88,0xF0,0xA0,0x90,0x88],
+    'S': [0x78,0x80,0x80,0x70,0x08,0x08,0xF0],
+    'T': [0xF8,0x20,0x20,0x20,0x20,0x20,0x20],
+    'U': [0x88,0x88,0x88,0x88,0x88,0x88,0x70],
+    'V': [0x88,0x88,0x88,0x88,0x50,0x50,0x20],
+    'W': [0x88,0x88,0x88,0xA8,0xA8,0xD8,0x88],
+    'X': [0x88,0x88,0x50,0x20,0x50,0x88,0x88],
+    'Y': [0x88,0x88,0x50,0x20,0x20,0x20,0x20],
+    'Z': [0xF8,0x08,0x10,0x20,0x40,0x80,0xF8],
+    '[': [0x70,0x40,0x40,0x40,0x40,0x40,0x70],
+    '\\':[0x80,0x40,0x40,0x20,0x10,0x10,0x08],
+    ']': [0x70,0x10,0x10,0x10,0x10,0x10,0x70],
+    '^': [0x20,0x50,0x88,0x00,0x00,0x00,0x00],
+    '_': [0x00,0x00,0x00,0x00,0x00,0x00,0xF8],
+    '`': [0x40,0x20,0x10,0x00,0x00,0x00,0x00],
+    'a': [0x00,0x00,0x70,0x08,0x78,0x88,0x78],
+    'b': [0x80,0x80,0xF0,0x88,0x88,0x88,0xF0],
+    'c': [0x00,0x00,0x78,0x80,0x80,0x80,0x78],
+    'd': [0x08,0x08,0x78,0x88,0x88,0x88,0x78],
+    'e': [0x00,0x00,0x70,0x88,0xF8,0x80,0x78],
+    'f': [0x30,0x48,0x40,0xE0,0x40,0x40,0x40],
+    'g': [0x00,0x00,0x78,0x88,0x78,0x08,0x70],
+    'h': [0x80,0x80,0xF0,0x88,0x88,0x88,0x88],
+    'i': [0x20,0x00,0x60,0x20,0x20,0x20,0x70],
+    'j': [0x10,0x00,0x30,0x10,0x10,0x90,0x60],
+    'k': [0x80,0x80,0x90,0xA0,0xC0,0xA0,0x90],
+    'l': [0x60,0x20,0x20,0x20,0x20,0x20,0x70],
+    'm': [0x00,0x00,0xD0,0xA8,0xA8,0xA8,0x88],
+    'n': [0x00,0x00,0xF0,0x88,0x88,0x88,0x88],
+    'o': [0x00,0x00,0x70,0x88,0x88,0x88,0x70],
+    'p': [0x00,0x00,0xF0,0x88,0xF0,0x80,0x80],
+    'q': [0x00,0x00,0x78,0x88,0x78,0x08,0x08],
+    'r': [0x00,0x00,0xB0,0xC8,0x80,0x80,0x80],
+    's': [0x00,0x00,0x78,0x80,0x70,0x08,0xF0],
+    't': [0x40,0x40,0xE0,0x40,0x40,0x48,0x30],
+    'u': [0x00,0x00,0x88,0x88,0x88,0x98,0x68],
+    'v': [0x00,0x00,0x88,0x88,0x88,0x50,0x20],
+    'w': [0x00,0x00,0x88,0x88,0xA8,0xA8,0x50],
+    'x': [0x00,0x00,0x88,0x50,0x20,0x50,0x88],
+    'y': [0x00,0x00,0x88,0x88,0x78,0x08,0x70],
+    'z': [0x00,0x00,0xF8,0x10,0x20,0x40,0xF8],
+  };
+
+  function v9938ToRgb8(v) {
+    return Math.round((v & 7) * 255 / 7);
+  }
+
+  function rgb3ToHex(r3, g3, b3) {
+    const r = v9938ToRgb8(r3).toString(16).padStart(2, '0');
+    const g = v9938ToRgb8(g3).toString(16).padStart(2, '0');
+    const b = v9938ToRgb8(b3).toString(16).padStart(2, '0');
+    return '#' + r + g + b;
+  }
+
+  function screen8ByteToRgb(col) {
+    // GGGRRRBB
+    const g3 = (col >> 5) & 7;
+    const r3 = (col >> 2) & 7;
+    const b2 = col & 3;
+    return [
+      Math.round(r3 * 255 / 7),
+      Math.round(g3 * 255 / 7),
+      Math.round(b2 * 255 / 3),
+    ];
+  }
+
+  function rgbToScreen8Byte(r3, g3, b2) {
+    return ((g3 & 7) << 5) | ((r3 & 7) << 2) | (b2 & 3);
+  }
+
+  function pxToBbcX(px, width) {
+    if (width === 512) return Math.floor((px * 5 + 1) / 2);
+    return px * 5;
+  }
+
+  function pxToBbcY(py, height) {
+    return (height - 1 - py) * 5;
+  }
+
+  function bbcToPxX(xb, width) {
+    if (xb < 0) return -Math.floor((-xb * width) / 1280);
+    return Math.floor((xb * width) / 1280);
+  }
+
+  function bbcToPxY(yb, height) {
+    let sy;
+    if (yb < 0) sy = -Math.floor((-yb * height) / 1060);
+    else sy = Math.floor((yb * height) / 1060);
+    return (height - 1) - sy;
+  }
+
+  function isPaletteModified(palette, idx) {
+    const a = palette[idx];
+    const b = DEFAULT_MSX2_PALETTE[idx];
+    return a[0] !== b[0] || a[1] !== b[1] || a[2] !== b[2];
+  }
+
+  // ==========================================================================
+  // Exact Software VDP Renderer matching vdpsub.asm + vduemu.asm v2.6
+  // ==========================================================================
+  class MsxVduRenderer {
+    constructor(mode) {
+      this.setMode(mode || 5);
+    }
+
+    setMode(mode) {
+      this.mode = MODE_SPECS[mode] ? mode : 5;
+      this.spec = MODE_SPECS[this.mode];
+      this.w = this.spec.w;
+      this.h = this.spec.h;
+      this.fb = new Uint8Array(this.w * this.h);
+      this.resetState();
+    }
+
+    resetState() {
+      this.fb.fill(0);
+      this.fgColor = this.mode === 8 ? 255 : (this.mode === 6 ? 3 : 15);
+      this.fgAction = 0;
+      this.bgColor = 0;
+      this.bgAction = 0;
+      this.vx0 = 0;
+      this.vy0 = 0;
+      this.vx1 = this.w - 1;
+      this.vy1 = this.h - 1;
+      this.dotPattern = [0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA];
+      this.dotIndex = 0;
+      this.curX = 0;
+      this.curY = this.h - 1;
+      this.prevX = 0;
+      this.prevY = this.h - 1;
+    }
+
+    colorMask() {
+      if (this.mode === 8) return 0xFF;
+      if (this.mode === 6) return 0x03;
+      return 0x0F;
+    }
+
+    inViewport(x, y) {
+      return x >= this.vx0 && x <= this.vx1 && y >= this.vy0 && y <= this.vy1;
+    }
+
+    getPixel(x, y) {
+      if (x < 0 || x >= this.w || y < 0 || y >= this.h) return 0;
+      return this.fb[y * this.w + x];
+    }
+
+    plotPixel(x, y, color, action) {
+      if (!this.inViewport(x, y)) return;
+      const idx = y * this.w + x;
+      const mask = this.colorMask();
+      const dst = this.fb[idx];
+      const sc = color & mask;
+      let res = sc;
+      switch (action) {
+        case 0: res = sc; break;                 // IMP
+        case 1: res = dst & sc; break;           // AND
+        case 2: res = dst | sc; break;           // OR
+        case 3: res = dst ^ sc; break;           // XOR
+        case 4: res = (~sc) & mask; break;       // NOT
+        default: res = sc;
+      }
+      this.fb[idx] = res & mask;
+    }
+
+    drawHspan(x0, x1, y, color, action) {
+      if (y < this.vy0 || y > this.vy1) return;
+      if (x0 > x1) { const t = x0; x0 = x1; x1 = t; }
+      if (x1 < this.vx0 || x0 > this.vx1) return;
+      const lx = Math.max(this.vx0, x0);
+      const rx = Math.min(this.vx1, x1);
+      for (let x = lx; x <= rx; x++) {
+        this.plotPixel(x, y, color, action);
+      }
+    }
+
+    nextDotBit() {
+      const bIdx = (this.dotIndex >> 3) & 7;
+      const bit = 7 - (this.dotIndex & 7);
+      this.dotIndex = (this.dotIndex + 1) & 63;
+      return ((this.dotPattern[bIdx] >> bit) & 1) !== 0;
+    }
+
+    drawLine(x0, y0, x1, y1, color, action, styleBits) {
+      // styleBits: bit 3 (8)=omit end, bit 4 (16)=dotted, bit 5 (32)=omit start
+      const omitEnd = (styleBits & 8) !== 0;
+      const dotted = (styleBits & 16) !== 0;
+      const omitStart = (styleBits & 32) !== 0;
+      if (dotted && !omitStart) this.dotIndex = 0;
+
+      let dx = Math.abs(x1 - x0);
+      let dy = -Math.abs(y1 - y0);
+      let sx = x0 < x1 ? 1 : -1;
+      let sy = y0 < y1 ? 1 : -1;
+      let err = dx + dy;
+      let x = x0;
+      let y = y0;
+      let isFirst = true;
+
+      while (true) {
+        const isLast = (x === x1 && y === y1);
+        let draw = true;
+        if (isFirst && omitStart) draw = false;
+        if (isLast && omitEnd) draw = false;
+        if (draw && dotted && !this.nextDotBit()) draw = false;
+        if (draw) this.plotPixel(x, y, color, action);
+        isFirst = false;
+        if (isLast) break;
+        const e2 = err * 2;
+        if (e2 >= dy) { err += dy; x += sx; }
+        if (e2 <= dx) { err += dx; y += sy; }
+      }
+    }
+
+    fillRect(x0, y0, x1, y1, color, action) {
+      const lx = Math.min(x0, x1), rx = Math.max(x0, x1);
+      const ty = Math.min(y0, y1), by = Math.max(y0, y1);
+      for (let y = ty; y <= by; y++) {
+        this.drawHspan(lx, rx, y, color, action);
+      }
+    }
+
+    outlineRect(x0, y0, x1, y1, color, action) {
+      this.drawLine(x0, y0, x0, y1, color, action, 0);
+      this.drawLine(x0, y1, x1, y1, color, action, 0);
+      this.drawLine(x1, y1, x1, y0, color, action, 0);
+      this.drawLine(x1, y0, x0, y0, color, action, 0);
+    }
+
+    outlineTriangle(x0, y0, x1, y1, x2, y2, color, action) {
+      this.drawLine(x0, y0, x2, y2, color, action, 0);
+      this.drawLine(x2, y2, x1, y1, color, action, 0);
+      this.drawLine(x1, y1, x0, y0, color, action, 0);
+    }
+
+    fillTriangle(x0, y0, x1, y1, x2, y2, color, action) {
+      const pts = [[x0, y0], [x1, y1], [x2, y2]].sort((a, b) => a[1] - b[1]);
+      const [ax, ay] = pts[0], [bx, by] = pts[1], [cx, cy] = pts[2];
+      if (ay === cy) {
+        this.drawHspan(Math.min(ax, bx, cx), Math.max(ax, bx, cx), ay, color, action);
+        return;
+      }
+      const interp = (y, p0x, p0y, p1x, p1y) => {
+        if (p1y === p0y) return p0x;
+        return Math.round(p0x + ((p1x - p0x) * (y - p0y)) / (p1y - p0y));
+      };
+      for (let y = ay; y <= cy; y++) {
+        if (y < this.vy0 || y > this.vy1) continue;
+        const xl = interp(y, ax, ay, cx, cy);
+        const xr = y < by
+          ? interp(y, ax, ay, bx, by)
+          : (by === cy ? bx : interp(y, bx, by, cx, cy));
+        this.drawHspan(xl, xr, y, color, action);
+      }
+    }
+
+    ellipseCore(cx, cy, rx, ry, color, action, filled) {
+      rx = Math.abs(Math.round(rx));
+      ry = Math.abs(Math.round(ry));
+      if (rx === 0 && ry === 0) {
+        this.plotPixel(cx, cy, color, action);
+        return;
+      }
+      if (rx === 0) {
+        this.drawLine(cx, cy - ry, cx, cy + ry, color, action, 0);
+        return;
+      }
+      if (ry === 0) {
+        this.drawHspan(cx - rx, cx + rx, cy, color, action);
+        return;
+      }
+      // Exact Zingl Bresenham ellipse matching vdpsub.asm
+      const a2 = rx * rx;
+      const b2 = ry * ry;
+      const twoA2 = 2 * a2;
+      const twoB2 = 2 * b2;
+      let x = rx;
+      let y = 0;
+      let dx = -(2 * rx - 1) * b2;
+      let dy = a2;
+      let err = dx + dy;
+
+      const plot4 = (px, py) => {
+        this.plotPixel(cx + px, cy + py, color, action);
+        if (px !== 0) this.plotPixel(cx - px, cy + py, color, action);
+        if (py !== 0) {
+          this.plotPixel(cx + px, cy - py, color, action);
+          if (px !== 0) this.plotPixel(cx - px, cy - py, color, action);
+        }
+      };
+      const spans2 = (px, py) => {
+        this.drawHspan(cx - px, cx + px, cy + py, color, action);
+        if (py !== 0) this.drawHspan(cx - px, cx + px, cy - py, color, action);
+      };
+
+      while (x >= 0) {
+        if (!filled) plot4(x, y);
+        const e2 = 2 * err;
+        const stepX = e2 >= dx;
+        const stepY = e2 <= dy;
+        if (filled && stepY) spans2(x, y);
+        if (stepX) { x--; dx += twoB2; err += dx; }
+        if (stepY) { y++; dy += twoA2; err += dy; }
+      }
+      while (y <= ry) {
+        if (!filled) plot4(0, y);
+        else spans2(0, y);
+        y++;
+      }
+    }
+
+    circleParams(cx, cy, bx, by) {
+      let dx = Math.abs(bx - cx);
+      if (this.w === 512) dx = dx >> 1;
+      const dy = Math.abs(by - cy);
+      const r = Math.floor(Math.sqrt(dx * dx + dy * dy));
+      const rx = this.w === 512 ? r * 2 : r;
+      return { r, rx, ry: r };
+    }
+
+    drawArcBase(cx, cy, sx, sy, ex, ey, color, action, mode) {
+      // mode: 'arc' (165), 'segment' (173), 'sector' (181)
+      let vx1 = sx - cx;
+      if (this.w === 512) vx1 = Math.trunc(vx1 / 2);
+      const vy1 = cy - sy; // logical Y up
+      let vx2 = ex - cx;
+      if (this.w === 512) vx2 = Math.trunc(vx2 / 2);
+      const vy2 = cy - ey;
+
+      const r = Math.floor(Math.sqrt(vx1 * vx1 + vy1 * vy1));
+      if (r <= 0) {
+        this.plotPixel(cx, cy, color, action);
+        return;
+      }
+      const crossSE = vx1 * vy2 - vy1 * vx2;
+      const dotSE = vx1 * vx2 + vy1 * vy2;
+      let reflex = 0; // 0: <=180, 1: >180, 2: 360
+      if (crossSE === 0) reflex = dotSE >= 0 ? 2 : 0;
+      else reflex = crossSE < 0 ? 1 : 0;
+
+      if (reflex === 2) {
+        const rx = this.w === 512 ? r * 2 : r;
+        this.ellipseCore(cx, cy, rx, r, color, action, mode !== 'arc');
+        return;
+      }
+
+      const inWedge = (u, v) => {
+        const c1 = vx1 * v - vy1 * u;
+        const c2 = u * vy2 - v * vx2;
+        return reflex === 0 ? (c1 >= 0 && c2 >= 0) : (c1 >= 0 || c2 >= 0);
+      };
+
+      if (mode === 'arc') {
+        const plotUV = (u, v) => {
+          if (!inWedge(u, v)) return;
+          const py = cy - v;
+          if (this.w === 512) {
+            this.plotPixel(cx + u * 2, py, color, action);
+            this.plotPixel(cx + u * 2 + 1, py, color, action);
+          } else {
+            this.plotPixel(cx + u, py, color, action);
+          }
+        };
+        let x = r, y = 0, err = 1 - r;
+        while (x >= y) {
+          plotUV(x, y); plotUV(-x, y); plotUV(x, -y); plotUV(-x, -y);
+          if (x !== y) {
+            plotUV(y, x); plotUV(-y, x); plotUV(y, -x); plotUV(-y, -x);
+          }
+          y++;
+          if (err >= 0) { x--; err += 2 * (y - x) + 1; }
+          else { err += 2 * y + 1; }
+        }
+        return;
+      }
+
+      // Filled sector or segment (scanline exact matching vdpsub.asm)
+      const r2 = r * r + r;
+      let epx = vx2, epy = vy2;
+      if (mode === 'segment') {
+        const lenE = Math.sqrt(vx2 * vx2 + vy2 * vy2);
+        if (lenE < 1e-6) return;
+        epx = (vx2 * r) / lenE;
+        epy = (vy2 * r) / lenE;
+      }
+      const cdx = epx - vx1;
+      const cdy = epy - vy1;
+
+      for (let v = -r; v <= r; v++) {
+        const py = cy - v;
+        if (py < this.vy0 || py > this.vy1) continue;
+        const rem = r2 - v * v;
+        if (rem < 0) continue;
+        const wSpan = Math.floor(Math.sqrt(rem));
+        for (let u = -wSpan; u <= wSpan; u++) {
+          let ok = false;
+          if (mode === 'sector') {
+            ok = inWedge(u, v);
+          } else {
+            // Segment: chord half-plane cdy * (u - vx1) >= cdx * (v - vy1)
+            ok = (cdy * (u - vx1) >= cdx * (v - vy1));
+          }
+          if (ok) {
+            if (this.w === 512) {
+              this.plotPixel(cx + u * 2, py, color, action);
+              this.plotPixel(cx + u * 2 + 1, py, color, action);
+            } else {
+              this.plotPixel(cx + u, py, color, action);
+            }
+          }
+        }
+      }
+    }
+
+    floodFill(sx, sy, mode, fillCol, action, bgRef) {
+      // mode 0 = PLOT 133 (fill over BG until != BG)
+      // mode 1 = PLOT 141 (fill until == FG border)
+      if (!this.inViewport(sx, sy)) return;
+      const mask = this.colorMask();
+      const fc = fillCol & mask;
+      const ref = (mode === 0 ? bgRef : fc) & mask;
+      if (mode === 0 && fc === ref && action === 0) return;
+
+      const isFillable = (c) => mode === 0 ? (c === ref) : (c !== ref);
+      if (!isFillable(this.getPixel(sx, sy))) return;
+
+      const stack = [[sx, sy]];
+      const visited = new Uint8Array(this.w * this.h);
+      while (stack.length > 0) {
+        const [x, y] = stack.pop();
+        if (!this.inViewport(x, y)) continue;
+        if (visited[y * this.w + x]) continue;
+        if (!isFillable(this.getPixel(x, y))) continue;
+
+        let lx = x;
+        while (lx > this.vx0 && isFillable(this.getPixel(lx - 1, y))) lx--;
+        let rx = x;
+        while (rx < this.vx1 && isFillable(this.getPixel(rx + 1, y))) rx++;
+
+        for (let px = lx; px <= rx; px++) {
+          this.plotPixel(px, y, fc, action);
+          visited[y * this.w + px] = 1;
+        }
+
+        for (const ny of [y - 1, y + 1]) {
+          if (ny < this.vy0 || ny > this.vy1) continue;
+          let inSpan = false;
+          for (let px = lx; px <= rx; px++) {
+            const ok = !visited[ny * this.w + px] && isFillable(this.getPixel(px, ny));
+            if (ok && !inSpan) {
+              stack.push([px, ny]);
+              inSpan = true;
+            } else if (!ok) {
+              inSpan = false;
+            }
+          }
+        }
+      }
+    }
+
+    hlineFill(sx, sy, variant, fillCol, action, bgRef) {
+      // variant: 77 (LR != BG), 93 (R == BG), 109 (LR == FG), 127 (R != FG using BG)
+      if (!this.inViewport(sx, sy)) return;
+      const mask = this.colorMask();
+      let ref, stopEq, rightOnly, col;
+      if (variant === 77)       { ref = bgRef & mask; stopEq = false; rightOnly = false; col = fillCol; }
+      else if (variant === 93)  { ref = bgRef & mask; stopEq = true;  rightOnly = true;  col = fillCol; }
+      else if (variant === 109) { ref = fillCol & mask; stopEq = true; rightOnly = false; col = fillCol; }
+      else                      { ref = fillCol & mask; stopEq = false; rightOnly = true; col = bgRef; }
+
+      const isBorder = (c) => stopEq ? (c === ref) : (c !== ref);
+      if (isBorder(this.getPixel(sx, sy))) return;
+
+      let lx = sx;
+      if (!rightOnly) {
+        while (lx > this.vx0 && !isBorder(this.getPixel(lx - 1, sy))) lx--;
+      }
+      let rx = sx;
+      while (rx < this.vx1 && !isBorder(this.getPixel(rx + 1, sy))) rx++;
+      this.drawHspan(lx, rx, sy, col, action);
+    }
+
+    copyBlock(x0, y0, x1, y1, dx, dyBottom, moveMode) {
+      const sx0 = Math.min(x0, x1), sx1 = Math.max(x0, x1);
+      const sy0 = Math.min(y0, y1), sy1 = Math.max(y0, y1);
+      const nx = sx1 - sx0 + 1;
+      const ny = sy1 - sy0 + 1;
+      const dstTop = dyBottom - ny + 1;
+
+      const tmp = new Uint8Array(nx * ny);
+      for (let j = 0; j < ny; j++) {
+        for (let i = 0; i < nx; i++) {
+          tmp[j * nx + i] = this.getPixel(sx0 + i, sy0 + j);
+        }
+      }
+      if (moveMode) {
+        this.fillRect(sx0, sy0, sx1, sy1, this.bgColor, this.bgAction);
+      }
+      for (let j = 0; j < ny; j++) {
+        for (let i = 0; i < nx; i++) {
+          this.plotPixel(dx + i, dstTop + j, tmp[j * nx + i], 0);
+        }
+      }
+    }
+
+    drawTextVdu5(x, y, text, color) {
+      const step = this.spec.charW;
+      let cx = x;
+      for (let idx = 0; idx < text.length; idx++) {
+        const ch = text[idx];
+        const glyph = FONT5X7[ch] || FONT5X7[ch.toUpperCase()] || FONT5X7[' '];
+        for (let row = 0; row < 7; row++) {
+          const bits = glyph[row];
+          for (let col = 0; col < 5; col++) {
+            if ((bits & (0x80 >> col)) !== 0) {
+              this.plotPixel(cx + col, y + row, color, 0);
+            }
+          }
+        }
+        cx += step;
+      }
+    }
+
+    executePrimitive(p) {
+      if (p.hidden) return;
+      const col = p.color !== undefined ? p.color : this.fgColor;
+      const act = p.action !== undefined ? p.action : 0;
+      const bg = p.bgColor !== undefined ? p.bgColor : this.bgColor;
+
+      switch (p.type) {
+        case 'viewport': {
+          const x0 = Math.max(0, Math.min(this.w - 1, Math.min(p.x0, p.x1)));
+          const x1 = Math.max(0, Math.min(this.w - 1, Math.max(p.x0, p.x1)));
+          const y0 = Math.max(0, Math.min(this.h - 1, Math.min(p.y0, p.y1)));
+          const y1 = Math.max(0, Math.min(this.h - 1, Math.max(p.y0, p.y1)));
+          this.vx0 = x0; this.vx1 = x1; this.vy0 = y0; this.vy1 = y1;
+          break;
+        }
+        case 'reset_viewport':
+          this.vx0 = 0; this.vy0 = 0; this.vx1 = this.w - 1; this.vy1 = this.h - 1;
+          break;
+        case 'clg':
+          this.bgColor = bg;
+          this.fillRect(this.vx0, this.vy0, this.vx1, this.vy1, bg, 0);
+          break;
+        case 'dotpattern':
+          this.dotPattern = p.bytes.slice(0, 8);
+          this.dotIndex = 0;
+          break;
+        case 'point':
+          this.plotPixel(p.x0, p.y0, col, act);
+          break;
+        case 'line':
+          this.drawLine(p.x0, p.y0, p.x1, p.y1, col, act, p.style || 0);
+          break;
+        case 'dotline':
+          this.drawLine(p.x0, p.y0, p.x1, p.y1, col, act, p.cont ? (16 | 32) : 16);
+          break;
+        case 'polyline': {
+          if (!p.points || p.points.length < 2) break;
+          const st0 = p.dotted ? 16 : (p.omitEnd ? 8 : 0);
+          const stN = p.dotted ? (16 | 32) : (p.omitEnd ? 8 : 0);
+          for (let i = 1; i < p.points.length; i++) {
+            const a = p.points[i - 1], b = p.points[i];
+            this.drawLine(a.x, a.y, b.x, b.y, col, act, i === 1 ? st0 : stN);
+          }
+          if (p.closed && p.points.length >= 3) {
+            const a = p.points[p.points.length - 1], b = p.points[0];
+            this.drawLine(a.x, a.y, b.x, b.y, col, act, stN);
+          }
+          break;
+        }
+        case 'rect':
+          if (p.filled) this.fillRect(p.x0, p.y0, p.x1, p.y1, col, act);
+          else this.outlineRect(p.x0, p.y0, p.x1, p.y1, col, act);
+          break;
+        case 'triangle':
+          if (p.filled) this.fillTriangle(p.x0, p.y0, p.x1, p.y1, p.x2, p.y2, col, act);
+          else this.outlineTriangle(p.x0, p.y0, p.x1, p.y1, p.x2, p.y2, col, act);
+          break;
+        case 'parallelogram': {
+          const x3 = p.x0 + p.x2 - p.x1;
+          const y3 = p.y0 + p.y2 - p.y1;
+          this.fillTriangle(p.x0, p.y0, p.x1, p.y1, p.x2, p.y2, col, act);
+          this.fillTriangle(p.x0, p.y0, p.x2, p.y2, x3, y3, col, act);
+          break;
+        }
+        case 'circle': {
+          const cp = this.circleParams(p.x0, p.y0, p.x1, p.y1);
+          this.ellipseCore(p.x0, p.y0, cp.rx, cp.ry, col, act, !!p.filled);
+          break;
+        }
+        case 'ellipse':
+          this.ellipseCore(p.x0, p.y0, Math.abs(p.x1 - p.x0), Math.abs(p.y2 - p.y0), col, act, !!p.filled);
+          break;
+        case 'arc':
+          this.drawArcBase(p.x0, p.y0, p.x1, p.y1, p.x2, p.y2, col, act, 'arc');
+          break;
+        case 'segment':
+          this.drawArcBase(p.x0, p.y0, p.x1, p.y1, p.x2, p.y2, col, act, 'segment');
+          break;
+        case 'sector':
+          this.drawArcBase(p.x0, p.y0, p.x1, p.y1, p.x2, p.y2, col, act, 'sector');
+          break;
+        case 'flood_bg':
+          this.bgColor = bg;
+          this.floodFill(p.x0, p.y0, 0, col, act, bg);
+          break;
+        case 'flood_fg':
+          this.floodFill(p.x0, p.y0, 1, col, act, bg);
+          break;
+        case 'hline':
+          this.bgColor = bg;
+          this.hlineFill(p.x0, p.y0, p.variant || 77, col, act, bg);
+          break;
+        case 'block':
+          this.bgColor = bg;
+          this.copyBlock(p.x0, p.y0, p.x1, p.y1, p.x2, p.y2, !!p.move);
+          break;
+        case 'text':
+          this.drawTextVdu5(p.x0, p.y0, p.text || '', col);
+          break;
+      }
+    }
+
+    renderScene(primitives, palette, bgColor, maxCount) {
+      this.resetState();
+      this.bgColor = bgColor || 0;
+      if (this.bgColor !== 0) {
+        this.fb.fill(this.bgColor & this.colorMask());
+      }
+      const limit = maxCount !== undefined ? Math.min(maxCount, primitives.length) : primitives.length;
+      for (let i = 0; i < limit; i++) {
+        this.executePrimitive(primitives[i]);
+      }
+      return this.toImageData(palette);
+    }
+
+    toImageData(palette) {
+      const img = new ImageData(this.w, this.h);
+      const data = img.data;
+      let lut;
+      if (this.mode === 8) {
+        lut = new Uint8Array(256 * 3);
+        for (let i = 0; i < 256; i++) {
+          const rgb = screen8ByteToRgb(i);
+          lut[i * 3] = rgb[0]; lut[i * 3 + 1] = rgb[1]; lut[i * 3 + 2] = rgb[2];
+        }
+      } else {
+        lut = new Uint8Array(16 * 3);
+        for (let i = 0; i < 16; i++) {
+          lut[i * 3]     = v9938ToRgb8(palette[i][0]);
+          lut[i * 3 + 1] = v9938ToRgb8(palette[i][1]);
+          lut[i * 3 + 2] = v9938ToRgb8(palette[i][2]);
+        }
+      }
+      const mask = this.colorMask();
+      for (let i = 0, p = 0; i < this.fb.length; i++, p += 4) {
+        const c = this.fb[i] & mask;
+        data[p]     = lut[c * 3];
+        data[p + 1] = lut[c * 3 + 1];
+        data[p + 2] = lut[c * 3 + 2];
+        data[p + 3] = 255;
+      }
+      return img;
+    }
+  }
+
+  // ==========================================================================
+  // VDU & BBC BASIC Code Generator (Pure VDU / Readable BASIC / DATA / Binary)
+  // ==========================================================================
+  function pushWordLE(arr, val) {
+    const u = val & 0xFFFF;
+    arr.push(u & 0xFF, (u >> 8) & 0xFF);
+  }
+
+  function compileScene(state, opts) {
+    const mode = state.mode;
+    const spec = MODE_SPECS[mode];
+    const w = spec.w, h = spec.h;
+    const palette = state.palette;
+    const primitives = state.primitives.filter(p => !p.hidden);
+
+    const includeMode = opts.includeMode !== false;
+    const includePalette = opts.includePalette !== false;
+    const allPalette = !!opts.allPalette;
+    const includeTextWin = !!opts.includeTextWin;
+    const optimize = opts.optimize !== false;
+
+    const ops = []; // Structured IR: { type, ... }
+    const bin = []; // Raw VDU byte stream
+
+    const emitVdu = (bytes, basicLine, vduLine) => {
+      for (let i = 0; i < bytes.length; i++) bin.push(bytes[i] & 0xFF);
+      ops.push({ bytes, basicLine, vduLine });
+    };
+
+    const X = (px) => pxToBbcX(px, w);
+    const Y = (py) => pxToBbcY(py, h);
+
+    if (includeMode) {
+      emitVdu([22, mode], `MODE ${mode}`, `VDU 22,${mode}`);
+    }
+
+    // Palette (VDU 19, l, 255, r, g, b)
+    if (includePalette && mode !== 8) {
+      const maxCol = spec.colors;
+      for (let l = 0; l < maxCol; l++) {
+        if (allPalette || isPaletteModified(palette, l)) {
+          const [r, g, b] = palette[l];
+          emitVdu(
+            [19, l, 255, r, g, b],
+            `VDU 19,${l},255,${r},${g},${b}`,
+            `VDU 19,${l},255,${r},${g},${b}`
+          );
+        }
+      }
+    }
+
+    // Initial background color & CLG if bg != 0
+    let curFg = mode === 8 ? 255 : (mode === 6 ? 3 : 15);
+    let curAct = 0;
+    let curBg = 0;
+    let curX = null, curY = null;
+
+    const ensureFg = (col, act) => {
+      const a = act || 0;
+      const c = col & (mode === 8 ? 0x7F : (mode === 6 ? 3 : 15));
+      if (!optimize || c !== curFg || a !== curAct) {
+        emitVdu([18, a, c], `GCOL ${a},${c}`, `VDU 18,${a},${c}`);
+        curFg = c; curAct = a;
+      }
+    };
+
+    const ensureBg = (bg) => {
+      const c = bg & (mode === 8 ? 0x7F : (mode === 6 ? 3 : 15));
+      if (!optimize || c !== curBg) {
+        emitVdu([18, 0, 128 + c], `GCOL 0,${128 + c}`, `VDU 18,0,${128 + c}`);
+        curBg = c;
+      }
+    };
+
+    const emitPlot = (k, xb, yb, forceMove) => {
+      if (k === 4 && optimize && !forceMove && curX === xb && curY === yb) return;
+      const b = [25, k];
+      pushWordLE(b, xb);
+      pushWordLE(b, yb);
+      let basic;
+      if (k === 4) basic = `MOVE ${xb},${yb}`;
+      else if (k === 5) basic = `DRAW ${xb},${yb}`;
+      else basic = `PLOT ${k},${xb},${yb}`;
+      emitVdu(b, basic, `VDU 25,${k},${xb};${yb};`);
+      curX = xb; curY = yb;
+    };
+
+    if (state.bgColor !== 0) {
+      ensureBg(state.bgColor);
+      emitVdu([16], 'CLG', 'VDU 16');
+    }
+
+    for (const p of primitives) {
+      const col = p.color !== undefined ? p.color : curFg;
+      const act = p.action !== undefined ? p.action : 0;
+      const bg = p.bgColor !== undefined ? p.bgColor : state.bgColor;
+
+      switch (p.type) {
+        case 'viewport': {
+          const x1 = X(Math.min(p.x0, p.x1));
+          const x2 = X(Math.max(p.x0, p.x1)) + (w === 256 ? 4 : 2);
+          const y1 = Y(Math.max(p.y0, p.y1)); // bottom (smaller BBC Y)
+          const y2 = Y(Math.min(p.y0, p.y1)) + 4; // top (larger BBC Y)
+          const b = [24];
+          pushWordLE(b, x1); pushWordLE(b, y1); pushWordLE(b, x2); pushWordLE(b, y2);
+          emitVdu(b, `VDU 24,${x1};${y1};${x2};${y2};`, `VDU 24,${x1};${y1};${x2};${y2};`);
+          break;
+        }
+        case 'reset_viewport':
+          emitVdu([26], 'VDU 26', 'VDU 26');
+          curX = null; curY = null;
+          break;
+        case 'clg':
+          ensureBg(bg);
+          emitVdu([16], 'CLG', 'VDU 16');
+          break;
+        case 'dotpattern': {
+          const bs = p.bytes.slice(0, 8).map(v => v & 0xFF);
+          const hexList = bs.map(v => '&' + v.toString(16).toUpperCase().padStart(2, '0')).join(',');
+          emitVdu([23, 6, ...bs], `VDU 23,6,${hexList}`, `VDU 23,6,${bs.join(',')}`);
+          break;
+        }
+        case 'point':
+          ensureFg(col, act);
+          emitPlot(69, X(p.x0), Y(p.y0));
+          break;
+        case 'line': {
+          ensureFg(col, act);
+          const k = 5 | (p.style || 0);
+          emitPlot(4, X(p.x0), Y(p.y0));
+          emitPlot(k, X(p.x1), Y(p.y1));
+          break;
+        }
+        case 'dotline': {
+          ensureFg(col, act);
+          const k = p.cont ? 53 : 21;
+          emitPlot(4, X(p.x0), Y(p.y0));
+          emitPlot(k, X(p.x1), Y(p.y1));
+          break;
+        }
+        case 'polyline': {
+          if (!p.points || p.points.length < 2) break;
+          ensureFg(col, act);
+          emitPlot(4, X(p.points[0].x), Y(p.points[0].y));
+          const k0 = p.dotted ? 21 : (p.omitEnd ? 13 : 5);
+          const kN = p.dotted ? 53 : (p.omitEnd ? 13 : 5);
+          for (let i = 1; i < p.points.length; i++) {
+            emitPlot(i === 1 ? k0 : kN, X(p.points[i].x), Y(p.points[i].y));
+          }
+          if (p.closed && p.points.length >= 3) {
+            emitPlot(kN, X(p.points[0].x), Y(p.points[0].y));
+          }
+          break;
+        }
+        case 'rect':
+          ensureFg(col, act);
+          emitPlot(4, X(p.x0), Y(p.y0));
+          emitPlot(p.filled ? 101 : 221, X(p.x1), Y(p.y1));
+          break;
+        case 'triangle':
+          ensureFg(col, act);
+          emitPlot(4, X(p.x0), Y(p.y0), true);
+          emitPlot(4, X(p.x1), Y(p.y1), true);
+          emitPlot(p.filled ? 85 : 213, X(p.x2), Y(p.y2));
+          break;
+        case 'parallelogram':
+          ensureFg(col, act);
+          emitPlot(4, X(p.x0), Y(p.y0), true);
+          emitPlot(4, X(p.x1), Y(p.y1), true);
+          emitPlot(117, X(p.x2), Y(p.y2));
+          break;
+        case 'circle':
+          ensureFg(col, act);
+          emitPlot(4, X(p.x0), Y(p.y0), true);
+          emitPlot(p.filled ? 157 : 149, X(p.x1), Y(p.y1));
+          break;
+        case 'ellipse':
+          ensureFg(col, act);
+          emitPlot(4, X(p.x0), Y(p.y0), true);
+          emitPlot(4, X(p.x1), Y(p.y0), true);
+          emitPlot(p.filled ? 205 : 197, X(p.x0), Y(p.y2));
+          break;
+        case 'arc':
+        case 'segment':
+        case 'sector': {
+          ensureFg(col, act);
+          const code = p.type === 'arc' ? 165 : (p.type === 'segment' ? 173 : 181);
+          emitPlot(4, X(p.x0), Y(p.y0), true);
+          emitPlot(4, X(p.x1), Y(p.y1), true);
+          emitPlot(code, X(p.x2), Y(p.y2));
+          break;
+        }
+        case 'flood_bg':
+          ensureBg(bg);
+          ensureFg(col, act);
+          emitPlot(133, X(p.x0), Y(p.y0));
+          break;
+        case 'flood_fg':
+          ensureFg(col, act);
+          emitPlot(141, X(p.x0), Y(p.y0));
+          break;
+        case 'hline': {
+          const v = p.variant || 77;
+          if (v === 77 || v === 93 || v === 127) ensureBg(bg);
+          ensureFg(col, act);
+          emitPlot(v, X(p.x0), Y(p.y0));
+          break;
+        }
+        case 'block':
+          if (p.move) ensureBg(bg);
+          emitPlot(4, X(p.x0), Y(p.y0), true);
+          emitPlot(4, X(p.x1), Y(p.y1), true);
+          emitPlot(p.move ? 189 : 191, X(p.x2), Y(p.y2));
+          break;
+        case 'text': {
+          const txt = (p.text || '').replace(/[^\x20-\x7E]/g, ' ');
+          if (!txt) break;
+          ensureFg(col, 0);
+          emitPlot(4, X(p.x0), Y(p.y0));
+          const chars = Array.from(txt).map(ch => ch.charCodeAt(0));
+          const safe = txt.replace(/"/g, '""');
+          emitVdu(
+            [5, ...chars, 4],
+            `VDU 5 : PRINT "${safe}"; : VDU 4`,
+            `VDU 5 : PRINT "${safe}"; : VDU 4`
+          );
+          curX = null; curY = null;
+          break;
+        }
+      }
+    }
+
+    // Optional adventure text window setup (VDU 28) below viewport
+    if (includeTextWin) {
+      const cols = (mode === 6 || mode === 7) ? 79 : 31;
+      const topRow = Math.max(0, Math.min(24, opts.textTopRow || 16));
+      emitVdu([28, 0, 25, cols, topRow], `VDU 28,0,25,${cols},${topRow}`, `VDU 28,0,25,${cols},${topRow}`);
+    }
+
+    return { ops, bin: new Uint8Array(bin) };
+  }
+
+  function formatOutput(state, opts) {
+    const { ops, bin } = compileScene(state, opts);
+    const format = opts.format || 'basic';
+    const startLine = Number(opts.startLine) || 1000;
+    const step = Number(opts.step) || 10;
+    const wrapProc = !!opts.wrapProc;
+    const procName = (opts.procName || 'PROC_escena').replace(/[^A-Za-z0-9_]/g, '');
+    const numbered = opts.numbered !== false;
+
+    const lines = [];
+    let ln = startLine;
+    const pushLine = (txt) => {
+      lines.push(numbered ? `${ln} ${txt}` : txt);
+      ln += step;
+    };
+
+    if (format === 'vdu' || format === 'basic') {
+      pushLine(`REM Escena MSX2 (${MODE_SPECS[state.mode].name}) - ${bin.length} bytes VDU`);
+      if (wrapProc) pushLine(`DEF ${procName}`);
+      for (const op of ops) {
+        pushLine(format === 'vdu' ? op.vduLine : op.basicLine);
+      }
+      if (wrapProc) pushLine('ENDPROC');
+      return { text: lines.join('\r\n'), bytes: bin.length, bin };
+    }
+
+    if (format === 'data') {
+      pushLine(`REM Stream binario VDU compacto (${bin.length} bytes)`);
+      if (wrapProc) pushLine(`DEF ${procName}`);
+      pushLine(`LOCAL i%, b% : RESTORE ${ln + step * 3}`);
+      pushLine(`FOR i% = 1 TO ${bin.length} : READ b% : VDU b% : NEXT i%`);
+      pushLine(wrapProc ? 'ENDPROC' : 'END');
+      const perRow = 16;
+      for (let i = 0; i < bin.length; i += perRow) {
+        const slice = Array.from(bin.slice(i, i + perRow)).join(',');
+        pushLine(`DATA ${slice}`);
+      }
+      return { text: lines.join('\r\n'), bytes: bin.length, bin };
+    }
+
+    // Binary loader snippet preview
+    pushLine(`REM Cargador de fichero binario .VDU (${bin.length} bytes) para grx.lib`);
+    pushLine('DEF PROC_load_vdu(f$)');
+    pushLine('LOCAL ch%, n%, i%');
+    pushLine('ch% = OPENIN(f$) : IF ch% = 0 THEN ENDPROC');
+    pushLine('n% = EXT#ch%');
+    pushLine('FOR i% = 1 TO n% : VDU BGET#ch% : NEXT i%');
+    pushLine('CLOSE#ch%');
+    pushLine('ENDPROC');
+    pushLine('REM Uso: PROC_load_vdu("SALA1.VDU")');
+    return { text: lines.join('\r\n'), bytes: bin.length, bin };
+  }
+
+  // ==========================================================================
+  // Importer: parses BBC BASIC / VDU statements back into editable primitives
+  // ==========================================================================
+  function importVduCode(text) {
+    let mode = 5;
+    let w = 256, h = 212;
+    const palette = DEFAULT_MSX2_PALETTE.map(c => c.slice());
+    let bgColor = 0;
+    let fgColor = 15, fgAct = 0;
+    let p0 = { x: 0, y: 211 }, p1 = { x: 0, y: 211 };
+    const primitives = [];
+
+    const parseNum = (s) => {
+      s = s.trim().replace(/;$/, '');
+      if (s.startsWith('&')) return parseInt(s.slice(1), 16);
+      return parseInt(s, 10);
+    };
+
+    const rawLines = text.split(/\r?\n/);
+    for (const raw of rawLines) {
+      let line = raw.trim().replace(/^\d+\s*/, '');
+      if (!line || /^REM\b/i.test(line)) continue;
+      // Split statements by ':' outside quotes
+      const stmts = [];
+      let cur = '', inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') inQ = !inQ;
+        if (ch === ':' && !inQ) { stmts.push(cur.trim()); cur = ''; }
+        else cur += ch;
+      }
+      if (cur.trim()) stmts.push(cur.trim());
+
+      for (const st of stmts) {
+        let m;
+        if ((m = st.match(/^MODE\s+(\d+)/i)) || (m = st.match(/^VDU\s+22\s*,\s*(\d+)/i))) {
+          const md = parseInt(m[1], 10);
+          if (MODE_SPECS[md]) {
+            mode = md; w = MODE_SPECS[md].w; h = MODE_SPECS[md].h;
+          }
+          continue;
+        }
+        if ((m = st.match(/^VDU\s+19\s*,\s*([^,]+)\s*,\s*255\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)/i))) {
+          const l = parseNum(m[1]) & 15;
+          palette[l] = [parseNum(m[2]) & 7, parseNum(m[3]) & 7, parseNum(m[4]) & 7];
+          continue;
+        }
+        if ((m = st.match(/^GCOL\s+([^,]+)\s*,\s*(.+)/i)) || (m = st.match(/^VDU\s+18\s*,\s*([^,]+)\s*,\s*(.+)/i))) {
+          const act = parseNum(m[1]) & 7;
+          const col = parseNum(m[2]);
+          if (col >= 128) bgColor = col - 128;
+          else { fgAct = act; fgColor = col; }
+          continue;
+        }
+        if (/^(CLG|VDU\s+16)\b/i.test(st)) {
+          primitives.push({ type: 'clg', bgColor });
+          continue;
+        }
+        if (/^VDU\s+26\b/i.test(st)) {
+          primitives.push({ type: 'reset_viewport' });
+          continue;
+        }
+        if ((m = st.match(/^VDU\s+24\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)/i))) {
+          const x0 = bbcToPxX(parseNum(m[1]), w);
+          const y0 = bbcToPxY(parseNum(m[2]), h);
+          const x1 = bbcToPxX(parseNum(m[3]), w);
+          const y1 = bbcToPxY(parseNum(m[4]), h);
+          primitives.push({ type: 'viewport', x0, y0: y1, x1, y1: y0 });
+          continue;
+        }
+        if ((m = st.match(/^VDU\s+23\s*,\s*6\s*,(.+)/i))) {
+          const bs = m[1].split(',').slice(0, 8).map(parseNum);
+          while (bs.length < 8) bs.push(0xAA);
+          primitives.push({ type: 'dotpattern', bytes: bs });
+          continue;
+        }
+        if ((m = st.match(/^MOVE\s+([^,]+)\s*,\s*(.+)/i))) {
+          p0 = p1;
+          p1 = { x: bbcToPxX(parseNum(m[1]), w), y: bbcToPxY(parseNum(m[2]), h) };
+          continue;
+        }
+        if ((m = st.match(/^DRAW\s+([^,]+)\s*,\s*(.+)/i))) {
+          const p2 = { x: bbcToPxX(parseNum(m[1]), w), y: bbcToPxY(parseNum(m[2]), h) };
+          primitives.push({ type: 'line', x0: p1.x, y0: p1.y, x1: p2.x, y1: p2.y, color: fgColor, action: fgAct, style: 0 });
+          p0 = p1; p1 = p2;
+          continue;
+        }
+        if ((m = st.match(/^(?:PLOT|VDU\s+25\s*,)\s*([^,]+)\s*,\s*([^,]+)\s*,\s*(.+)/i))) {
+          const k = parseNum(m[1]);
+          const rx = parseNum(m[2]);
+          const ry = parseNum(m[3]);
+          const isAbs = (k & 4) !== 0;
+          const p2 = isAbs
+            ? { x: bbcToPxX(rx, w), y: bbcToPxY(ry, h) }
+            : { x: p1.x + bbcToPxX(rx, w), y: p1.y - Math.floor((ry * h) / 1060) };
+          const grp = k >> 3;
+          if ((k & 3) === 0) {
+            // MOVE
+          } else if (grp <= 7) {
+            const style = k & 56;
+            if (style & 16) {
+              primitives.push({ type: 'dotline', x0: p1.x, y0: p1.y, x1: p2.x, y1: p2.y, color: fgColor, action: fgAct, cont: !!(style & 32) });
+            } else {
+              primitives.push({ type: 'line', x0: p1.x, y0: p1.y, x1: p2.x, y1: p2.y, color: fgColor, action: fgAct, style });
+            }
+          } else if (grp === 8) {
+            primitives.push({ type: 'point', x0: p2.x, y0: p2.y, color: fgColor, action: fgAct });
+          } else if (grp === 9 || grp === 11 || grp === 13 || grp === 15) {
+            const vMap = { 9: 77, 11: 93, 13: 109, 15: 127 };
+            primitives.push({ type: 'hline', x0: p2.x, y0: p2.y, variant: vMap[grp], color: fgColor, action: fgAct, bgColor });
+          } else if (grp === 10 || grp === 26) {
+            primitives.push({ type: 'triangle', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, filled: grp === 10, color: fgColor, action: fgAct });
+          } else if (grp === 12 || grp === 27) {
+            primitives.push({ type: 'rect', x0: p1.x, y0: p1.y, x1: p2.x, y1: p2.y, filled: grp === 12, color: fgColor, action: fgAct });
+          } else if (grp === 14) {
+            primitives.push({ type: 'parallelogram', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, color: fgColor, action: fgAct });
+          } else if (grp === 16) {
+            primitives.push({ type: 'flood_bg', x0: p2.x, y0: p2.y, color: fgColor, action: fgAct, bgColor });
+          } else if (grp === 17) {
+            primitives.push({ type: 'flood_fg', x0: p2.x, y0: p2.y, color: fgColor, action: fgAct });
+          } else if (grp === 18 || grp === 19) {
+            primitives.push({ type: 'circle', x0: p1.x, y0: p1.y, x1: p2.x, y1: p2.y, filled: grp === 19, color: fgColor, action: fgAct });
+          } else if (grp === 20 || grp === 21 || grp === 22) {
+            const tMap = { 20: 'arc', 21: 'segment', 22: 'sector' };
+            primitives.push({ type: tMap[grp], x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, color: fgColor, action: fgAct });
+          } else if (grp === 23) {
+            primitives.push({ type: 'block', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, move: (k & 2) === 0, bgColor });
+          } else if (grp === 24 || grp === 25) {
+            primitives.push({ type: 'ellipse', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, filled: grp === 25, color: fgColor, action: fgAct });
+          }
+          p0 = p1; p1 = p2;
+          continue;
+        }
+        if ((m = st.match(/^PRINT\s+"([^"]*)"/i))) {
+          primitives.push({ type: 'text', x0: p1.x, y0: p1.y, text: m[1], color: fgColor });
+        }
+      }
+    }
+    return { mode, palette, bgColor, primitives };
+  }
+
+  // ==========================================================================
+  // Built-in Adventure Demo Scene ("Sotano Humedo" — MODE 5, top viewport)
+  // ==========================================================================
+  function createDemoScene() {
+    return {
+      mode: 5,
+      bgColor: 0,
+      palette: PALETTE_PRESETS.dungeon.colors.map(c => c.slice()),
+      primitives: [
+        // Graphic viewport in upper 128 px (rows 0..15), leaving rows 16..25 for text parser!
+        { type: 'viewport', x0: 4, y0: 4, x1: 251, y1: 123 },
+        { type: 'clg', bgColor: 1 },
+        // Stone back wall & perspective side walls
+        { type: 'rect', x0: 42, y0: 14, x1: 214, y1: 92, filled: true, color: 2, action: 0 },
+        { type: 'parallelogram', x0: 4, y0: 4, x1: 42, y1: 14, x2: 42, y2: 92, color: 3, action: 0 },
+        { type: 'parallelogram', x0: 251, y0: 4, x1: 214, y1: 14, x2: 214, y2: 92, color: 3, action: 0 },
+        // Floor trapezoid
+        { type: 'triangle', x0: 42, y0: 92, x1: 4, y1: 123, x2: 214, y2: 92, filled: true, color: 6, action: 0 },
+        { type: 'triangle', x0: 214, y0: 92, x1: 4, y1: 123, x2: 251, y2: 123, filled: true, color: 6, action: 0 },
+        // Wall perspective lines
+        { type: 'line', x0: 4, y0: 123, x1: 42, y1: 92, color: 4, action: 0, style: 0 },
+        { type: 'line', x0: 251, y0: 123, x1: 214, y1: 92, color: 4, action: 0, style: 0 },
+        { type: 'line', x0: 42, y0: 92, x1: 214, y1: 92, color: 4, action: 0, style: 0 },
+        { type: 'line', x0: 42, y0: 14, x1: 42, y1: 92, color: 4, action: 0, style: 0 },
+        { type: 'line', x0: 214, y0: 14, x1: 214, y1: 92, color: 4, action: 0, style: 0 },
+        // Arched doorway to Galeria Norte
+        { type: 'rect', x0: 106, y0: 44, x1: 150, y1: 92, filled: true, color: 0, action: 0 },
+        { type: 'sector', x0: 128, y0: 44, x1: 150, y1: 44, x2: 106, y2: 44, color: 0, action: 0 },
+        { type: 'arc', x0: 128, y0: 44, x1: 150, y1: 44, x2: 106, y2: 44, color: 5, action: 0 },
+        { type: 'line', x0: 106, y0: 44, x1: 106, y1: 92, color: 5, action: 0, style: 0 },
+        { type: 'line', x0: 150, y0: 44, x1: 150, y1: 92, color: 5, action: 0, style: 0 },
+        // Torch on left wall + warm halo
+        { type: 'circle', x0: 72, y0: 44, x1: 86, y1: 44, filled: true, color: 7, action: 0 },
+        { type: 'circle', x0: 72, y0: 44, x1: 79, y1: 44, filled: true, color: 9, action: 0 },
+        { type: 'triangle', x0: 69, y0: 44, x1: 75, y1: 44, x2: 72, y2: 35, filled: true, color: 10, action: 0 },
+        { type: 'rect', x0: 70, y0: 44, x1: 74, y1: 58, filled: true, color: 8, action: 0 },
+        // Nailed wooden crate on left
+        { type: 'rect', x0: 46, y0: 76, x1: 84, y1: 106, filled: true, color: 7, action: 0 },
+        { type: 'rect', x0: 46, y0: 76, x1: 84, y1: 106, filled: false, color: 8, action: 0 },
+        { type: 'line', x0: 46, y0: 76, x1: 84, y1: 106, color: 8, action: 0, style: 0 },
+        { type: 'line', x0: 84, y0: 76, x1: 46, y1: 106, color: 8, action: 0, style: 0 },
+        { type: 'dotpattern', bytes: [0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0] },
+        { type: 'dotline', x0: 48, y0: 91, x1: 82, y1: 91, color: 11, action: 0, cont: false },
+        // Iron bar leaning near crate
+        { type: 'line', x0: 88, y0: 108, x1: 104, y1: 84, color: 5, action: 0, style: 0 },
+        { type: 'line', x0: 89, y0: 108, x1: 105, y1: 84, color: 15, action: 0, style: 0 },
+        // Stone statue on right
+        { type: 'rect', x0: 176, y0: 88, x1: 204, y1: 108, filled: true, color: 4, action: 0 },
+        { type: 'rect', x0: 176, y0: 88, x1: 204, y1: 108, filled: false, color: 5, action: 0 },
+        { type: 'ellipse', x0: 190, y0: 76, x1: 199, y1: 76, x2: 190, y2: 66, filled: true, color: 5, action: 0 },
+        { type: 'circle', x0: 190, y0: 60, x1: 196, y1: 60, filled: true, color: 15, action: 0 },
+        // Coiled rope on floor
+        { type: 'ellipse', x0: 148, y0: 109, x1: 162, y1: 109, x2: 148, y2: 104, filled: false, color: 10, action: 0 },
+        { type: 'ellipse', x0: 148, y0: 109, x1: 157, y1: 109, x2: 148, y2: 106, filled: false, color: 8, action: 0 },
+        // Outer frame & graphic title (VDU 5)
+        { type: 'rect', x0: 4, y0: 4, x1: 251, y1: 123, filled: false, color: 5, action: 0 },
+        { type: 'text', x0: 10, y0: 8, text: 'SOTANO HUMEDO', color: 11 },
+      ],
+    };
+  }
+
+  function describePrimitive(p, spec) {
+    const X = (px) => pxToBbcX(px, spec.w);
+    const Y = (py) => pxToBbcY(py, spec.h);
+    const act = p.action ? ` ${LOGOP_NAMES[p.action]}` : '';
+    switch (p.type) {
+      case 'viewport': return `VDU 24 [${X(p.x0)},${Y(p.y1)}..${X(p.x1)},${Y(p.y0)}]`;
+      case 'reset_viewport': return 'VDU 26 (Reset ventanas)';
+      case 'clg': return `CLG (BG=${p.bgColor})`;
+      case 'dotpattern': return `VDU 23,6 [${p.bytes.slice(0,2).map(v=>v.toString(16).toUpperCase().padStart(2,'0')).join(' ')}...]`;
+      case 'point': return `PLOT 69 (${X(p.x0)},${Y(p.y0)}) c=${p.color}${act}`;
+      case 'line': return `LINE (${X(p.x0)},${Y(p.y0)})->(${X(p.x1)},${Y(p.y1)}) c=${p.color}${act}`;
+      case 'dotline': return `DOTLINE (${X(p.x0)},${Y(p.y0)})->(${X(p.x1)},${Y(p.y1)}) c=${p.color}`;
+      case 'polyline': return `POLY (${p.points.length} pts${p.closed ? ' cerrada' : ''}) c=${p.color}${act}`;
+      case 'rect': return `${p.filled ? 'RECT FILL' : 'RECT'} (${X(p.x0)},${Y(p.y0)})-(${X(p.x1)},${Y(p.y1)}) c=${p.color}${act}`;
+      case 'triangle': return `${p.filled ? 'TRI FILL' : 'TRI'} (${p.x0},${p.y0}).. c=${p.color}${act}`;
+      case 'parallelogram': return `PARALEL. (${p.x0},${p.y0}).. c=${p.color}${act}`;
+      case 'circle': return `${p.filled ? 'CIRC FILL' : 'CIRC'} (${X(p.x0)},${Y(p.y0)}) c=${p.color}${act}`;
+      case 'ellipse': return `${p.filled ? 'ELIP FILL' : 'ELIP'} (${X(p.x0)},${Y(p.y0)}) c=${p.color}${act}`;
+      case 'arc': return `ARCO 165 (${X(p.x0)},${Y(p.y0)}) c=${p.color}`;
+      case 'segment': return `SEGM 173 (${X(p.x0)},${Y(p.y0)}) c=${p.color}`;
+      case 'sector': return `SECT 181 (${X(p.x0)},${Y(p.y0)}) c=${p.color}`;
+      case 'flood_bg': return `FLOOD BG 133 (${X(p.x0)},${Y(p.y0)}) c=${p.color}`;
+      case 'flood_fg': return `FLOOD FG 141 (${X(p.x0)},${Y(p.y0)}) c=${p.color}`;
+      case 'hline': return `HFILL ${p.variant} (${X(p.x0)},${Y(p.y0)}) c=${p.color}`;
+      case 'block': return `${p.move ? 'BLK MOVE 189' : 'BLK COPY 191'} -> (${X(p.x2)},${Y(p.y2)})`;
+      case 'text': return `VDU 5 "${p.text}" (${X(p.x0)},${Y(p.y0)}) c=${p.color}`;
+      default: return p.type;
+    }
+  }
+
+  global.MsxVdu = {
+    DEFAULT_MSX2_PALETTE,
+    PALETTE_PRESETS,
+    MODE_SPECS,
+    LOGOP_NAMES,
+    v9938ToRgb8,
+    rgb3ToHex,
+    screen8ByteToRgb,
+    rgbToScreen8Byte,
+    pxToBbcX,
+    pxToBbcY,
+    bbcToPxX,
+    bbcToPxY,
+    isPaletteModified,
+    MsxVduRenderer,
+    compileScene,
+    formatOutput,
+    importVduCode,
+    createDemoScene,
+    describePrimitive,
+  };
+})(window);
+
+</script>
+  <script>
+/* ============================================================================
+ * MSX2 BBC BASIC VDU Graphics Editor — UI & Canvas Controller
+ * ============================================================================ */
+(function () {
+  'use strict';
+
+  const V = window.MsxVdu;
+
+  const TOOLS = [
+    { id: 'point',         label: 'Punto',        key: 'P', hint: 'Clic: dibuja un pixel (PLOT 69).' },
+    { id: 'line',          label: 'Linea',        key: 'L', hint: 'Arrastra o 2 clics: linea solida (MOVE+DRAW).' },
+    { id: 'polyline',      label: 'Polilinea',    key: 'Y', hint: 'Clics sucesivos para vertices. Doble clic o Enter para cerrar/terminar.' },
+    { id: 'dotline',       label: 'Punteada',     key: 'D', hint: 'Arrastra: linea punteada 64-bit (VDU 23,6 + PLOT 21/53).' },
+    { id: 'rect',          label: 'Rectangulo',   key: 'R', hint: 'Arrastra: rectangulo hueco (PLOT 221) o relleno (PLOT 101).' },
+    { id: 'triangle',      label: 'Triangulo',    key: 'T', hint: '3 clics (P0, P1, P2): triangulo hueco (PLOT 213) o relleno (PLOT 85).' },
+    { id: 'parallelogram', label: 'Paralelogr.',  key: 'G', hint: '3 clics (P0, P1, P2): paralelogramo relleno (PLOT 117).' },
+    { id: 'circle',        label: 'Circulo',      key: 'C', hint: 'Arrastra desde centro al borde: circulo hueco (149) o relleno (157).' },
+    { id: 'ellipse',       label: 'Elipse',       key: 'E', hint: 'Arrastra del centro a la esquina (rx, ry): elipse hueca (197) o rellena (205).' },
+    { id: 'arc',           label: 'Arco',         key: 'A', hint: '3 clics: 1=Centro, 2=Inicio, 3=Fin antihorario (PLOT 165).' },
+    { id: 'sector',        label: 'Sector',       key: 'S', hint: '3 clics: 1=Centro, 2=Inicio, 3=Fin antihorario (PLOT 181).' },
+    { id: 'segment',       label: 'Segmento',     key: 'M', hint: '3 clics: 1=Centro, 2=Inicio, 3=Fin antihorario (PLOT 173).' },
+    { id: 'flood_bg',      label: 'Relleno BG',   key: 'F', hint: 'Clic: Flood Fill sobre color de fondo BG (PLOT 133).' },
+    { id: 'flood_fg',      label: 'Relleno FG',   key: 'B', hint: 'Clic: Flood Fill hasta borde de color FG actual (PLOT 141).' },
+    { id: 'hline',         label: 'Span Horiz.',  key: 'H', hint: 'Clic: relleno horizontal SRCH (PLOT 77/93/109/127).' },
+    { id: 'block',         label: 'Copia Bloq.',  key: 'K', hint: '3 clics: 1=Esq. origen A, 2=Esq. origen B, 3=Destino inf-izq (PLOT 191/189).' },
+    { id: 'text',          label: 'Texto VDU5',   key: 'X', hint: 'Clic: coloca texto grafico transparente (VDU 5).' },
+    { id: 'viewport',      label: 'Ventana V24',  key: 'V', hint: 'Arrastra: define ventana de recorte grafico (VDU 24).' },
+    { id: 'eyedropper',    label: 'Cuentagotas',  key: 'I', hint: 'Clic izq: toma color FG. Clic der: toma color BG.' },
+  ];
+
+  const DOT_PRESETS = {
+    aa: [0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA],
+    f0: [0xF0, 0xF0, 0xF0, 0xF0, 0xF0, 0xF0, 0xF0, 0xF0],
+    dashdot: [0xF0, 0x80, 0xF0, 0x80, 0xF0, 0x80, 0xF0, 0x80],
+    fine: [0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88],
+    heavy: [0xFC, 0xFC, 0xFC, 0xFC, 0xFC, 0xFC, 0xFC, 0xFC],
+  };
+
+  // Application state
+  const state = {
+    mode: 5,
+    palette: V.DEFAULT_MSX2_PALETTE.map(c => c.slice()),
+    fgColor: 15,
+    bgColor: 0,
+    action: 0,
+    filled: false,
+    polyClosed: false,
+    polyDotted: false,
+    dotCont: false,
+    hlineVariant: 77,
+    blockMove: false,
+    dotBytes: [0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA],
+    tool: 'line',
+    zoom: 3,
+    aspectFix: true,
+    showGrid: false,
+    showAdvGuide: true,
+    advGuideRows: 16,
+    primitives: [],
+    selectedIdx: -1,
+    history: [],
+    redoStack: [],
+    // Interaction state
+    dragging: false,
+    dragStart: null,
+    dragCur: null,
+    pendingPts: [],
+    // Playback
+    playing: false,
+    playTimer: null,
+    playStep: 0,
+    // Export options
+    exportOpts: {
+      format: 'basic',
+      startLine: 1000,
+      step: 10,
+      numbered: true,
+      wrapProc: true,
+      procName: 'PROC_escena',
+      includeMode: true,
+      includePalette: true,
+      allPalette: false,
+      includeTextWin: false,
+      textTopRow: 16,
+      optimize: true,
+    },
+  };
+
+  const renderer = new V.MsxVduRenderer(state.mode);
+  const $ = (id) => document.getElementById(id);
+
+  // ==========================================================================
+  // History (Undo / Redo)
+  // ==========================================================================
+  function snapshot() {
+    return JSON.stringify({
+      mode: state.mode,
+      bgColor: state.bgColor,
+      palette: state.palette,
+      primitives: state.primitives,
+    });
+  }
+
+  function pushHistory() {
+    state.history.push(snapshot());
+    if (state.history.length > 60) state.history.shift();
+    state.redoStack = [];
+    updateHistoryButtons();
+  }
+
+  function restoreSnapshot(snapStr) {
+    const s = JSON.parse(snapStr);
+    state.mode = s.mode;
+    state.bgColor = s.bgColor;
+    state.palette = s.palette;
+    state.primitives = s.primitives;
+    state.selectedIdx = Math.min(state.selectedIdx, state.primitives.length - 1);
+    state.pendingPts = [];
+    renderer.setMode(state.mode);
+    $('modeSelect').value = String(state.mode);
+    syncAll();
+  }
+
+  function undo() {
+    if (state.history.length === 0) return;
+    state.redoStack.push(snapshot());
+    restoreSnapshot(state.history.pop());
+    updateHistoryButtons();
+  }
+
+  function redo() {
+    if (state.redoStack.length === 0) return;
+    state.history.push(snapshot());
+    restoreSnapshot(state.redoStack.pop());
+    updateHistoryButtons();
+  }
+
+  function updateHistoryButtons() {
+    $('btnUndo').disabled = state.history.length === 0;
+    $('btnRedo').disabled = state.redoStack.length === 0;
+  }
+
+  // ==========================================================================
+  // Canvas Sizing & Rendering
+  // ==========================================================================
+  function resizeCanvas() {
+    const spec = V.MODE_SPECS[state.mode];
+    const msxC = $('msxCanvas');
+    const ovlC = $('overlayCanvas');
+    msxC.width = spec.w;
+    msxC.height = spec.h;
+
+    const dispW = Math.round(spec.w * state.zoom * (state.aspectFix ? spec.aspectX : 1));
+    const dispH = Math.round(spec.h * state.zoom);
+
+    msxC.style.width = dispW + 'px';
+    msxC.style.height = dispH + 'px';
+    ovlC.width = dispW;
+    ovlC.height = dispH;
+    ovlC.style.width = dispW + 'px';
+    ovlC.style.height = dispH + 'px';
+  }
+
+  function renderCanvas(previewPrim, maxStep) {
+    const msxC = $('msxCanvas');
+    const ctx = msxC.getContext('2d');
+    const list = previewPrim ? state.primitives.concat([previewPrim]) : state.primitives;
+    const img = renderer.renderScene(list, state.palette, state.bgColor, maxStep);
+    ctx.putImageData(img, 0, 0);
+    renderOverlay();
+  }
+
+  function renderOverlay() {
+    const ovl = $('overlayCanvas');
+    const ctx = ovl.getContext('2d');
+    ctx.clearRect(0, 0, ovl.width, ovl.height);
+
+    const spec = V.MODE_SPECS[state.mode];
+    const sx = ovl.width / spec.w;
+    const sy = ovl.height / spec.h;
+
+    // Optional pixel grid (visible at zoom >= 3)
+    if (state.showGrid && state.zoom >= 3) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const stepX = spec.w === 512 ? 8 : 4;
+      for (let x = 0; x <= spec.w; x += stepX) {
+        const px = Math.round(x * sx) + 0.5;
+        ctx.moveTo(px, 0); ctx.lineTo(px, ovl.height);
+      }
+      for (let y = 0; y <= spec.h; y += 4) {
+        const py = Math.round(y * sy) + 0.5;
+        ctx.moveTo(0, py); ctx.lineTo(ovl.width, py);
+      }
+      ctx.stroke();
+    }
+
+    // Adventure Text Window Guide (VDU 28)
+    if (state.showAdvGuide) {
+      const guideY = Math.round(state.advGuideRows * 8 * sy);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(246, 173, 85, 0.75)';
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, guideY + 0.5);
+      ctx.lineTo(ovl.width, guideY + 0.5);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(246, 173, 85, 0.85)';
+      ctx.font = '10px monospace';
+      ctx.fillText(`Zona texto VDU 28 (fila ${state.advGuideRows}..25)`, 6, guideY + 12);
+      ctx.restore();
+    }
+
+    // Active viewport boundary indicator (if not full screen)
+    if (renderer.vx0 > 0 || renderer.vy0 > 0 || renderer.vx1 < spec.w - 1 || renderer.vy1 < spec.h - 1) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(74, 163, 255, 0.85)';
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(
+        renderer.vx0 * sx + 0.5,
+        renderer.vy0 * sy + 0.5,
+        (renderer.vx1 - renderer.vx0 + 1) * sx,
+        (renderer.vy1 - renderer.vy0 + 1) * sy
+      );
+      ctx.restore();
+    }
+
+    // Pending multi-point markers (triangle / parallelogram / arc / block / polyline)
+    if (state.pendingPts.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = '#6cb8ff';
+      ctx.fillStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      if (state.pendingPts.length > 1) {
+        ctx.beginPath();
+        state.pendingPts.forEach((pt, idx) => {
+          const cx = (pt.x + 0.5) * sx, cy = (pt.y + 0.5) * sy;
+          if (idx === 0) ctx.moveTo(cx, cy); else ctx.lineTo(cx, cy);
+        });
+        if (state.dragCur) {
+          ctx.lineTo((state.dragCur.x + 0.5) * sx, (state.dragCur.y + 0.5) * sy);
+        }
+        ctx.stroke();
+      } else if (state.dragCur) {
+        const p0 = state.pendingPts[0];
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo((p0.x + 0.5) * sx, (p0.y + 0.5) * sy);
+        ctx.lineTo((state.dragCur.x + 0.5) * sx, (state.dragCur.y + 0.5) * sy);
+        ctx.stroke();
+      }
+      state.pendingPts.forEach((pt, idx) => {
+        const cx = (pt.x + 0.5) * sx, cy = (pt.y + 0.5) * sy;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffd166';
+        ctx.font = 'bold 10px monospace';
+        ctx.fillText('P' + idx, cx + 5, cy - 4);
+        ctx.fillStyle = '#ffffff';
+      });
+      ctx.restore();
+    }
+  }
+
+  // ==========================================================================
+  // Coordinate Helper from Mouse Event
+  // ==========================================================================
+  function canvasPos(evt) {
+    const msxC = $('msxCanvas');
+    const rect = msxC.getBoundingClientRect();
+    const spec = V.MODE_SPECS[state.mode];
+    const x = Math.max(0, Math.min(spec.w - 1, Math.floor(((evt.clientX - rect.left) / rect.width) * spec.w)));
+    const y = Math.max(0, Math.min(spec.h - 1, Math.floor(((evt.clientY - rect.top) / rect.height) * spec.h)));
+    return { x, y };
+  }
+
+  function makePreviewPrim(a, b) {
+    const base = { color: state.fgColor, action: state.action, bgColor: state.bgColor };
+    switch (state.tool) {
+      case 'line': return Object.assign({ type: 'line', x0: a.x, y0: a.y, x1: b.x, y1: b.y, style: 0 }, base);
+      case 'dotline': return Object.assign({ type: 'dotline', x0: a.x, y0: a.y, x1: b.x, y1: b.y, cont: state.dotCont }, base);
+      case 'rect': return Object.assign({ type: 'rect', x0: a.x, y0: a.y, x1: b.x, y1: b.y, filled: state.filled }, base);
+      case 'circle': return Object.assign({ type: 'circle', x0: a.x, y0: a.y, x1: b.x, y1: b.y, filled: state.filled }, base);
+      case 'ellipse': return Object.assign({ type: 'ellipse', x0: a.x, y0: a.y, x1: b.x, y1: a.y, x2: a.x, y2: b.y, filled: state.filled }, base);
+      case 'viewport': return { type: 'viewport', x0: a.x, y0: a.y, x1: b.x, y1: b.y };
+      default: return null;
+    }
+  }
+
+  function make3PtPreview(pts, cur) {
+    if (pts.length !== 2) return null;
+    const base = { color: state.fgColor, action: state.action, bgColor: state.bgColor };
+    const [p0, p1] = pts;
+    switch (state.tool) {
+      case 'triangle': return Object.assign({ type: 'triangle', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: cur.x, y2: cur.y, filled: state.filled }, base);
+      case 'parallelogram': return Object.assign({ type: 'parallelogram', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: cur.x, y2: cur.y }, base);
+      case 'arc': return Object.assign({ type: 'arc', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: cur.x, y2: cur.y }, base);
+      case 'sector': return Object.assign({ type: 'sector', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: cur.x, y2: cur.y }, base);
+      case 'segment': return Object.assign({ type: 'segment', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: cur.x, y2: cur.y }, base);
+      case 'block': return Object.assign({ type: 'block', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: cur.x, y2: cur.y, move: state.blockMove }, base);
+      default: return null;
+    }
+  }
+
+  function addPrimitive(prim) {
+    pushHistory();
+    state.primitives.push(prim);
+    state.selectedIdx = state.primitives.length - 1;
+    syncAll();
+  }
+
+  function finishPolyline() {
+    if (state.tool !== 'polyline' || state.pendingPts.length < 2) {
+      state.pendingPts = [];
+      renderCanvas();
+      return;
+    }
+    const pts = state.pendingPts.map(p => ({ x: p.x, y: p.y }));
+    state.pendingPts = [];
+    addPrimitive({
+      type: 'polyline',
+      points: pts,
+      closed: state.polyClosed,
+      dotted: state.polyDotted,
+      omitEnd: state.action === 3,
+      color: state.fgColor,
+      action: state.action,
+    });
+  }
+
+  // ==========================================================================
+  // Canvas Pointer Events
+  // ==========================================================================
+  function bindCanvasEvents() {
+    const msxC = $('msxCanvas');
+
+    msxC.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    msxC.addEventListener('mousedown', (e) => {
+      if (state.playing) stopPlayback();
+      const pos = canvasPos(e);
+
+      // Right click cancels pending multi-point or picks BG in eyedropper
+      if (e.button === 2) {
+        if (state.tool === 'eyedropper') {
+          state.bgColor = renderer.getPixel(pos.x, pos.y);
+          renderPaletteUI();
+          return;
+        }
+        if (state.tool === 'polyline' && state.pendingPts.length >= 2) {
+          finishPolyline();
+        } else {
+          state.pendingPts = [];
+          state.dragging = false;
+          renderCanvas();
+        }
+        return;
+      }
+
+      const t = state.tool;
+      if (t === 'eyedropper') {
+        state.fgColor = renderer.getPixel(pos.x, pos.y);
+        renderPaletteUI();
+        return;
+      }
+      if (t === 'point') {
+        addPrimitive({ type: 'point', x0: pos.x, y0: pos.y, color: state.fgColor, action: state.action });
+        return;
+      }
+      if (t === 'flood_bg') {
+        addPrimitive({ type: 'flood_bg', x0: pos.x, y0: pos.y, color: state.fgColor, action: state.action, bgColor: state.bgColor });
+        return;
+      }
+      if (t === 'flood_fg') {
+        addPrimitive({ type: 'flood_fg', x0: pos.x, y0: pos.y, color: state.fgColor, action: state.action });
+        return;
+      }
+      if (t === 'hline') {
+        addPrimitive({ type: 'hline', x0: pos.x, y0: pos.y, variant: state.hlineVariant, color: state.fgColor, action: state.action, bgColor: state.bgColor });
+        return;
+      }
+      if (t === 'text') {
+        const txt = window.prompt('Texto grafico (VDU 5, ASCII 7-bit):', 'SALA');
+        if (txt && txt.trim()) {
+          addPrimitive({ type: 'text', x0: pos.x, y0: pos.y, text: txt, color: state.fgColor });
+        }
+        return;
+      }
+      if (t === 'polyline') {
+        state.pendingPts.push(pos);
+        renderCanvas();
+        updateStatus(pos);
+        return;
+      }
+      // 3-point primitives
+      if (['triangle', 'parallelogram', 'arc', 'sector', 'segment', 'block'].includes(t)) {
+        state.pendingPts.push(pos);
+        if (state.pendingPts.length === 3) {
+          const prim = make3PtPreview(state.pendingPts.slice(0, 2), state.pendingPts[2]);
+          state.pendingPts = [];
+          if (prim) addPrimitive(prim);
+        } else {
+          renderCanvas();
+          updateStatus(pos);
+        }
+        return;
+      }
+      // 2-point drag primitives (line, dotline, rect, circle, ellipse, viewport)
+      state.dragging = true;
+      state.dragStart = pos;
+      state.dragCur = pos;
+      renderCanvas(makePreviewPrim(pos, pos));
+    });
+
+    msxC.addEventListener('dblclick', () => {
+      if (state.tool === 'polyline' && state.pendingPts.length >= 2) {
+        // Remove duplicated last point from second click of dblclick
+        if (state.pendingPts.length >= 3) {
+          const a = state.pendingPts[state.pendingPts.length - 1];
+          const b = state.pendingPts[state.pendingPts.length - 2];
+          if (a.x === b.x && a.y === b.y) state.pendingPts.pop();
+        }
+        finishPolyline();
+      }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      const rect = msxC.getBoundingClientRect();
+      const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+      if (!inside && !state.dragging) return;
+      const pos = canvasPos(e);
+      state.dragCur = pos;
+      updateStatus(pos);
+
+      if (state.dragging && state.dragStart) {
+        renderCanvas(makePreviewPrim(state.dragStart, pos));
+      } else if (state.pendingPts.length > 0) {
+        if (state.tool === 'polyline') {
+          const preview = {
+            type: 'polyline',
+            points: state.pendingPts.concat([pos]),
+            closed: state.polyClosed,
+            dotted: state.polyDotted,
+            omitEnd: state.action === 3,
+            color: state.fgColor,
+            action: state.action,
+          };
+          renderCanvas(preview);
+        } else if (state.pendingPts.length === 2) {
+          renderCanvas(make3PtPreview(state.pendingPts, pos));
+        } else {
+          renderOverlay();
+        }
+      }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (!state.dragging || !state.dragStart) return;
+      const pos = canvasPos(e);
+      const prim = makePreviewPrim(state.dragStart, pos);
+      state.dragging = false;
+      state.dragStart = null;
+      if (prim) addPrimitive(prim);
+    });
+  }
+
+  // ==========================================================================
+  // UI Builders: Tools, Palette, Dot Pattern, Primitive List, Inspector, Code
+  // ==========================================================================
+  function buildToolGrid() {
+    const grid = $('toolGrid');
+    grid.innerHTML = '';
+    for (const t of TOOLS) {
+      const btn = document.createElement('button');
+      btn.className = 'tool-btn' + (state.tool === t.id ? ' active' : '');
+      btn.dataset.tool = t.id;
+      btn.title = t.hint;
+      btn.innerHTML = `<span>${t.label}</span><span class="k">${t.key}</span>`;
+      btn.addEventListener('click', () => selectTool(t.id));
+      grid.appendChild(btn);
+    }
+  }
+
+  function selectTool(id) {
+    state.tool = id;
+    state.pendingPts = [];
+    state.dragging = false;
+    document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === id));
+    const tObj = TOOLS.find(x => x.id === id);
+    $('toolHint').textContent = tObj ? tObj.hint : '';
+    // Toggle context option visibility
+    $('optFillWrap').style.display = ['rect', 'triangle', 'circle', 'ellipse'].includes(id) ? 'inline-flex' : 'none';
+    $('optPolyWrap').style.display = id === 'polyline' ? 'flex' : 'none';
+    $('optDotContWrap').style.display = id === 'dotline' ? 'inline-flex' : 'none';
+    $('optHlineWrap').style.display = id === 'hline' ? 'inline-flex' : 'none';
+    $('optBlockWrap').style.display = id === 'block' ? 'inline-flex' : 'none';
+    renderCanvas();
+  }
+
+  function colorCss(idx) {
+    if (state.mode === 8) {
+      const [r, g, b] = V.screen8ByteToRgb(idx);
+      return `rgb(${r},${g},${b})`;
+    }
+    const c = state.palette[idx & 15];
+    return V.rgb3ToHex(c[0], c[1], c[2]);
+  }
+
+  function renderPaletteUI() {
+    const spec = V.MODE_SPECS[state.mode];
+    const grid = $('paletteGrid');
+    const isS8 = state.mode === 8;
+
+    $('fgChip').style.background = colorCss(state.fgColor);
+    $('fgLabel').textContent = `FG:${state.fgColor}`;
+    $('bgChip').style.background = colorCss(state.bgColor);
+    $('bgLabel').textContent = `BG:${state.bgColor}`;
+
+    $('s8Picker').classList.toggle('visible', isS8);
+    $('v9938RgbBox').style.display = isS8 ? 'none' : 'block';
+
+    if (isS8) {
+      const g3 = (state.fgColor >> 5) & 7;
+      const r3 = (state.fgColor >> 2) & 7;
+      const b2 = state.fgColor & 3;
+      $('s8R').value = r3; $('s8RVal').textContent = r3;
+      $('s8G').value = g3; $('s8GVal').textContent = g3;
+      $('s8B').value = b2; $('s8BVal').textContent = b2;
+    } else {
+      const maxC = spec.colors;
+      if (state.fgColor >= maxC) state.fgColor = maxC - 1;
+      if (state.bgColor >= maxC) state.bgColor = 0;
+
+      grid.innerHTML = '';
+      for (let i = 0; i < maxC; i++) {
+        const sw = document.createElement('div');
+        sw.className = 'swatch';
+        if (i === state.fgColor) sw.classList.add('sel-fg');
+        if (i === state.bgColor) sw.classList.add('sel-bg');
+        if (V.isPaletteModified(state.palette, i)) sw.classList.add('modified');
+        const [r, g, b] = state.palette[i];
+        sw.style.background = V.rgb3ToHex(r, g, b);
+        sw.textContent = i.toString(16).toUpperCase();
+        sw.title = `Color ${i} — V9938 RGB(${r},${g},${b})\nClic izq: FG | Clic der: BG`;
+        sw.addEventListener('click', () => {
+          state.fgColor = i;
+          renderPaletteUI();
+        });
+        sw.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          state.bgColor = i;
+          renderPaletteUI();
+          renderCanvas();
+          refreshCode();
+        });
+        grid.appendChild(sw);
+      }
+
+      const [r, g, b] = state.palette[state.fgColor];
+      $('palEditIdx').textContent = `Color ${state.fgColor} (VDU 19,${state.fgColor},255,${r},${g},${b})`;
+      $('palR').value = r; $('palRVal').textContent = r;
+      $('palG').value = g; $('palGVal').textContent = g;
+      $('palB').value = b; $('palBVal').textContent = b;
+    }
+  }
+
+  function renderDotPatternUI() {
+    const grid = $('dotGrid');
+    grid.innerHTML = '';
+    for (let byteIdx = 0; byteIdx < 8; byteIdx++) {
+      for (let bit = 7; bit >= 0; bit--) {
+        const on = ((state.dotBytes[byteIdx] >> bit) & 1) !== 0;
+        const cell = document.createElement('div');
+        cell.className = 'dot-bit' + (on ? ' on' : '');
+        cell.title = `Byte ${byteIdx + 1}, bit ${bit}`;
+        cell.addEventListener('click', () => {
+          state.dotBytes[byteIdx] ^= (1 << bit);
+          renderDotPatternUI();
+        });
+        grid.appendChild(cell);
+      }
+    }
+    $('dotHex').textContent = state.dotBytes.map(b => '&' + b.toString(16).toUpperCase().padStart(2, '0')).join(',');
+  }
+
+  function renderPrimList() {
+    const list = $('primList');
+    const spec = V.MODE_SPECS[state.mode];
+    $('primCount').textContent = String(state.primitives.length);
+    list.innerHTML = '';
+
+    state.primitives.forEach((p, idx) => {
+      const row = document.createElement('div');
+      row.className = 'prim-item' + (idx === state.selectedIdx ? ' selected' : '') + (p.hidden ? ' hidden-item' : '');
+
+      const idxEl = document.createElement('span');
+      idxEl.style.color = 'var(--muted)';
+      idxEl.style.fontFamily = 'var(--mono)';
+      idxEl.textContent = String(idx + 1);
+
+      const dot = document.createElement('span');
+      dot.className = 'prim-dot';
+      const cVal = p.color !== undefined ? p.color : (p.bgColor !== undefined ? p.bgColor : 0);
+      dot.style.background = colorCss(cVal);
+
+      const desc = document.createElement('span');
+      desc.className = 'prim-desc';
+      desc.textContent = V.describePrimitive(p, spec);
+      desc.title = desc.textContent;
+
+      const acts = document.createElement('div');
+      acts.className = 'prim-actions';
+
+      const mkBtn = (txt, title, fn) => {
+        const b = document.createElement('button');
+        b.textContent = txt;
+        b.title = title;
+        b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+        return b;
+      };
+
+      acts.appendChild(mkBtn(p.hidden ? '○' : '●', 'Mostrar/Ocultar', () => {
+        pushHistory();
+        p.hidden = !p.hidden;
+        syncAll();
+      }));
+      acts.appendChild(mkBtn('↑', 'Subir orden', () => {
+        if (idx === 0) return;
+        pushHistory();
+        const tmp = state.primitives[idx - 1];
+        state.primitives[idx - 1] = p;
+        state.primitives[idx] = tmp;
+        state.selectedIdx = idx - 1;
+        syncAll();
+      }));
+      acts.appendChild(mkBtn('↓', 'Bajar orden', () => {
+        if (idx >= state.primitives.length - 1) return;
+        pushHistory();
+        const tmp = state.primitives[idx + 1];
+        state.primitives[idx + 1] = p;
+        state.primitives[idx] = tmp;
+        state.selectedIdx = idx + 1;
+        syncAll();
+      }));
+      acts.appendChild(mkBtn('✕', 'Eliminar', () => {
+        pushHistory();
+        state.primitives.splice(idx, 1);
+        if (state.selectedIdx >= state.primitives.length) state.selectedIdx = state.primitives.length - 1;
+        syncAll();
+      }));
+
+      row.appendChild(idxEl);
+      row.appendChild(dot);
+      row.appendChild(desc);
+      row.appendChild(acts);
+      row.addEventListener('click', () => {
+        state.selectedIdx = idx;
+        renderPrimList();
+        renderInspector();
+      });
+      list.appendChild(row);
+    });
+  }
+
+  function renderInspector() {
+    const box = $('inspectorBox');
+    if (state.selectedIdx < 0 || state.selectedIdx >= state.primitives.length) {
+      box.innerHTML = '<div style="color:var(--muted);font-size:11px;">Selecciona una primitiva de la lista para editar sus propiedades o coordenadas.</div>';
+      return;
+    }
+    const p = state.primitives[state.selectedIdx];
+    const spec = V.MODE_SPECS[state.mode];
+    const maxCol = spec.colors - 1;
+
+    box.innerHTML = `<div class="section-title"><span>Inspector #${state.selectedIdx + 1}: ${p.type}</span><button id="btnDupPrim">Duplicar</button></div><div class="insp-grid" id="inspGrid"></div>`;
+    $('btnDupPrim').addEventListener('click', () => {
+      pushHistory();
+      const copy = JSON.parse(JSON.stringify(p));
+      state.primitives.splice(state.selectedIdx + 1, 0, copy);
+      state.selectedIdx++;
+      syncAll();
+    });
+
+    const g = $('inspGrid');
+    const addNum = (label, key, min, max) => {
+      if (p[key] === undefined) return;
+      const lbl = document.createElement('label');
+      lbl.textContent = label;
+      const inp = document.createElement('input');
+      inp.type = 'number'; inp.min = min; inp.max = max; inp.value = p[key];
+      inp.addEventListener('change', () => {
+        pushHistory();
+        p[key] = Math.max(min, Math.min(max, parseInt(inp.value, 10) || 0));
+        syncAll();
+      });
+      lbl.appendChild(inp);
+      g.appendChild(lbl);
+    };
+
+    addNum('Color FG', 'color', 0, maxCol);
+    addNum('Color BG', 'bgColor', 0, maxCol);
+    if (p.action !== undefined) {
+      const lbl = document.createElement('label');
+      lbl.textContent = 'GCOL Accion';
+      const sel = document.createElement('select');
+      V.LOGOP_NAMES.forEach((n, i) => {
+        const o = document.createElement('option');
+        o.value = i; o.textContent = `${i} - ${n}`;
+        if (p.action === i) o.selected = true;
+        sel.appendChild(o);
+      });
+      sel.addEventListener('change', () => { pushHistory(); p.action = parseInt(sel.value, 10); syncAll(); });
+      lbl.appendChild(sel);
+      g.appendChild(lbl);
+    }
+    if (p.filled !== undefined) {
+      const lbl = document.createElement('label');
+      lbl.textContent = 'Estilo';
+      const sel = document.createElement('select');
+      sel.innerHTML = `<option value="0"${!p.filled ? ' selected' : ''}>Hueco (contorno)</option><option value="1"${p.filled ? ' selected' : ''}>Relleno</option>`;
+      sel.addEventListener('change', () => { pushHistory(); p.filled = sel.value === '1'; syncAll(); });
+      lbl.appendChild(sel);
+      g.appendChild(lbl);
+    }
+    if (p.text !== undefined) {
+      const lbl = document.createElement('label');
+      lbl.textContent = 'Texto VDU 5';
+      const inp = document.createElement('input');
+      inp.type = 'text'; inp.value = p.text;
+      inp.addEventListener('change', () => { pushHistory(); p.text = inp.value; syncAll(); });
+      lbl.appendChild(inp);
+      g.appendChild(lbl);
+    }
+    addNum('X0 (px)', 'x0', 0, spec.w - 1);
+    addNum('Y0 (px)', 'y0', 0, spec.h - 1);
+    addNum('X1 (px)', 'x1', 0, spec.w - 1);
+    addNum('Y1 (px)', 'y1', 0, spec.h - 1);
+    addNum('X2 (px)', 'x2', 0, spec.w - 1);
+    addNum('Y2 (px)', 'y2', 0, spec.h - 1);
+  }
+
+  function refreshCode() {
+    const res = V.formatOutput(state, state.exportOpts);
+    $('codeArea').value = res.text;
+    $('byteStats').textContent = `Stream VDU: ${res.bytes} bytes | ${state.primitives.filter(p => !p.hidden).length} primitivas`;
+  }
+
+  function updateStatus(pos) {
+    const spec = V.MODE_SPECS[state.mode];
+    if (pos) {
+      const xb = V.pxToBbcX(pos.x, spec.w);
+      const yb = V.pxToBbcY(pos.y, spec.h);
+      const col = renderer.getPixel(pos.x, pos.y);
+      $('statusCoords').innerHTML = `MSX px: <strong>(${pos.x}, ${pos.y})</strong> | BBC 1280x1060: <strong>(${xb}, ${yb})</strong> | Pixel: <strong>${col}</strong>`;
+    }
+    if (state.pendingPts.length > 0) {
+      $('statusPending').textContent = `Puntos fijados: ${state.pendingPts.length} (Esc o clic der. para cancelar/terminar)`;
+    } else {
+      $('statusPending').textContent = '';
+    }
+  }
+
+  function syncAll() {
+    resizeCanvas();
+    renderPaletteUI();
+    renderCanvas();
+    renderPrimList();
+    renderInspector();
+    refreshCode();
+    updateHistoryButtons();
+  }
+
+  // ==========================================================================
+  // Playback Animation (Watch MSX2 draw step-by-step)
+  // ==========================================================================
+  function stopPlayback() {
+    if (state.playTimer) clearInterval(state.playTimer);
+    state.playTimer = null;
+    state.playing = false;
+    $('btnPlay').textContent = '▶ Reproducir';
+    renderCanvas();
+  }
+
+  function togglePlayback() {
+    if (state.playing) { stopPlayback(); return; }
+    if (state.primitives.length === 0) return;
+    state.playing = true;
+    state.playStep = 0;
+    $('btnPlay').textContent = '■ Detener';
+    state.playTimer = setInterval(() => {
+      state.playStep++;
+      renderCanvas(null, state.playStep);
+      if (state.playStep >= state.primitives.length) {
+        stopPlayback();
+      }
+    }, 110);
+  }
+
+  // ==========================================================================
+  // File Downloads & Project Save/Load
+  // ==========================================================================
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+  }
+
+  function bindAllControls() {
+    // Mode selector
+    $('modeSelect').addEventListener('change', (e) => {
+      pushHistory();
+      state.mode = parseInt(e.target.value, 10);
+      renderer.setMode(state.mode);
+      syncAll();
+    });
+
+    // Zoom & view toggles
+    $('zoomSelect').addEventListener('change', (e) => {
+      state.zoom = parseInt(e.target.value, 10);
+      resizeCanvas();
+      renderOverlay();
+    });
+    $('chkAspect').addEventListener('change', (e) => {
+      state.aspectFix = e.target.checked;
+      resizeCanvas();
+      renderOverlay();
+    });
+    $('chkGrid').addEventListener('change', (e) => {
+      state.showGrid = e.target.checked;
+      renderOverlay();
+    });
+    $('chkAdvGuide').addEventListener('change', (e) => {
+      state.showAdvGuide = e.target.checked;
+      renderOverlay();
+    });
+    $('advRowsInput').addEventListener('change', (e) => {
+      state.advGuideRows = Math.max(4, Math.min(24, parseInt(e.target.value, 10) || 16));
+      state.exportOpts.textTopRow = state.advGuideRows;
+      renderOverlay();
+      refreshCode();
+    });
+
+    // Tracing overlay image
+    $('traceFile').addEventListener('change', (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = $('traceImg');
+        img.src = reader.result;
+        img.style.display = 'block';
+        img.style.opacity = String(parseInt($('traceOpacity').value, 10) / 100);
+      };
+      reader.readAsDataURL(f);
+    });
+    $('traceOpacity').addEventListener('input', (e) => {
+      $('traceImg').style.opacity = String(parseInt(e.target.value, 10) / 100);
+    });
+    $('btnClearTrace').addEventListener('click', () => {
+      $('traceImg').style.display = 'none';
+      $('traceImg').src = '';
+      $('traceFile').value = '';
+    });
+
+    // Tool options
+    $('gcolAction').addEventListener('change', (e) => { state.action = parseInt(e.target.value, 10); });
+    $('chkFilled').addEventListener('change', (e) => { state.filled = e.target.checked; });
+    $('chkPolyClosed').addEventListener('change', (e) => { state.polyClosed = e.target.checked; });
+    $('chkPolyDotted').addEventListener('change', (e) => { state.polyDotted = e.target.checked; });
+    $('chkDotCont').addEventListener('change', (e) => { state.dotCont = e.target.checked; });
+    $('selHline').addEventListener('change', (e) => { state.hlineVariant = parseInt(e.target.value, 10); });
+    $('chkBlockMove').addEventListener('change', (e) => { state.blockMove = e.target.checked; });
+
+    // Quick VDU commands
+    $('btnAddClg').addEventListener('click', () => addPrimitive({ type: 'clg', bgColor: state.bgColor }));
+    $('btnResetVp').addEventListener('click', () => addPrimitive({ type: 'reset_viewport' }));
+    $('btnAdvVp').addEventListener('click', () => {
+      const spec = V.MODE_SPECS[state.mode];
+      const maxY = state.advGuideRows * 8 - 1;
+      addPrimitive({ type: 'viewport', x0: 0, y0: 0, x1: spec.w - 1, y1: maxY });
+    });
+
+    // Palette presets & RGB sliders (V9938 0..7)
+    const palPresetSel = $('palPreset');
+    Object.keys(V.PALETTE_PRESETS).forEach(k => {
+      const o = document.createElement('option');
+      o.value = k; o.textContent = V.PALETTE_PRESETS[k].name;
+      palPresetSel.appendChild(o);
+    });
+    palPresetSel.addEventListener('change', () => {
+      const pr = V.PALETTE_PRESETS[palPresetSel.value];
+      if (!pr) return;
+      pushHistory();
+      state.palette = pr.colors.map(c => c.slice());
+      syncAll();
+    });
+    $('btnResetPal').addEventListener('click', () => {
+      pushHistory();
+      state.palette = V.DEFAULT_MSX2_PALETTE.map(c => c.slice());
+      palPresetSel.value = 'msx2';
+      syncAll();
+    });
+
+    const onPalSlider = () => {
+      const r = parseInt($('palR').value, 10);
+      const g = parseInt($('palG').value, 10);
+      const b = parseInt($('palB').value, 10);
+      state.palette[state.fgColor] = [r, g, b];
+      renderPaletteUI();
+      renderCanvas();
+      renderPrimList();
+      refreshCode();
+    };
+    ['palR', 'palG', 'palB'].forEach(id => {
+      $(id).addEventListener('mousedown', () => pushHistory());
+      $(id).addEventListener('input', onPalSlider);
+    });
+
+    // SCREEN 8 GGGRRRBB sliders
+    const onS8Slider = () => {
+      const r3 = parseInt($('s8R').value, 10);
+      const g3 = parseInt($('s8G').value, 10);
+      const b2 = parseInt($('s8B').value, 10);
+      state.fgColor = V.rgbToScreen8Byte(r3, g3, b2);
+      renderPaletteUI();
+    };
+    ['s8R', 's8G', 's8B'].forEach(id => $(id).addEventListener('input', onS8Slider));
+
+    // Dot pattern controls (VDU 23, 6)
+    $('dotPreset').addEventListener('change', (e) => {
+      const bs = DOT_PRESETS[e.target.value];
+      if (bs) { state.dotBytes = bs.slice(); renderDotPatternUI(); }
+    });
+    $('btnInsertDotPat').addEventListener('click', () => {
+      addPrimitive({ type: 'dotpattern', bytes: state.dotBytes.slice() });
+    });
+
+    // Right sidebar tabs
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        $(btn.dataset.tab).classList.add('active');
+      });
+    });
+
+    // Export options
+    $('expFormat').addEventListener('change', (e) => { state.exportOpts.format = e.target.value; refreshCode(); });
+    $('expStartLine').addEventListener('change', (e) => { state.exportOpts.startLine = parseInt(e.target.value, 10) || 1000; refreshCode(); });
+    $('expStep').addEventListener('change', (e) => { state.exportOpts.step = parseInt(e.target.value, 10) || 10; refreshCode(); });
+    $('expProcName').addEventListener('change', (e) => { state.exportOpts.procName = e.target.value || 'PROC_escena'; refreshCode(); });
+    $('expNumbered').addEventListener('change', (e) => { state.exportOpts.numbered = e.target.checked; refreshCode(); });
+    $('expWrapProc').addEventListener('change', (e) => { state.exportOpts.wrapProc = e.target.checked; refreshCode(); });
+    $('expIncMode').addEventListener('change', (e) => { state.exportOpts.includeMode = e.target.checked; refreshCode(); });
+    $('expIncPal').addEventListener('change', (e) => { state.exportOpts.includePalette = e.target.checked; refreshCode(); });
+    $('expAllPal').addEventListener('change', (e) => { state.exportOpts.allPalette = e.target.checked; refreshCode(); });
+    $('expIncTxtWin').addEventListener('change', (e) => { state.exportOpts.includeTextWin = e.target.checked; refreshCode(); });
+    $('expOpt').addEventListener('change', (e) => { state.exportOpts.optimize = e.target.checked; refreshCode(); });
+
+    // Code copy & downloads
+    $('btnCopyCode').addEventListener('click', () => {
+      const txt = $('codeArea').value;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(txt).then(() => {
+          $('btnCopyCode').textContent = 'Copiado!';
+          setTimeout(() => { $('btnCopyCode').textContent = 'Copiar'; }, 1200);
+        });
+      } else {
+        $('codeArea').select();
+        document.execCommand('copy');
+      }
+    });
+    $('btnDownloadTxt').addEventListener('click', () => {
+      const res = V.formatOutput(state, state.exportOpts);
+      downloadBlob(new Blob([res.text + '\r\n'], { type: 'text/plain' }), 'ESCENA.TXT');
+    });
+    $('btnDownloadBin').addEventListener('click', () => {
+      const res = V.compileScene(state, state.exportOpts);
+      downloadBlob(new Blob([res.bin], { type: 'application/octet-stream' }), 'ESCENA.VDU');
+    });
+
+    // Topbar actions
+    $('btnUndo').addEventListener('click', undo);
+    $('btnRedo').addEventListener('click', redo);
+    $('btnPlay').addEventListener('click', togglePlayback);
+
+    $('btnNew').addEventListener('click', () => {
+      if (state.primitives.length > 0 && !window.confirm('Limpiar toda la escena actual?')) return;
+      pushHistory();
+      state.primitives = [];
+      state.selectedIdx = -1;
+      state.bgColor = 0;
+      state.pendingPts = [];
+      syncAll();
+    });
+
+    $('btnDemo').addEventListener('click', () => {
+      pushHistory();
+      const d = V.createDemoScene();
+      state.mode = d.mode;
+      state.bgColor = d.bgColor;
+      state.palette = d.palette;
+      state.primitives = d.primitives;
+      state.selectedIdx = -1;
+      state.pendingPts = [];
+      renderer.setMode(state.mode);
+      $('modeSelect').value = String(state.mode);
+      $('palPreset').value = 'dungeon';
+      syncAll();
+    });
+
+    $('btnSaveProj').addEventListener('click', () => {
+      const data = JSON.stringify({
+        version: 1,
+        mode: state.mode,
+        bgColor: state.bgColor,
+        palette: state.palette,
+        dotBytes: state.dotBytes,
+        primitives: state.primitives,
+      }, null, 2);
+      downloadBlob(new Blob([data], { type: 'application/json' }), 'escena-msx2.json');
+    });
+
+    $('projFile').addEventListener('change', (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const obj = JSON.parse(reader.result);
+          pushHistory();
+          state.mode = obj.mode || 5;
+          state.bgColor = obj.bgColor || 0;
+          state.palette = obj.palette || V.DEFAULT_MSX2_PALETTE.map(c => c.slice());
+          state.dotBytes = obj.dotBytes || [0xAA,0xAA,0xAA,0xAA,0xAA,0xAA,0xAA,0xAA];
+          state.primitives = obj.primitives || [];
+          state.selectedIdx = -1;
+          renderer.setMode(state.mode);
+          $('modeSelect').value = String(state.mode);
+          renderDotPatternUI();
+          syncAll();
+        } catch (err) {
+          window.alert('JSON invalido: ' + err.message);
+        }
+      };
+      reader.readAsText(f);
+      e.target.value = '';
+    });
+
+    // Import VDU/BBC BASIC modal
+    $('btnOpenImport').addEventListener('click', () => { $('importModal').classList.add('open'); });
+    $('btnCloseImport').addEventListener('click', () => { $('importModal').classList.remove('open'); });
+    $('btnDoImport').addEventListener('click', () => {
+      const txt = $('importText').value;
+      if (!txt.trim()) return;
+      const parsed = V.importVduCode(txt);
+      pushHistory();
+      state.mode = parsed.mode;
+      state.palette = parsed.palette;
+      state.bgColor = parsed.bgColor;
+      state.primitives = parsed.primitives;
+      state.selectedIdx = -1;
+      renderer.setMode(state.mode);
+      $('modeSelect').value = String(state.mode);
+      $('importModal').classList.remove('open');
+      syncAll();
+    });
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+      if (e.key === 'Escape') { state.pendingPts = []; state.dragging = false; renderCanvas(); updateStatus(); return; }
+      if (e.key === 'Enter' && state.tool === 'polyline') { finishPolyline(); return; }
+      if (e.key === 'Delete' && state.selectedIdx >= 0) {
+        pushHistory();
+        state.primitives.splice(state.selectedIdx, 1);
+        if (state.selectedIdx >= state.primitives.length) state.selectedIdx = state.primitives.length - 1;
+        syncAll();
+        return;
+      }
+      const k = e.key.toUpperCase();
+      const found = TOOLS.find(t => t.key === k);
+      if (found) { e.preventDefault(); selectTool(found.id); }
+    });
+  }
+
+  // ==========================================================================
+  // Init
+  // ==========================================================================
+  function init() {
+    buildToolGrid();
+    renderDotPatternUI();
+    bindCanvasEvents();
+    bindAllControls();
+    selectTool('line');
+
+    // Load default demo scene so the user immediately sees MSX2 adventure art + VDU output
+    const d = V.createDemoScene();
+    state.mode = d.mode;
+    state.bgColor = d.bgColor;
+    state.palette = d.palette;
+    state.primitives = d.primitives;
+    renderer.setMode(state.mode);
+    $('palPreset').value = 'dungeon';
+    syncAll();
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
+
+</script>
+</body>
+</html>

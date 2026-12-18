@@ -1,0 +1,237 @@
+   10 REM =============================================================
+   20 REM DEMO.BBC v4.4 - Salidas+Contenedores+PNJ+Multi+Chain+SaveLoad
+   30 REM Instala TRIGRAM, WORLD, PLIST y PARSER en Pagina 2
+   40 REM Requiere WEIGHTS.BIN generado con train_trigrams.py
+   50 REM =============================================================
+   60 CLS
+   70 INSTALL "TRIGRAM.BBC"
+   80 INSTALL "WORLD.BBC"
+   85 INSTALL "PLIST.BBC"
+   90 INSTALL "PARSER.BBC"
+  100 PRINT "Margen libre TRIGRAM.BBC: "; FNtri_free; " bytes"
+  110 PRINT "Margen libre WORLD.BBC  : "; FNwld_free; " bytes"
+  115 PRINT "Margen libre PLIST.BBC  : "; FNpls_free; " bytes"
+  120 PRINT "Margen libre PARSER.BBC : "; FNpar_free; " bytes"
+  130 :
+  140 REM --- Cargar pesos pre-entrenados desde disco ---
+  150 PRINT "Cargando WEIGHTS.BIN..."
+  160 IF FNtri_load("WEIGHTS.BIN") = FALSE THEN
+  170   PRINT "ERROR: No se encuentra WEIGHTS.BIN en el directorio actual."
+  180   PRINT "Generalo con train_trigrams.py y copialo junto a DEMO.BBC."
+  190   END
+  200 ENDIF
+  210 :
+  220 REM --- Definir objetos, contenedores y PNJ de la escena ---
+  230 G_MAXO% = 7
+  240 PROCwld_reset : PROCpar_clear
+  250 PROCwld_addobj(0, "la caja", "caja|cajon|cofre|arcon", 1, 2+8+1024, 5)
+  260 PROCwld_addobj(1, "la barra de hierro", "barra|palanca|hierro", 1, 1+16, 8)
+  270 PROCwld_addobj(2, "la llave de laton", "llave|llavin|laton", FNwld_in(0), 1+512, 1)
+  280 PROCwld_addobj(3, "la vitrina", "vitrina|urna|cristal", 2, 2+4+1024+4096, 9)
+  290 PROCwld_addobj(4, "el rubi", "rubi|gema|joya", FNwld_in(3), 1, 1)
+  300 PROCwld_addobj(5, "Floyd", "floyd|robot|androide", 1, 8192, 9)
+  310 PROCwld_addobj(6, "la cuerda", "cuerda|soga|cabo", 1, 1+64+128, 1)
+  320 PROCwld_addobj(7, "la estatua", "estatua|piedra|busto", 1, 0, 10)
+  330 G_SALA% = 1 : G_TURNS% = 0
+  340 PRINT "Comandos extra: GUARDAR [nombre], CARGAR [nombre], SALIR"
+  350 PRINT : PROC_describir
+  360 :
+  370 REM --- Bucle principal (encadenamiento + lotes multi-objeto) ---
+  380 REPEAT
+  390   PRINT
+  400   INPUT "> ", cmd$
+  410   IF FN_low$(cmd$) = "salir" OR FN_low$(cmd$) = "fin" THEN END
+  420   IF NOT FN_meta(cmd$) THEN
+  430     G_TURNS% = G_TURNS% + 1
+  440     st% = FNpar_parse(cmd$, G_SALA%)
+  450     REPEAT
+  460       IF st% = 2 THEN
+  470         PRINT FNpar_msg$
+  480         INPUT "(S/N) ", r$
+  490         IF LEFT$(r$, 1) = "s" OR LEFT$(r$, 1) = "S" THEN
+  500           st% = FNpar_confirm(G_SALA%)
+  510         ELSE
+  520           PRINT "De acuerdo, reformula la orden." : PROCpar_clearq : st% = -2
+  530         ENDIF
+  540       ENDIF
+  550       IF st% = 0 OR st% = 4 THEN
+  560         PRINT FNpar_msg$ : PROCpar_clearq
+  570       ELSE
+  580         IF st% >= 0 THEN
+  590           REPEAT
+  600             IF FNpar_count > 1 THEN PRINT FNwld_name$(FNpar_o1); ": ";
+  610             IF st% = 3 THEN
+  620               PRINT FNpar_msg$
+  630               IF FNpar_count <= 1 THEN PROCpar_clearq
+  640             ENDIF
+  650             IF st% = 1 THEN PROC_ejecutar(FNpar_intent, FNpar_o1, FNpar_o2, FNpar_dir, FNpar_npc)
+  660             st% = FNpar_next(G_SALA%)
+  670           UNTIL st% < 0
+  680         ENDIF
+  690       ENDIF
+  700       st% = FNpar_nextcmd(G_SALA%)
+  710     UNTIL st% < 0
+  720   ENDIF
+  730 UNTIL FALSE
+  740 END
+  750 :
+  760 REM --- Descripcion de la sala actual y objetos visibles ---
+  770 DEF PROC_describir
+  780 LOCAL i%, c$
+  790 IF G_SALA% = 1 THEN
+  800   PRINT "=== SOTANO HUMEDO ===  [Salidas: NORTE]"
+  810 ELSE
+  820   PRINT "=== GALERIA NORTE ===  [Salidas: SUR]"
+  830 ENDIF
+  840 PRINT "Ves aqui:";
+  850 FOR i% = 0 TO G_MAXO%
+  860   IF FNwld_getloc(i%) = G_SALA% THEN
+  870     PRINT " [" + FNwld_name$(i%) + "]";
+  880     IF (FNwld_getaff(i%) AND 2048) <> 0 THEN
+  890       c$ = FNwld_contents$(i%)
+  900       IF c$ <> "" THEN PRINT " (dentro:" + c$ + ")";
+  910     ENDIF
+  920   ENDIF
+  930 NEXT i%
+  940 PRINT
+  950 ENDPROC
+  960 :
+  970 REM --- Movimiento del jugador o de un PNJ entre salas ---
+  980 DEF PROC_mover(dir%, npc%)
+  990 LOCAL dst%, cur%
+ 1000 IF npc% < 0 THEN cur% = G_SALA% ELSE cur% = FNwld_getloc(npc%)
+ 1010 dst% = -1
+ 1020 IF cur% = 1 AND dir% = 0 THEN dst% = 2
+ 1030 IF cur% = 2 AND dir% = 1 THEN dst% = 1
+ 1040 IF dst% < 0 THEN
+ 1050   PRINT "No hay salida hacia " + FNpar_dirname$(dir%) + "."
+ 1060 ELSE
+ 1070   IF npc% < 0 THEN
+ 1080     G_SALA% = dst% : PROC_describir
+ 1090   ELSE
+ 1100     PROCwld_setloc(npc%, dst%)
+ 1110     PRINT FNwld_name$(npc%) + " se marcha hacia el " + FNpar_dirname$(dir%) + "."
+ 1120   ENDIF
+ 1130 ENDIF
+ 1140 ENDPROC
+ 1150 :
+ 1160 REM --- Despachador de acciones validadas por el parser ---
+ 1170 DEF PROC_ejecutar(act%, o1%, o2%, dir%, npc%)
+ 1180 LOCAL i%, n%, aloc%, suj$
+ 1190 IF npc% < 0 THEN aloc% = -1 : suj$ = "Tu" ELSE aloc% = FNwld_in(npc%) : suj$ = FNwld_name$(npc%)
+ 1200 CASE act% OF
+ 1210   WHEN 0:
+ 1220     PROCwld_setloc(o1%, aloc%)
+ 1230     PRINT suj$ + ": coge " + FNwld_name$(o1%) + "."
+ 1240   WHEN 1:
+ 1250     PROCwld_setloc(o1%, G_SALA%)
+ 1260     PRINT suj$ + ": deja " + FNwld_name$(o1%) + "."
+ 1270   WHEN 2:
+ 1280     IF o1% < 0 THEN
+ 1290       PROC_describir
+ 1300     ELSE
+ 1310       PRINT "Examinas " + FNwld_name$(o1%) + "."
+ 1320       IF (FNwld_getaff(o1%) AND (2048 + 4096)) <> 0 THEN
+ 1330         IF FNwld_contents$(o1%) <> "" THEN PRINT "Dentro ves:" + FNwld_contents$(o1%)
+ 1340       ENDIF
+ 1350     ENDIF
+ 1360   WHEN 3:
+ 1370     PROCwld_setaff(o1%, (FNwld_getaff(o1%) AND NOT 4) OR 2048)
+ 1380     PRINT suj$ + ": abre " + FNwld_name$(o1%) + "."
+ 1390     IF FNwld_contents$(o1%) <> "" THEN PRINT "Al abrir aparece:" + FNwld_contents$(o1%)
+ 1400   WHEN 4:
+ 1410     PROCwld_setaff(o1%, (FNwld_getaff(o1%) AND NOT 12) OR 2048)
+ 1420     PRINT suj$ + ": fuerza " + FNwld_name$(o1%) + " con " + FNwld_name$(o2%) + "!"
+ 1430     IF FNwld_contents$(o1%) <> "" THEN PRINT "Dentro aparece:" + FNwld_contents$(o1%)
+ 1440   WHEN 5:
+ 1450     PRINT suj$ + ": corta " + FNwld_name$(o1%) + " con " + FNwld_name$(o2%) + "."
+ 1460   WHEN 6:
+ 1470     PRINT suj$ + ": enciende " + FNwld_name$(o1%) + " con " + FNwld_name$(o2%) + "."
+ 1480   WHEN 7:
+ 1490     IF (FNwld_getaff(o1%) AND 512) <> 0 AND (FNwld_getaff(o2%) AND 4) <> 0 THEN
+ 1500       PROCwld_setaff(o2%, (FNwld_getaff(o2%) AND NOT 4) OR 2048)
+ 1510       PRINT suj$ + ": desbloquea y abre " + FNwld_name$(o2%) + " con " + FNwld_name$(o1%) + "."
+ 1520     ELSE
+ 1530       PROCwld_setloc(o1%, FNwld_in(o2%))
+ 1540       PRINT suj$ + ": mete " + FNwld_name$(o1%) + " dentro de " + FNwld_name$(o2%) + "."
+ 1550     ENDIF
+ 1560   WHEN 9:
+ 1570     PRINT FNwld_name$(o1%) + " parpadea: 'Listo para recibir ordenes.'"
+ 1580   WHEN 10:
+ 1590     PROC_mover(dir%, npc%)
+ 1600   WHEN 14:
+ 1610     IF npc% >= 0 THEN
+ 1620       PROCwld_setloc(o1%, -1)
+ 1630       PRINT suj$ + " te entrega " + FNwld_name$(o1%) + "."
+ 1640     ELSE
+ 1650       PROCwld_setloc(o1%, FNwld_in(o2%))
+ 1660       PRINT "Le das " + FNwld_name$(o1%) + " a " + FNwld_name$(o2%) + "."
+ 1670     ENDIF
+ 1680   WHEN 15:
+ 1690     PRINT suj$ + " lleva:"; : n% = 0
+ 1700     FOR i% = 0 TO G_MAXO%
+ 1710       IF FNwld_getloc(i%) = aloc% THEN PRINT " [" + FNwld_name$(i%) + "]"; : n% = n% + 1
+ 1720     NEXT i%
+ 1730     IF n% = 0 THEN PRINT " nada.";
+ 1740     PRINT
+ 1750   OTHERWISE:
+ 1760     PRINT suj$ + " -> [" + FNtri_name$(act%) + "] O1=" + STR$(o1%) + " O2=" + STR$(o2%)
+ 1770 ENDCASE
+ 1780 ENDPROC
+ 1790 :
+ 1800 REM --- Metacomandos GUARDAR / CARGAR [archivo] ---
+ 1810 DEF FN_low$(s$)
+ 1820 LOCAL i%, c%, o$
+ 1830 IF s$ = "" THEN = ""
+ 1840 o$ = ""
+ 1850 FOR i% = 1 TO LEN(s$)
+ 1860   c% = ASC(MID$(s$, i%, 1))
+ 1870   IF c% >= 65 AND c% <= 90 THEN c% = c% + 32
+ 1880   o$ = o$ + CHR$(c%)
+ 1890 NEXT i%
+ 1900 = o$
+ 1910 :
+ 1920 DEF FN_savname$(a$)
+ 1930 LOCAL i%, c%, o$, dot%
+ 1940 o$ = "" : dot% = FALSE
+ 1950 IF LEN(a$) > 0 THEN
+ 1960   FOR i% = 1 TO LEN(a$)
+ 1970     c% = ASC(MID$(a$, i%, 1))
+ 1980     IF c% >= 97 AND c% <= 122 THEN c% = c% - 32
+ 1990     IF c% = 47 THEN c% = 92
+ 2000     IF (c% >= 65 AND c% <= 90) OR (c% >= 48 AND c% <= 57) OR c% = 95 OR c% = 46 OR c% = 58 OR c% = 92 THEN
+ 2010       o$ = o$ + CHR$(c%)
+ 2020       IF c% = 46 THEN dot% = TRUE
+ 2030       IF c% = 92 OR c% = 58 THEN dot% = FALSE
+ 2040     ENDIF
+ 2050   NEXT i%
+ 2060 ENDIF
+ 2070 IF o$ = "" THEN o$ = "PARTIDA"
+ 2080 IF NOT dot% THEN
+ 2090   IF LEN(o$) > 8 AND INSTR(o$, "\") = 0 AND INSTR(o$, ":") = 0 THEN o$ = LEFT$(o$, 8)
+ 2100   o$ = o$ + ".SAV"
+ 2110 ENDIF
+ 2120 = o$
+ 2130 :
+ 2140 DEF FN_meta(lin$)
+ 2150 LOCAL s$, p%, w$, arg$, f$, ok%
+ 2160 s$ = lin$
+ 2170 WHILE LEN(s$) > 0 AND LEFT$(s$, 1) = " " : s$ = MID$(s$, 2) : ENDWHILE
+ 2180 p% = INSTR(s$, " ")
+ 2190 IF p% = 0 THEN w$ = FN_low$(s$) : arg$ = "" ELSE w$ = FN_low$(LEFT$(s$, p% - 1)) : arg$ = MID$(s$, p% + 1)
+ 2200 IF w$ = "guardar" OR w$ = "grabar" OR w$ = "save" THEN
+ 2210   f$ = FN_savname$(arg$)
+ 2220   ok% = FNwld_save(f$, G_SALA%, G_TURNS%) : PRINT FNwld_msg$
+ 2230   = TRUE
+ 2240 ENDIF
+ 2250 IF w$ = "cargar" OR w$ = "recuperar" OR w$ = "load" THEN
+ 2260   f$ = FN_savname$(arg$)
+ 2270   IF FNwld_load(f$) THEN
+ 2280     PROCpar_clear : G_SALA% = FNwld_sala : G_TURNS% = FNwld_flags
+ 2290     PRINT FNwld_msg$ : PRINT "(Turno "; G_TURNS%; ")" : PROC_describir
+ 2300   ELSE
+ 2310     PRINT FNwld_msg$
+ 2320   ENDIF
+ 2330   = TRUE
+ 2340 ENDIF
+ 2350 = FALSE

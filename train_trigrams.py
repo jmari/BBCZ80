@@ -22,7 +22,7 @@ NI_TOTAL = 32       # Columnas totales en WEIGHTS.BIN (16 bytes/fila)
 NI_ACTIVE = 16      # Intenciones activas 0..15 (?R_ACTB% = 8 en TRIGRAM.BBC v2.0)
 BG_CLASS = 16       # Clase auxiliar NO_VERBO (no se exporta)
 N_TRAIN_CLASSES = 17
-RBYTES = 16
+RBYTES = 8
 
 INTENT_NAMES = [
     "coger", "soltar", "examinar", "abrir",
@@ -507,7 +507,7 @@ def export_weights_bin(Wq: np.ndarray, path: str) -> bytes:
             hi = int(Wq[h, 2 * k + 1]) & 0x0F
             buf[base + k] = (hi << 4) | lo
     data = bytes(buf)
-    assert len(data) == 8192
+    assert len(data) == 4096   # Antes estaba a 8192
     with open(path, "wb") as f:
         f.write(data)
     return data

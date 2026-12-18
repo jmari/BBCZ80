@@ -1,0 +1,2954 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MSX2 BBC BASIC Sound Studio (SOUND.LIB v2)</title>
+  <style>
+/* MSX2 BBC BASIC Sound Studio (SOUND.LIB v0002h — AY-3-8910 + Konami SCC) */
+:root {
+  --bg: #0d1117;
+  --panel: #151b25;
+  --panel-alt: #1d2534;
+  --border: #2a364a;
+  --text: #e6edf7;
+  --muted: #8b9db8;
+  --accent: #4aa3ff;
+  --accent-hi: #73bdff;
+  --ay: #4fd1c5;
+  --noise: #f6ad55;
+  --scc: #b794f4;
+  --ok: #38c172;
+  --warn: #f6ad55;
+  --danger: #e55353;
+  --row-hi: #1b2434;
+  --row-beat: #1a2130;
+  --row-play: #234730;
+  --cell-sel: #244b7a;
+  --mono: "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  overflow: hidden;
+}
+
+/* Header */
+.topbar {
+  height: 44px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  gap: 8px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.brand .badge {
+  background: #233452;
+  color: var(--accent-hi);
+  border: 1px solid #35588c;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: var(--mono);
+}
+
+.topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+button, select, input[type="number"], input[type="text"] {
+  background: var(--panel-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 7px;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+button {
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+  white-space: nowrap;
+}
+button:hover { background: #263144; border-color: #415270; }
+button.primary { background: #20528a; border-color: #3676bd; color: #fff; }
+button.primary:hover { background: #2763a6; }
+button.play-btn { background: #1c5c3a; border-color: #2d8a57; color: #fff; }
+button.play-btn:hover { background: #237349; }
+button.danger { background: #4a2025; border-color: #7c323a; color: #ffd5d5; }
+button.danger:hover { background: #642830; }
+button.active {
+  background: #244b7a;
+  border-color: var(--accent);
+  color: #fff;
+}
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Main 3-column workspace */
+.workspace {
+  height: calc(100vh - 44px - 26px);
+  display: grid;
+  grid-template-columns: 292px 1fr 380px;
+  overflow: hidden;
+}
+
+.sidebar-left, .sidebar-right {
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sidebar-left { border-right: 1px solid var(--border); }
+.sidebar-right { border-left: 1px solid var(--border); }
+
+.tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: #121721;
+}
+.tab-btn {
+  flex: 1;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 7px 4px;
+  background: transparent;
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.tab-btn.active {
+  color: #fff;
+  border-bottom-color: var(--accent);
+  background: var(--panel);
+}
+.tab-pane {
+  display: none;
+  flex: 1;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.tab-pane.active { display: flex; }
+
+.section {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 10px;
+}
+.section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  margin: 0 0 6px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.sub-row label {
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Visualizers */
+.viz-canvas {
+  width: 100%;
+  background: #090d14;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  display: block;
+}
+#waveCanvas { cursor: crosshair; }
+
+/* Envelope parameter grid */
+.env-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-top: 6px;
+}
+.env-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.env-grid input {
+  width: 100%;
+  padding: 3px 5px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.env-preview-line {
+  margin-top: 7px;
+  padding: 5px 7px;
+  background: #0a0e16;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: #b7e4c7;
+  word-break: break-all;
+}
+
+/* Audition piano & noise pads */
+.piano-wrap {
+  display: flex;
+  gap: 2px;
+  margin-top: 6px;
+  user-select: none;
+}
+.pkey {
+  flex: 1;
+  height: 44px;
+  background: #dfe7f2;
+  color: #111;
+  border: 1px solid #0008;
+  border-radius: 0 0 3px 3px;
+  font-family: var(--mono);
+  font-size: 9px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 3px;
+  cursor: pointer;
+}
+.pkey.black {
+  background: #1b2230;
+  color: #c5d3e8;
+  height: 30px;
+  margin-bottom: 14px;
+  border-color: #425372;
+}
+.pkey:hover { background: var(--accent-hi); color: #000; }
+
+.sfx-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+  margin-top: 6px;
+}
+
+/* Center: Tracker Stage */
+.tracker-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #0b0f16;
+}
+
+.tracker-bar {
+  background: #131924;
+  border-bottom: 1px solid var(--border);
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.order-bar {
+  background: #111620;
+  border-bottom: 1px solid var(--border);
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.tracker-scroll {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+}
+
+table.tracker-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  table-layout: fixed;
+  user-select: none;
+}
+
+table.tracker-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: #171f2e;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid #222d40;
+  padding: 5px 3px;
+  font-size: 10.5px;
+  text-align: center;
+}
+table.tracker-table thead th.row-col {
+  width: 34px;
+  color: var(--muted);
+}
+.ch-hdr-ay { color: var(--ay); }
+.ch-hdr-noise { color: var(--noise); }
+.ch-hdr-scc { color: var(--scc); }
+
+.ch-ctrl {
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+  margin-top: 3px;
+}
+.ch-ctrl button {
+  padding: 0 4px;
+  font-size: 9.5px;
+  line-height: 15px;
+}
+.ch-ctrl button.muted { background: #5a2026; border-color: #9e3a44; color: #ffd4d4; }
+.ch-ctrl button.soloed { background: #6b5214; border-color: #c79a26; color: #fff3c4; }
+
+table.tracker-table tbody tr {
+  background: #0e131d;
+  border-bottom: 1px solid #161e2c;
+}
+table.tracker-table tbody tr.beat { background: var(--row-beat); }
+table.tracker-table tbody tr.playing-row { background: var(--row-play) !important; }
+
+table.tracker-table tbody td {
+  border-right: 1px solid #1a2333;
+  padding: 2px 3px;
+  text-align: center;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+table.tracker-table tbody td.row-num {
+  color: var(--muted);
+  font-size: 10.5px;
+  background: #121824;
+  cursor: default;
+}
+table.tracker-table tbody td.selected {
+  background: var(--cell-sel) !important;
+  outline: 1px solid var(--accent-hi);
+  outline-offset: -1px;
+}
+
+.c-note { color: #e8f1ff; font-weight: 700; }
+.c-noise { color: var(--noise); font-weight: 700; }
+.c-off { color: var(--danger); font-weight: 700; }
+.c-empty { color: #3d4d68; }
+.c-amp { color: #7ee2b8; font-size: 10.5px; margin-left: 3px; }
+.c-env { color: #9fc5ff; font-size: 10.5px; margin-left: 3px; }
+
+/* Right Panel: Exporter & FIFO Meter */
+.fifo-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: #111620;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.fifo-chip {
+  background: #182030;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 4px;
+  text-align: center;
+  color: var(--muted);
+}
+.fifo-chip.ok strong { color: var(--ok); }
+.fifo-chip.warn { border-color: var(--warn); }
+.fifo-chip.warn strong { color: var(--warn); }
+.fifo-chip.over { border-color: var(--danger); background: #36181c; }
+.fifo-chip.over strong { color: #ff8a8a; }
+
+.code-controls {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.code-area {
+  flex: 1;
+  width: 100%;
+  background: #090d14;
+  color: #b7e4c7;
+  border: none;
+  padding: 9px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  resize: none;
+  outline: none;
+  white-space: pre;
+  overflow: auto;
+}
+
+.code-footer {
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: #121721;
+}
+.stat-pill { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+
+/* Status bar */
+.statusbar {
+  height: 26px;
+  background: #111620;
+  border-top: 1px solid var(--border);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.statusbar strong { color: var(--text); }
+.hint-text { color: var(--accent-hi); }
+
+.bpm-pill {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ok);
+  background: #12281d;
+  border: 1px solid #24573c;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+</style>
+</head>
+<body>
+
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <span>MSX2 Sound Studio</span>
+      <span class="badge">SOUND.LIB v2 · AY + Konami SCC</span>
+    </div>
+
+    <div class="topbar-group">
+      <button id="btnPlayPat" class="play-btn" title="Reproducir patron actual (Espacio)">▶ Patron</button>
+      <button id="btnPlaySong" class="play-btn" title="Reproducir orden completo de cancion">▶▶ Cancion</button>
+      <button id="btnStop" class="danger" title="Detener reproduccion">■ Stop</button>
+      <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:3px;">
+        <input id="chkLoop" type="checkbox" checked /> Loop
+      </label>
+      <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;" title="Divisor global SOUND 15, div, 0, 0">
+        Tempo:<input id="tempoInput" type="number" min="1" max="255" value="1" style="width:46px;" />
+      </label>
+      <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;" title="Duracion en 1/20s por fila del tracker">
+        Dur/fila:
+        <select id="rowDurSel">
+          <option value="2">2 (5 ticks)</option>
+          <option value="4" selected>4 (10 ticks)</option>
+          <option value="6">6 (15 ticks)</option>
+          <option value="8">8 (20 ticks)</option>
+          <option value="10">10 (25 ticks)</option>
+          <option value="12">12 (30 ticks)</option>
+        </select>
+      </label>
+      <span id="bpmPill" class="bpm-pill">~75 BPM</span>
+    </div>
+
+    <div class="topbar-group">
+      <button id="btnUndo" title="Deshacer (Ctrl+Z)">↶</button>
+      <button id="btnRedo" title="Rehacer (Ctrl+Y)">↷</button>
+      <button id="btnDemoAdv" title="Cargar tema musical de aventura (AY + SCC)">Demo Aventura</button>
+      <button id="btnDemoSfx" title="Cargar banco de efectos SFX">Demo SFX</button>
+      <button id="btnNewSong" class="danger" title="Limpiar proyecto">Nuevo</button>
+      <button id="btnSaveJson" title="Guardar proyecto editable (.json)">Guardar</button>
+      <label style="cursor:pointer;">
+        <span style="display:inline-block;background:var(--panel-alt);border:1px solid var(--border);border-radius:4px;padding:4px 7px;font-size:12px;">Abrir</span>
+        <input id="jsonFile" type="file" accept=".json" style="display:none;" />
+      </label>
+    </div>
+  </header>
+
+  <!-- MAIN 3-COLUMN WORKSPACE -->
+  <main class="workspace">
+
+    <!-- LEFT SIDEBAR: ENVELOPES, SCC WAVETABLE & AUDITION -->
+    <aside class="sidebar-left">
+      <div class="tabs">
+        <button class="tab-btn left-tab-btn active" data-tab="leftEnv">Envelopes (1..64)</button>
+        <button class="tab-btn left-tab-btn" data-tab="leftWave">Ondas SCC</button>
+        <button class="tab-btn left-tab-btn" data-tab="leftPads">Teclado / SFX</button>
+      </div>
+
+      <!-- LEFT TAB 1: ENVELOPE EDITOR -->
+      <div id="leftEnv" class="tab-pane left-tab-pane active">
+        <div class="section">
+          <div class="section-title">
+            <span>Editor ENVELOPE BBC BASIC</span>
+            <button id="btnTestEnv" class="primary">♪ Probar</button>
+          </div>
+
+          <div class="sub-row" style="margin-top:0;">
+            <label>N:<input id="envNumInput" type="number" min="1" max="64" value="1" style="width:52px;" /></label>
+            <input id="envNameInput" type="text" value="Piano / Clave" style="flex:1;" />
+          </div>
+
+          <div class="sub-row">
+            <select id="envPresetSel" style="flex:1;"></select>
+            <button id="btnApplyEnvPreset">Aplicar</button>
+          </div>
+
+          <div style="margin-top:7px;">
+            <canvas id="envCanvas" class="viz-canvas" width="268" height="92"></canvas>
+          </div>
+
+          <div class="sub-row">
+            <label>Paso T (1..127):<input id="envT" type="number" min="1" max="127" value="2" style="width:52px;" /></label>
+            <label title="Suma +128 a T para no repetir modulacion de tono"><input id="envNoRepeat" type="checkbox" checked /> Sin repetir (+128)</label>
+          </div>
+
+          <div class="section-title" style="margin-top:8px;margin-bottom:2px;"><span>Amplitud ADSR (escala 0..126)</span></div>
+          <div class="env-grid">
+            <label>AA (Atk)<input id="envAA" type="number" min="-127" max="127" value="126" /></label>
+            <label>AD (Dec)<input id="envAD" type="number" min="-127" max="127" value="-6" /></label>
+            <label>AS (Sus)<input id="envAS" type="number" min="-127" max="0" value="-2" /></label>
+            <label>AR (Rel)<input id="envAR" type="number" min="-127" max="0" value="-10" /></label>
+            <label>ALA (Max)<input id="envALA" type="number" min="0" max="126" value="126" /></label>
+            <label>ALD (Dec)<input id="envALD" type="number" min="0" max="126" value="72" /></label>
+          </div>
+
+          <div class="section-title" style="margin-top:8px;margin-bottom:2px;"><span>Modulacion de Tono (3 secciones)</span></div>
+          <div class="env-grid">
+            <label>PI1<input id="envPI1" type="number" min="-128" max="127" value="0" /></label>
+            <label>PI2<input id="envPI2" type="number" min="-128" max="127" value="0" /></label>
+            <label>PI3<input id="envPI3" type="number" min="-128" max="127" value="0" /></label>
+            <label>PN1<input id="envPN1" type="number" min="0" max="255" value="0" /></label>
+            <label>PN2<input id="envPN2" type="number" min="0" max="255" value="0" /></label>
+            <label>PN3<input id="envPN3" type="number" min="0" max="255" value="0" /></label>
+          </div>
+
+          <div id="envBasicLine" class="env-preview-line">ENVELOPE 1,130,0,0,0,0,0,0,126,-6,-2,-10,126,72</div>
+        </div>
+      </div>
+
+      <!-- LEFT TAB 2: SCC WAVETABLE EDITOR -->
+      <div id="leftWave" class="tab-pane left-tab-pane">
+        <div class="section">
+          <div class="section-title">
+            <span>Wavetable Konami SCC (32 bytes)</span>
+            <button id="btnTestWave" class="primary">♪ Probar</button>
+          </div>
+
+          <div class="sub-row" style="margin-top:0;">
+            <select id="waveBankSel" style="width:100%;">
+              <option value="0">Banco 0 — SCC-1 (Canal 4 · &amp;9800)</option>
+              <option value="1">Banco 1 — SCC-2 (Canal 5 · &amp;9820)</option>
+              <option value="2">Banco 2 — SCC-3 (Canal 6 · &amp;9840)</option>
+              <option value="3">Banco 3 — SCC-4 y SCC-5 (Ch 7/8 · &amp;9860)</option>
+            </select>
+          </div>
+
+          <div style="margin-top:7px;">
+            <canvas id="waveCanvas" class="viz-canvas" width="268" height="140"></canvas>
+          </div>
+          <div id="waveInfo" style="margin-top:4px;font-family:var(--mono);font-size:10px;color:var(--scc);"></div>
+
+          <div class="sub-row">
+            <select id="wavePresetSel" style="flex:1;"></select>
+            <button id="btnApplyWave">Cargar</button>
+          </div>
+
+          <div class="sub-row">
+            <button id="btnSmoothWave">Suavizar</button>
+            <button id="btnInvertWave">Invertir</button>
+          </div>
+
+          <div style="margin-top:8px;font-size:11px;color:var(--muted);line-height:1.4;">
+            Dibuja directamente sobre las 32 barras (valores con signo <code>-128..127</code>). En MSX2 se cargan via <code>EXTBIO</code> (<code>D=151, E=1</code>) en <code>&amp;9800..&amp;987F</code>. Recuerda que SCC-4 y SCC-5 comparten el Banco 3 en el hardware Konami SCC.
+          </div>
+        </div>
+      </div>
+
+      <!-- LEFT TAB 3: KEYBOARD & NOISE SFX PADS -->
+      <div id="leftPads" class="tab-pane left-tab-pane">
+        <div class="section">
+          <div class="section-title"><span>Teclado de entrada (inserta en cursor)</span></div>
+          <div style="font-size:11px;color:var(--muted);">
+            Haz clic en una tecla o usa tu teclado PC (fila inferior <code>Z..M</code> y superior <code>Q..U</code>). El editor convierte automaticamente cada nota al <code>pitch</code> exacto del chip activo (AY o SCC).
+          </div>
+          <div id="pianoWrap" class="piano-wrap"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title"><span>Percusion y Ruido (Canal 0 / AY-C)</span></div>
+          <div style="font-size:11px;color:var(--muted);">
+            Inserta golpes de ruido <code>SOUND 0</code> en la pista 3 (<code>AY-C/N</code>), que comparte FIFO de 128 notas con el tono del Canal 3.
+          </div>
+          <div id="noisePads" class="sfx-grid"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER STAGE: 8-CHANNEL TRACKER -->
+    <section class="tracker-stage">
+      <!-- Pattern bar -->
+      <div class="tracker-bar">
+        <div class="topbar-group">
+          <select id="patSelect"></select>
+          <button id="btnAddPat" title="Nuevo patron">+ Patron</button>
+          <button id="btnDupPat" title="Duplicar patron actual">Duplicar</button>
+          <button id="btnDelPat" class="danger" title="Eliminar patron">✕</button>
+          <label style="font-size:11px;color:var(--muted);">Filas:
+            <select id="patRowsSel">
+              <option value="16">16</option>
+              <option value="32" selected>32</option>
+              <option value="48">48</option>
+              <option value="64">64</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="topbar-group">
+          <label style="font-size:11px;color:var(--muted);">Oct:
+            <select id="octSel">
+              <option value="2">2 (Bajo SCC)</option>
+              <option value="3">3 (Grave)</option>
+              <option value="4" selected>4 (Media)</option>
+              <option value="5">5 (Aguda AY)</option>
+            </select>
+          </label>
+          <label style="font-size:11px;color:var(--muted);">Paso:
+            <select id="stepSel">
+              <option value="0">0</option>
+              <option value="1" selected>1</option>
+              <option value="2">2</option>
+              <option value="4">4</option>
+            </select>
+          </label>
+          <select id="ampModeSel" title="Tipo de amplitud al introducir notas">
+            <option value="env" selected>Envelope</option>
+            <option value="vol">Vol. fijo</option>
+          </select>
+          <label id="activeEnvWrap" style="font-size:11px;color:var(--muted);">E:<input id="activeEnvSel" type="number" min="1" max="64" value="1" style="width:46px;" /></label>
+          <label id="activeVolWrap" style="font-size:11px;color:var(--muted);display:none;">V:<input id="activeVolSel" type="number" min="-15" max="-1" value="-15" style="width:48px;" /></label>
+          <button id="btnNoteOff" title="Insertar silencio / corte (tecla =)">OFF</button>
+          <button id="btnClearCell" title="Borrar celda (Supr)">Borrar</button>
+          <button id="btnClearTrack" title="Limpiar pista completa">Limpiar Pista</button>
+        </div>
+      </div>
+
+      <!-- Song order bar -->
+      <div class="order-bar">
+        <span>Orden cancion (IDs patron):</span>
+        <input id="songOrderInput" type="text" value="0,0,1,0" style="width:180px;font-family:var(--mono);" />
+        <span style="margin-left:auto;">Doble clic en celda: entrada manual de nota/pitch/ruido (<code>A4</code>, <code>173</code>, <code>N12</code>, <code>OFF</code>)</span>
+      </div>
+
+      <!-- 8-Track Grid -->
+      <div class="tracker-scroll">
+        <table class="tracker-table">
+          <thead id="trackerHead"></thead>
+          <tbody id="trackerBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- RIGHT SIDEBAR: FIFO METER & BBC BASIC EXPORTER -->
+    <aside class="sidebar-right">
+      <div class="section" style="padding:7px 10px;">
+        <div class="section-title" style="margin-bottom:0;">
+          <span>Exportador BBC BASIC (SOUND.LIB)</span>
+        </div>
+      </div>
+
+      <div id="fifoGrid" class="fifo-grid"></div>
+
+      <div class="code-controls">
+        <div class="sub-row" style="margin-top:0;">
+          <label style="flex:1;">Formato:
+            <select id="expFormat" style="flex:1;">
+              <option value="direct" selected>BBC BASIC Directo (ENVELOPE + SOUND)</option>
+              <option value="data">Compacto DATA + Lector FIFO</option>
+              <option value="sfx">Solo Efecto SFX (Envelope actual)</option>
+            </select>
+          </label>
+        </div>
+        <div class="sub-row" style="margin-top:0;">
+          <label>Alcance:
+            <select id="expScope">
+              <option value="pattern" selected>Patron actual</option>
+              <option value="song">Cancion completa</option>
+            </select>
+          </label>
+          <label>Linea:<input id="expStartLine" type="number" value="1000" style="width:56px;" /></label>
+          <label>Paso:<input id="expStep" type="number" value="10" style="width:44px;" /></label>
+        </div>
+        <div class="sub-row" style="margin-top:0;">
+          <label>PROC:<input id="expProcName" type="text" value="PROC_musica" style="width:108px;" /></label>
+          <label><input id="expNumbered" type="checkbox" checked /> Numerado</label>
+          <label><input id="expWrapProc" type="checkbox" checked /> DEF PROC</label>
+        </div>
+        <div class="sub-row" style="margin-top:0;">
+          <label><input id="expIncTempo" type="checkbox" checked /> Tempo (Ch15)</label>
+          <label><input id="expIncEnvs" type="checkbox" checked /> Envelopes</label>
+          <label><input id="expIncWaves" type="checkbox" checked /> Ondas SCC</label>
+          <label><input id="expUseFlush" type="checkbox" checked /> FLUSH (&amp;10)</label>
+        </div>
+      </div>
+
+      <textarea id="codeArea" class="code-area" spellcheck="false" readonly></textarea>
+
+      <div class="code-footer">
+        <span id="exportStats" class="stat-pill">0 lineas</span>
+        <div class="topbar-group">
+          <button id="btnCopyCode" class="primary">Copiar</button>
+          <button id="btnDownloadTxt" title="Descargar codigo listo para *EXEC en MSX-DOS 2">.TXT</button>
+        </div>
+      </div>
+    </aside>
+
+  </main>
+
+  <!-- STATUS BAR -->
+  <footer class="statusbar">
+    <span id="statusCell">Fila <strong>00</strong> | <strong>AY-A</strong></span>
+    <span class="hint-text">Teclado: Z..M / Q..U = notas | = = OFF | Supr = borrar | Espacio = Play/Stop | Flechas = mover</span>
+  </footer>
+
+  <script>
+/* ============================================================================
+ * MSX2 BBC BASIC Sound Engine (SOUND.LIB v0002h — AY-3-8910 + Konami SCC)
+ * - Exact pitch formulas from soundbios.asm:
+ *     AY  (Ch 1..3): period = max(32, 600 - 2 * min(pitch, 250)), Hz = 111860.78 / period
+ *     SCC (Ch 4..8): div    = max(64, 1000 - 3 * min(pitch, 250)), Hz = 111860.78 / (div + 1)
+ *     Noise (Ch 0) : R#6 = pitch & 31 (0 = metallic hi-hat .. 31 = deep rumble), shares FIFO #2
+ * - Exact 50 Hz ISR simulation: TEMPO_DIV, dur*2 + (dur>>1), 128-slot FIFO/ch,
+ *   full 14-byte BBC BASIC ENVELOPE (1..64): ADSR (0..126 >> 3) + 3-section pitch mod.
+ * - Real-time Web Audio API synthesizer + BBC BASIC / DATA / SFX code exporter.
+ * ============================================================================ */
+
+(function (global) {
+  'use strict';
+
+  const BASE_CLK = 111860.78125; // MSX PSG 1.7897725 MHz / 16 == SCC 3.579545 MHz / 32
+  const NOTE_NAMES = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
+
+  // AY-3-8910 4-bit logarithmic DAC curve (0..15)
+  const AY_VOL_LUT = [
+    0.000, 0.014, 0.021, 0.031, 0.046, 0.068, 0.098, 0.142,
+    0.205, 0.292, 0.405, 0.540, 0.680, 0.805, 0.910, 1.000,
+  ];
+
+  // 8 physical tracker channels matching SOUND.LIB internal FIFO slots 0..7
+  const TRACKS = [
+    { idx: 0, bbcCh: 1, chip: 'ay',  label: 'AY-A',   sub: 'Ch 1',     bank: -1, cls: 'ch-hdr-ay',    canNoise: false },
+    { idx: 1, bbcCh: 2, chip: 'ay',  label: 'AY-B',   sub: 'Ch 2',     bank: -1, cls: 'ch-hdr-ay',    canNoise: false },
+    { idx: 2, bbcCh: 3, chip: 'ay',  label: 'AY-C/N', sub: 'Ch 3 / 0', bank: -1, cls: 'ch-hdr-noise', canNoise: true  },
+    { idx: 3, bbcCh: 4, chip: 'scc', label: 'SCC-1',  sub: 'Ch 4 B0',  bank: 0,  cls: 'ch-hdr-scc',   canNoise: false },
+    { idx: 4, bbcCh: 5, chip: 'scc', label: 'SCC-2',  sub: 'Ch 5 B1',  bank: 1,  cls: 'ch-hdr-scc',   canNoise: false },
+    { idx: 5, bbcCh: 6, chip: 'scc', label: 'SCC-3',  sub: 'Ch 6 B2',  bank: 2,  cls: 'ch-hdr-scc',   canNoise: false },
+    { idx: 6, bbcCh: 7, chip: 'scc', label: 'SCC-4',  sub: 'Ch 7 B3',  bank: 3,  cls: 'ch-hdr-scc',   canNoise: false },
+    { idx: 7, bbcCh: 8, chip: 'scc', label: 'SCC-5',  sub: 'Ch 8 B3',  bank: 3,  cls: 'ch-hdr-scc',   canNoise: false },
+  ];
+
+  // ==========================================================================
+  // Pitch & Frequency Math (100% faithful to soundbios.asm)
+  // ==========================================================================
+  function ayPitchToHz(pitch) {
+    const p = Math.max(0, Math.min(250, pitch | 0));
+    const per = Math.max(32, 600 - p * 2);
+    return BASE_CLK / per;
+  }
+
+  function sccPitchToHz(pitch) {
+    const p = Math.max(0, Math.min(250, pitch | 0));
+    const div = Math.max(64, 1000 - p * 3);
+    return BASE_CLK / (div + 1);
+  }
+
+  function chipPitchToHz(pitch, chip) {
+    return chip === 'scc' ? sccPitchToHz(pitch) : ayPitchToHz(pitch);
+  }
+
+  function midiToHz(midi) {
+    return 440.0 * Math.pow(2, (midi - 69) / 12);
+  }
+
+  function midiToName(midi) {
+    const oct = Math.floor(midi / 12) - 1;
+    return NOTE_NAMES[((midi % 12) + 12) % 12] + oct;
+  }
+
+  function midiToChipPitch(midi, chip) {
+    const target = midiToHz(midi);
+    let bestP = 0, bestErr = 1e9;
+    for (let p = 0; p <= 250; p++) {
+      const hz = chipPitchToHz(p, chip);
+      const cents = Math.abs(1200 * Math.log2(hz / target));
+      if (cents < bestErr) { bestErr = cents; bestP = p; }
+    }
+    return { pitch: bestP, hz: chipPitchToHz(bestP, chip), cents: bestErr };
+  }
+
+  function chipPitchToMidi(pitch, chip) {
+    const hz = chipPitchToHz(pitch, chip);
+    return Math.round(69 + 12 * Math.log2(hz / 440));
+  }
+
+  function durToTicks(dur) {
+    if (dur <= 0) return dur === -1 ? 65535 : 0;
+    const t = dur * 2 + (dur >> 1);
+    return t > 0 ? t : 1;
+  }
+
+  function calcBpm(tempoDiv, rowDur) {
+    // 4 rows per beat (standard 16th-note tracker feel)
+    const ticksPerRow = durToTicks(rowDur) * Math.max(1, tempoDiv);
+    const secPerBeat = (ticksPerRow * 4) / 50.0;
+    return secPerBeat > 0 ? Math.round(60 / secPerBeat) : 120;
+  }
+
+  // ==========================================================================
+  // Default SCC Wavetable (32 signed bytes: 16x +60, 16x -60 as in INIT_ALL_SCC_WAVES)
+  // ==========================================================================
+  function makeDefaultSccWave() {
+    const w = new Array(32);
+    for (let i = 0; i < 16; i++) w[i] = 60;
+    for (let i = 16; i < 32; i++) w[i] = -60;
+    return w;
+  }
+
+  const WAVE_PRESETS = {
+    square_def: { name: 'Cuadrada SCC (defecto +/-60)', gen: makeDefaultSccWave },
+    square: {
+      name: 'Cuadrada plena (+/-100)',
+      gen: () => Array.from({ length: 32 }, (_, i) => (i < 16 ? 100 : -100)),
+    },
+    pulse25: {
+      name: 'Pulso 25% (Chiptune lead)',
+      gen: () => Array.from({ length: 32 }, (_, i) => (i < 8 ? 110 : -75)),
+    },
+    pulse12: {
+      name: 'Pulso 12.5% (Arpegio brillante)',
+      gen: () => Array.from({ length: 32 }, (_, i) => (i < 4 ? 120 : -50)),
+    },
+    saw: {
+      name: 'Diente de sierra (Bajo synth)',
+      gen: () => Array.from({ length: 32 }, (_, i) => Math.round(115 - (i * 230) / 31)),
+    },
+    triangle: {
+      name: 'Triangular (Flauta / Bajo suave)',
+      gen: () => Array.from({ length: 32 }, (_, i) => {
+        if (i < 8) return Math.round((i * 112) / 8);
+        if (i < 24) return Math.round(112 - ((i - 8) * 224) / 16);
+        return Math.round(-112 + ((i - 24) * 112) / 8);
+      }),
+    },
+    sine: {
+      name: 'Senoidal pura (Campana / Sub)',
+      gen: () => Array.from({ length: 32 }, (_, i) => Math.round(110 * Math.sin((2 * Math.PI * i) / 32))),
+    },
+    organ: {
+      name: 'Organo armonico (1+2+3)',
+      gen: () => Array.from({ length: 32 }, (_, i) => {
+        const t = (2 * Math.PI * i) / 32;
+        return Math.max(-127, Math.min(127, Math.round(62 * Math.sin(t) + 38 * Math.sin(2 * t) + 24 * Math.sin(3 * t))));
+      }),
+    },
+    fmbass: {
+      name: 'Bajo FM metalico',
+      gen: () => Array.from({ length: 32 }, (_, i) => {
+        const t = (2 * Math.PI * i) / 32;
+        return Math.max(-127, Math.min(127, Math.round(108 * Math.sin(t + 1.4 * Math.sin(2 * t)))));
+      }),
+    },
+    strings: {
+      name: 'Cuerda / Pad calido',
+      gen: () => Array.from({ length: 32 }, (_, i) => {
+        const t = (2 * Math.PI * i) / 32;
+        return Math.max(-127, Math.min(127, Math.round(70 * Math.sin(t) + 35 * Math.sin(2 * t + 0.5) - 18 * Math.sin(4 * t))));
+      }),
+    },
+  };
+
+  function isWaveModified(wave) {
+    const def = makeDefaultSccWave();
+    for (let i = 0; i < 32; i++) if ((wave[i] | 0) !== def[i]) return true;
+    return false;
+  }
+
+  // ==========================================================================
+  // Envelopes (1..64) & Presets
+  // Params: { n, t, noRepeat, pi1, pi2, pi3, pn1, pn2, pn3, aa, ad, as, ar, ala, ald, name }
+  // ==========================================================================
+  const ENVELOPE_PRESETS = {
+    piano:     { name: 'Piano / Clave',      t: 2, noRepeat: true,  pi1: 0,  pi2: 0,  pi3: 0, pn1: 0,  pn2: 0,  pn3: 0, aa: 126, ad: -6,  as: -2, ar: -10, ala: 126, ald: 72 },
+    pluck:     { name: 'Punteo / Arpa',      t: 1, noRepeat: true,  pi1: 0,  pi2: 0,  pi3: 0, pn1: 0,  pn2: 0,  pn3: 0, aa: 126, ad: -14, as: -4, ar: -14, ala: 126, ald: 40 },
+    vibrato:   { name: 'Lead Vibrato',       t: 3, noRepeat: false, pi1: 1,  pi2: -1, pi3: 0, pn1: 2,  pn2: 2,  pn3: 0, aa: 42,  ad: -4,  as: 0,  ar: -12, ala: 126, ald: 104 },
+    pad:       { name: 'Pad / Cuerda suave', t: 4, noRepeat: true,  pi1: 0,  pi2: 0,  pi3: 0, pn1: 0,  pn2: 0,  pn3: 0, aa: 16,  ad: -2,  as: 0,  ar: -6,  ala: 112, ald: 96 },
+    bass:      { name: 'Bajo Punchy',        t: 2, noRepeat: true,  pi1: 0,  pi2: 0,  pi3: 0, pn1: 0,  pn2: 0,  pn3: 0, aa: 126, ad: -10, as: -1, ar: -16, ala: 126, ald: 88 },
+    snare:     { name: 'Caja / Snare (Ch0)', t: 1, noRepeat: true,  pi1: 1,  pi2: 0,  pi3: 0, pn1: 6,  pn2: 0,  pn3: 0, aa: 126, ad: -22, as: -10,ar: -24, ala: 126, ald: 28 },
+    hihat:     { name: 'Hi-Hat corto (Ch0)', t: 1, noRepeat: true,  pi1: 0,  pi2: 0,  pi3: 0, pn1: 0,  pn2: 0,  pn3: 0, aa: 126, ad: -42, as: -20,ar: -40, ala: 112, ald: 0 },
+    kick:      { name: 'Bombo Pitch-Drop',   t: 1, noRepeat: true,  pi1: -12,pi2: -6, pi3: 0, pn1: 3,  pn2: 3,  pn3: 0, aa: 126, ad: -18, as: -8, ar: -20, ala: 126, ald: 32 },
+    laser:     { name: 'Laser / Disparo',    t: 1, noRepeat: true,  pi1: -10,pi2: -6, pi3: 0, pn1: 10, pn2: 8,  pn3: 0, aa: 126, ad: -8,  as: -6, ar: -16, ala: 126, ald: 64 },
+    explosion: { name: 'Explosion (Ch0)',    t: 3, noRepeat: true,  pi1: 1,  pi2: 0,  pi3: 0, pn1: 10, pn2: 0,  pn3: 0, aa: 126, ad: -6,  as: -4, ar: -6,  ala: 126, ald: 80 },
+    coin:      { name: 'Moneda / Rubi',      t: 2, noRepeat: true,  pi1: 24, pi2: 0,  pi3: 0, pn1: 2,  pn2: 0,  pn3: 0, aa: 126, ad: -8,  as: -2, ar: -10, ala: 126, ald: 96 },
+    siren:     { name: 'Sirena / Alarma',    t: 2, noRepeat: false, pi1: 6,  pi2: -6, pi3: 0, pn1: 8,  pn2: 8,  pn3: 0, aa: 126, ad: 0,   as: 0,  ar: -12, ala: 120, ald: 120 },
+  };
+
+  function makeEnv(n, presetKey) {
+    const p = ENVELOPE_PRESETS[presetKey] || ENVELOPE_PRESETS.piano;
+    return Object.assign({ n }, p);
+  }
+
+  function makeDefaultEnvelopes() {
+    const envs = {};
+    envs[1] = makeEnv(1, 'piano');
+    envs[2] = makeEnv(2, 'vibrato');
+    envs[3] = makeEnv(3, 'bass');
+    envs[4] = makeEnv(4, 'pluck');
+    envs[5] = makeEnv(5, 'pad');
+    envs[6] = makeEnv(6, 'snare');
+    envs[7] = makeEnv(7, 'hihat');
+    envs[8] = makeEnv(8, 'explosion');
+    envs[9] = makeEnv(9, 'laser');
+    envs[10] = makeEnv(10, 'coin');
+    envs[11] = makeEnv(11, 'kick');
+    envs[12] = makeEnv(12, 'siren');
+    return envs;
+  }
+
+  function envToBasicLine(env) {
+    const tByte = (Math.max(1, Math.min(127, env.t | 0))) | (env.noRepeat ? 128 : 0);
+    return `ENVELOPE ${env.n},${tByte},${env.pi1},${env.pi2},${env.pi3},${env.pn1},${env.pn2},${env.pn3},${env.aa},${env.ad},${env.as},${env.ar},${env.ala},${env.ald}`;
+  }
+
+  // Exact replica of ENV_STEP_AMP_TARGET in soundbios.asm
+  function stepAmpTarget(curAmp, delta, target) {
+    if (delta >= 0) {
+      let a = curAmp + delta;
+      if (a >= target) return { amp: target, hit: true };
+      if (a >= 127) return { amp: 126, hit: true };
+      return { amp: a, hit: false };
+    } else {
+      let a = curAmp + delta;
+      if (a < 0) a = 0;
+      if (a <= target) return { amp: target, hit: true };
+      return { amp: a, hit: false };
+    }
+  }
+
+  // Simulate an envelope for visualization (returns arrays of amp0..15 & pitchOffset over 50Hz ticks)
+  function simulateEnvelopeCurve(env, noteTicks, totalTicks) {
+    const stepReload = Math.max(1, ((env.t & 0x7F) + 1) >> 1);
+    let stepCnt = 1;
+    let phase = 0; // 0=Atk, 1=Dec, 2=Sus, 3=Rel
+    let amp = 0;
+    let pSec = -1; // -1 = FFh
+    let pCnt = 0;
+    let pOff = 0;
+    let muted = false;
+
+    const amps = [];
+    const pitches = [];
+
+    for (let tick = 0; tick < totalTicks; tick++) {
+      if (tick === noteTicks && phase < 3) {
+        if (amp > 0) phase = 3;
+        else muted = true;
+      }
+      if (!muted) {
+        stepCnt--;
+        if (stepCnt <= 0) {
+          stepCnt = stepReload;
+          // A) ADSR
+          if (phase === 0) {
+            if (env.aa === 0) { phase = 1; }
+            else {
+              const r = stepAmpTarget(amp, env.aa, Math.min(126, env.ala));
+              amp = r.amp;
+              if (r.hit) phase = 1;
+            }
+          }
+          if (phase === 1 && stepCnt === stepReload && env.aa === 0) {
+            // Fallthrough on AA == 0
+          }
+          if (phase === 1) {
+            if (env.ad === 0) { phase = 2; }
+            else {
+              const r = stepAmpTarget(amp, env.ad, Math.min(126, env.ald));
+              amp = r.amp;
+              if (r.hit) phase = 2;
+            }
+          } else if (phase === 2) {
+            if (env.as !== 0) {
+              const tgt = env.as < 0 ? 0 : 126;
+              amp = stepAmpTarget(amp, env.as, tgt).amp;
+            }
+          } else if (phase === 3) {
+            if (env.ar >= 0) {
+              amp = 0; muted = true;
+            } else {
+              amp = stepAmpTarget(amp, env.ar, 0).amp;
+              if (amp === 0) muted = true;
+            }
+          }
+
+          // B) Pitch mod (3 sections)
+          if (!muted && pSec !== 3) {
+            if (pSec === -1) { pSec = 0; pCnt = env.pn1; }
+            let jumps = 3;
+            while (pCnt <= 0 && jumps > 0) {
+              jumps--;
+              pSec++;
+              if (pSec === 1) pCnt = env.pn2;
+              else if (pSec === 2) pCnt = env.pn3;
+              else {
+                if (env.noRepeat) { pSec = 3; break; }
+                pSec = 0; pCnt = env.pn1;
+              }
+            }
+            if (pSec < 3 && pCnt > 0) {
+              pCnt--;
+              const pi = pSec === 0 ? env.pi1 : (pSec === 1 ? env.pi2 : env.pi3);
+              pOff += pi;
+            } else {
+              pSec = 3;
+            }
+          }
+        }
+      }
+      amps.push(muted ? 0 : (amp >> 3));
+      pitches.push(pOff);
+    }
+    return { amps, pitches };
+  }
+
+  // ==========================================================================
+  // Real-Time Web Audio API Synthesizer emulating SOUND.LIB v0002h at 50 Hz
+  // ==========================================================================
+  class MsxSoundSynth {
+    constructor() {
+      this.ctx = null;
+      this.masterGain = null;
+      this.noiseBuf = null;
+      this.voices = [];
+      this.sccWaves = [makeDefaultSccWave(), makeDefaultSccWave(), makeDefaultSccWave(), makeDefaultSccWave()];
+      this.sccPeriodic = [null, null, null, null];
+      this.envelopes = {};
+      this.tempoDiv = 1;
+      this.tempoCnt = 1;
+      this.muted = new Array(8).fill(false);
+      this.solo = -1;
+      this.tickTimer = null;
+      this.chState = Array.from({ length: 8 }, () => this._emptyCh());
+    }
+
+    _emptyCh() {
+      return {
+        dur: 0,
+        vol: 0,
+        envId: 0,
+        envStep: 0,
+        envIdx: 0,
+        envAmp: 0,
+        pitch: 100,
+        isNoise: false,
+        pSec: 0xFF,
+        pCnt: 0,
+        fifo: [],
+      };
+    }
+
+    ensureAudio() {
+      if (this.ctx) {
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = 0.24;
+      this.masterGain.connect(this.ctx.destination);
+
+      // Generate authentic 17-bit AY-3-8910 LFSR noise buffer
+      const len = 32768;
+      this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = this.noiseBuf.getChannelData(0);
+      let lfsr = 1;
+      for (let i = 0; i < len; i++) {
+        const bit = ((lfsr & 1) ^ ((lfsr >> 3) & 1)) & 1;
+        lfsr = (lfsr >> 1) | (bit << 16);
+        data[i] = (lfsr & 1) ? 0.85 : -0.85;
+      }
+
+      this._rebuildAllPeriodicWaves();
+
+      // Create 8 permanent hardware voices
+      this.voices = [];
+      for (let i = 0; i < 8; i++) {
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0;
+        gain.connect(this.masterGain);
+
+        const osc = this.ctx.createOscillator();
+        if (i < 3) {
+          osc.type = 'square';
+        } else {
+          const bank = TRACKS[i].bank;
+          if (this.sccPeriodic[bank]) osc.setPeriodicWave(this.sccPeriodic[bank]);
+          else osc.type = 'square';
+        }
+        osc.frequency.value = 220;
+        osc.connect(gain);
+        osc.start();
+
+        let noiseSrc = null, noiseGain = null, noiseFilter = null;
+        if (i === 2) {
+          // AY Channel C shares noise generator (R#6)
+          noiseFilter = this.ctx.createBiquadFilter();
+          noiseFilter.type = 'bandpass';
+          noiseFilter.Q.value = 0.7;
+          noiseFilter.frequency.value = 2000;
+
+          noiseGain = this.ctx.createGain();
+          noiseGain.gain.value = 0;
+
+          noiseSrc = this.ctx.createBufferSource();
+          noiseSrc.buffer = this.noiseBuf;
+          noiseSrc.loop = true;
+          noiseSrc.connect(noiseFilter);
+          noiseFilter.connect(noiseGain);
+          noiseGain.connect(this.masterGain);
+          noiseSrc.start();
+        }
+        this.voices.push({ osc, gain, noiseSrc, noiseGain, noiseFilter });
+      }
+
+      if (!this.tickTimer) {
+        this.tickTimer = setInterval(() => this._tick50Hz(), 20);
+      }
+    }
+
+    _buildPeriodicWave(wave32) {
+      if (!this.ctx) return null;
+      // 32-sample DFT -> 16 harmonics
+      const N = 32;
+      const real = new Float32Array(17);
+      const imag = new Float32Array(17);
+      for (let k = 1; k <= 16; k++) {
+        let re = 0, im = 0;
+        for (let n = 0; n < N; n++) {
+          const s = (wave32[n] || 0) / 128.0;
+          const ang = (2 * Math.PI * k * n) / N;
+          re += s * Math.cos(ang);
+          im -= s * Math.sin(ang);
+        }
+        real[k] = (2 * re) / N;
+        imag[k] = (2 * im) / N;
+      }
+      return this.ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+    }
+
+    _rebuildAllPeriodicWaves() {
+      if (!this.ctx) return;
+      for (let b = 0; b < 4; b++) {
+        this.sccPeriodic[b] = this._buildPeriodicWave(this.sccWaves[b]);
+      }
+    }
+
+    setSccWave(bank, wave32) {
+      this.sccWaves[bank] = wave32.slice(0, 32);
+      if (this.ctx) {
+        this.sccPeriodic[bank] = this._buildPeriodicWave(this.sccWaves[bank]);
+        for (let i = 3; i < 8; i++) {
+          if (TRACKS[i].bank === bank && this.voices[i] && this.sccPeriodic[bank]) {
+            this.voices[i].osc.setPeriodicWave(this.sccPeriodic[bank]);
+          }
+        }
+      }
+    }
+
+    setEnvelopes(envs) {
+      this.envelopes = envs;
+    }
+
+    setTempo(div) {
+      this.tempoDiv = Math.max(1, Math.min(255, div | 0));
+      this.tempoCnt = this.tempoDiv;
+    }
+
+    setMuteSolo(mutedArr, soloIdx) {
+      this.muted = mutedArr.slice();
+      this.solo = soloIdx;
+      for (let i = 0; i < 8; i++) {
+        this._applyHwVol(i, this.chState[i].vol);
+      }
+    }
+
+    _isTrackAudible(ch) {
+      if (this.solo >= 0) return ch === this.solo;
+      return !this.muted[ch];
+    }
+
+    _applyHwVol(ch, vol0_15) {
+      if (!this.ctx || !this.voices[ch]) return;
+      const now = this.ctx.currentTime;
+      const v = this._isTrackAudible(ch) ? AY_VOL_LUT[Math.max(0, Math.min(15, vol0_15 | 0))] : 0;
+      const st = this.chState[ch];
+      const voice = this.voices[ch];
+      if (ch === 2) {
+        if (st.isNoise) {
+          voice.gain.gain.setTargetAtTime(0, now, 0.002);
+          voice.noiseGain.gain.setTargetAtTime(v * 0.9, now, 0.002);
+        } else {
+          voice.noiseGain.gain.setTargetAtTime(0, now, 0.002);
+          voice.gain.gain.setTargetAtTime(v * 0.85, now, 0.002);
+        }
+      } else {
+        voice.gain.gain.setTargetAtTime(v * (ch < 3 ? 0.85 : 0.9), now, 0.002);
+      }
+    }
+
+    _applyHwPitch(ch, pitch) {
+      if (!this.ctx || !this.voices[ch]) return;
+      const now = this.ctx.currentTime;
+      const st = this.chState[ch];
+      const voice = this.voices[ch];
+      if (ch === 2 && st.isNoise) {
+        const nReg = Math.max(1, pitch & 31);
+        // Map R#6 (1..31) to realistic AY LFSR playback rate & brightness
+        const rate = Math.max(0.08, Math.min(4.0, 4.5 / (nReg + 0.6)));
+        voice.noiseSrc.playbackRate.setTargetAtTime(rate, now, 0.003);
+        const cf = Math.max(180, Math.min(9500, 12000 / (nReg + 0.8)));
+        voice.noiseFilter.frequency.setTargetAtTime(cf, now, 0.003);
+      } else {
+        const hz = chipPitchToHz(pitch, ch < 3 ? 'ay' : 'scc');
+        voice.osc.frequency.setTargetAtTime(hz, now, 0.002);
+      }
+    }
+
+    // BBC BASIC SOUND command entry point (exact soundbios.asm semantics)
+    sound(bbcCh, amp, pitch, dur) {
+      this.ensureAudio();
+      const chLow = bbcCh & 0x0F;
+      if (chLow === 15) {
+        if (amp > 0) this.setTempo(amp);
+        return;
+      }
+      const flush = (bbcCh & 0x10) !== 0;
+      const isNoise = (chLow === 0);
+      const slot = isNoise ? 2 : (chLow - 1);
+      if (slot < 0 || slot >= 8) return;
+
+      const cmd = { bbcCh, amp, pitch: pitch & 0xFF, dur, isNoise };
+      const st = this.chState[slot];
+      if (flush) {
+        st.fifo = [];
+        this._playNow(slot, cmd);
+      } else if (st.dur === 0) {
+        this._playNow(slot, cmd);
+      } else if (st.fifo.length < 128) {
+        st.fifo.push(cmd);
+      }
+    }
+
+    _playNow(slot, cmd) {
+      const st = this.chState[slot];
+      st.isNoise = cmd.isNoise;
+      st.pitch = cmd.pitch & 0xFF;
+      st.envStep = 1;
+      st.envIdx = 0;
+      st.envAmp = 0;
+      st.pCnt = 0;
+      st.pSec = 0xFF;
+
+      if (cmd.amp < 0) {
+        st.vol = Math.min(15, -cmd.amp);
+        st.envId = 0;
+      } else if (cmd.amp === 0) {
+        st.vol = 0;
+        st.envId = 0;
+      } else if (cmd.amp <= 64 && this.envelopes[cmd.amp]) {
+        st.vol = 0;
+        st.envId = cmd.amp;
+      } else {
+        st.vol = 15;
+        st.envId = 0;
+      }
+
+      if (cmd.dur === 0) {
+        st.vol = 0;
+        st.dur = 0;
+        st.envId = 0;
+      } else {
+        st.dur = durToTicks(cmd.dur);
+      }
+
+      this._applyHwPitch(slot, st.pitch);
+      this._applyHwVol(slot, st.vol);
+    }
+
+    stopAll() {
+      for (let i = 0; i < 8; i++) {
+        this.chState[i] = this._emptyCh();
+        this._applyHwVol(i, 0);
+      }
+    }
+
+    _muteChan(i) {
+      const st = this.chState[i];
+      st.vol = 0;
+      st.envId = 0;
+      st.envStep = 0;
+      st.envIdx = 0;
+      st.envAmp = 0;
+      this._applyHwVol(i, 0);
+    }
+
+    _tick50Hz() {
+      this.tempoCnt--;
+      let doDur = false;
+      if (this.tempoCnt <= 0) {
+        this.tempoCnt = Math.max(1, this.tempoDiv);
+        doDur = true;
+      }
+
+      for (let i = 0; i < 8; i++) {
+        const st = this.chState[i];
+        let runEnv = false;
+
+        if (st.dur > 0) {
+          if (doDur) {
+            if (st.dur < 65535) st.dur--;
+            if (st.dur === 0) {
+              if (st.fifo.length > 0) {
+                this._playNow(i, st.fifo.shift());
+                continue;
+              }
+              if (st.envId > 0 && st.envAmp > 0) {
+                st.envIdx = 3; // Release
+                runEnv = true;
+              } else {
+                this._muteChan(i);
+                continue;
+              }
+            } else {
+              runEnv = true;
+            }
+          } else {
+            runEnv = true;
+          }
+        } else if (st.envIdx === 3) {
+          runEnv = true;
+        }
+
+        if (runEnv && st.envId > 0) {
+          const env = this.envelopes[st.envId];
+          if (!env) continue;
+          st.envStep--;
+          if (st.envStep > 0) continue;
+          st.envStep = Math.max(1, ((env.t & 0x7F) + 1) >> 1);
+
+          // A) ADSR
+          let phase = st.envIdx;
+          if (phase === 0) {
+            if (env.aa === 0) { phase = 1; st.envIdx = 1; }
+            else {
+              const r = stepAmpTarget(st.envAmp, env.aa, Math.min(126, env.ala));
+              st.envAmp = r.amp;
+              if (r.hit) st.envIdx = 1;
+            }
+          }
+          if (phase === 1) {
+            if (env.ad === 0) { phase = 2; st.envIdx = 2; }
+            else {
+              const r = stepAmpTarget(st.envAmp, env.ad, Math.min(126, env.ald));
+              st.envAmp = r.amp;
+              if (r.hit) st.envIdx = 2;
+            }
+          } else if (phase === 2) {
+            if (env.as !== 0) {
+              const tgt = env.as < 0 ? 0 : 126;
+              st.envAmp = stepAmpTarget(st.envAmp, env.as, tgt).amp;
+            }
+          } else if (phase === 3) {
+            if (env.ar >= 0) { this._muteChan(i); continue; }
+            st.envAmp = stepAmpTarget(st.envAmp, env.ar, 0).amp;
+            if (st.envAmp === 0) { this._muteChan(i); continue; }
+          }
+
+          const hwVol = st.envAmp >> 3;
+          if (hwVol !== st.vol) {
+            st.vol = hwVol;
+            this._applyHwVol(i, hwVol);
+          }
+
+          // B) 3-section Pitch Modulation
+          if (st.pSec !== 3) {
+            if (st.pSec === 0xFF) { st.pSec = 0; st.pCnt = env.pn1; }
+            let jumps = 3;
+            while (st.pCnt <= 0 && jumps > 0) {
+              jumps--;
+              st.pSec++;
+              if (st.pSec === 1) st.pCnt = env.pn2;
+              else if (st.pSec === 2) st.pCnt = env.pn3;
+              else {
+                if (env.noRepeat) { st.pSec = 3; break; }
+                st.pSec = 0; st.pCnt = env.pn1;
+              }
+            }
+            if (st.pSec < 3 && st.pCnt > 0) {
+              st.pCnt--;
+              const pi = st.pSec === 0 ? env.pi1 : (st.pSec === 1 ? env.pi2 : env.pi3);
+              if (pi !== 0) {
+                st.pitch = (st.pitch + pi) & 0xFF;
+                this._applyHwPitch(i, st.pitch);
+              }
+            } else {
+              st.pSec = 3;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // ==========================================================================
+  // Pattern Compilation -> SOUND.LIB Event Streams & BBC BASIC Export
+  // ==========================================================================
+  function createEmptyPattern(rows, name) {
+    return {
+      name: name || 'Patron',
+      rows: rows || 32,
+      grid: Array.from({ length: rows || 32 }, () => Array.from({ length: 8 }, () => null)),
+    };
+  }
+
+  // Flatten pattern(s) into per-channel SOUND events { ch, amp, pitch, dur }
+  // Merges holds & consecutive rests cleanly (max chunk = 254 per SOUND command)
+  function compileTracks(state, scope) {
+    const patIds = scope === 'song' ? state.songOrder : [state.curPattern];
+    const rowDur = state.rowDur;
+    const perTrack = Array.from({ length: 8 }, () => []);
+    const usedEnvs = new Set();
+
+    // Flatten rows across requested pattern sequence
+    const flatRows = [];
+    for (const pid of patIds) {
+      const pat = state.patterns[pid];
+      if (!pat) continue;
+      for (let r = 0; r < pat.rows; r++) flatRows.push(pat.grid[r]);
+    }
+    const totalRows = flatRows.length;
+
+    const pushChunked = (arr, ch, amp, pitch, dur) => {
+      let rem = dur;
+      while (rem > 0) {
+        const d = Math.min(254, rem);
+        arr.push({ ch, amp, pitch, dur: d });
+        rem -= d;
+      }
+    };
+
+    for (let t = 0; t < 8; t++) {
+      const tr = TRACKS[t];
+      const events = [];
+      let r = 0;
+      let anyNote = false;
+      for (let k = 0; k < totalRows; k++) {
+        const c = flatRows[k][t];
+        if (c && c.kind !== 'off') { anyNote = true; break; }
+      }
+      if (!anyNote) continue;
+
+      while (r < totalRows) {
+        const cell = flatRows[r][t];
+        if (!cell || cell.kind === 'off') {
+          // Count consecutive empty / off rows -> single silence event
+          let span = 1;
+          while (r + span < totalRows && (!flatRows[r + span][t] || flatRows[r + span][t].kind === 'off')) {
+            span++;
+          }
+          // Skip trailing silence at very end of track
+          if (r + span < totalRows) {
+            pushChunked(events, tr.bbcCh, 0, 0, span * rowDur);
+          }
+          r += span;
+        } else {
+          // Note or noise event: extend duration across following empty rows until next note or OFF
+          let span = 1;
+          while (r + span < totalRows && !flatRows[r + span][t]) {
+            span++;
+          }
+          const ch = cell.kind === 'noise' ? 0 : tr.bbcCh;
+          const amp = cell.amp;
+          if (amp > 0) usedEnvs.add(amp);
+          pushChunked(events, ch, amp, cell.pitch & 0xFF, span * rowDur);
+          r += span;
+        }
+      }
+      perTrack[t] = events;
+    }
+
+    return { perTrack, usedEnvs, totalRows };
+  }
+
+  function formatBasicExport(state, opts) {
+    const startLine = Number(opts.startLine) || 1000;
+    const step = Number(opts.step) || 10;
+    const numbered = opts.numbered !== false;
+    const wrapProc = !!opts.wrapProc;
+    const procName = (opts.procName || 'PROC_musica').replace(/[^A-Za-z0-9_]/g, '') || 'PROC_musica';
+    const format = opts.format || 'direct';
+    const scope = opts.scope || 'pattern';
+    const useFlush = opts.useFlush !== false;
+    const incTempo = opts.includeTempo !== false;
+    const incEnvs = opts.includeEnvs !== false;
+    const incWaves = opts.includeWaves !== false;
+
+    const lines = [];
+    let ln = startLine;
+    const emit = (txt) => {
+      lines.push(numbered ? `${ln} ${txt}` : txt);
+      ln += step;
+    };
+
+    // Single SFX Export Mode
+    if (format === 'sfx') {
+      const env = state.envelopes[state.curEnv];
+      const ch = state.auditionNoise ? 0 : TRACKS[state.selTrack].bbcCh;
+      const flushCh = useFlush ? `&1${ch}` : String(ch);
+      const pitch = state.auditionNoise ? state.auditionNoisePitch : state.auditionPitch;
+      const dur = state.auditionDur || 12;
+      emit(`REM Efecto SFX para SOUND.LIB (${env ? env.name : 'Vol fijo'})`);
+      if (wrapProc) emit(`DEF ${procName}`);
+      if (env) emit(envToBasicLine(env));
+      emit(`SOUND ${flushCh}, ${env ? env.n : -15}, ${pitch}, ${dur}`);
+      if (wrapProc) emit('ENDPROC');
+      return { text: lines.join('\r\n'), counts: new Array(8).fill(0), maxFifo: 1 };
+    }
+
+    const { perTrack, usedEnvs, totalRows } = compileTracks(state, scope);
+    const counts = perTrack.map(ev => ev.length);
+    const maxFifo = Math.max(0, ...counts);
+
+    // Determine which SCC wave banks are used & modified
+    const activeBanks = new Set();
+    for (let t = 3; t < 8; t++) {
+      if (perTrack[t].length > 0 && isWaveModified(state.sccWaves[TRACKS[t].bank])) {
+        activeBanks.add(TRACKS[t].bank);
+      }
+    }
+
+    const bpm = calcBpm(state.tempoDiv, state.rowDur);
+    emit(`REM Musica MSX2 para SOUND.LIB (v2) - ${totalRows} filas (~${bpm} BPM, Tempo=${state.tempoDiv})`);
+    if (maxFifo > 128 && format === 'direct') {
+      emit(`REM AVISO: max ${maxFifo} notas/canal (>128 FIFO). Usa formato DATA o divide en patrones.`);
+    }
+
+    if (wrapProc) emit(`DEF ${procName}`);
+
+    // 1. Optional SCC Wavetable upload via EXTBIO (D=151, E=1, HL=&9800+bank*32, A=byte)
+    const waveDataStart = [];
+    if (incWaves && activeBanks.size > 0) {
+      emit('REM --- Cargar formas de onda SCC modificadas (EXTBIO D=151, E=1) ---');
+      for (const b of Array.from(activeBanks).sort()) {
+        const baseAddr = 0x9800 + b * 32;
+        const hexAddr = '&' + baseAddr.toString(16).toUpperCase();
+        const bytes = state.sccWaves[b].map(v => v & 0xFF);
+        waveDataStart.push({ bank: b, hexAddr, bytes });
+      }
+      if (format === 'direct') {
+        for (const wb of waveDataStart) {
+          emit(`REM Banco SCC ${wb.bank} (${wb.hexAddr})`);
+          emit(`LOCAL wi%, wa% : wa% = ${wb.hexAddr}`);
+          const s = wb.bytes.map(v => v.toString(16).toUpperCase().padStart(2, '0')).join('');
+          emit(`FOR wi% = 0 TO 31 : D% = 151 : E% = 1 : H% = (wa%+wi%) DIV 256 : L% = (wa%+wi%) AND 255 : A% = EVAL("&" + MID$("${s}", wi%*2+1, 2)) : CALL &FFCA : NEXT wi%`);
+        }
+      }
+    }
+
+    // 2. Tempo
+    if (incTempo) {
+      emit(`SOUND 15, ${state.tempoDiv}, 0, 0`);
+    }
+
+    // 3. Used ENVELOPEs
+    if (incEnvs && usedEnvs.size > 0) {
+      for (const id of Array.from(usedEnvs).sort((a, b) => a - b)) {
+        if (state.envelopes[id]) emit(envToBasicLine(state.envelopes[id]));
+      }
+    }
+
+    // 4A. Direct BBC BASIC SOUND statements
+    if (format === 'direct') {
+      for (let t = 0; t < 8; t++) {
+        const evs = perTrack[t];
+        if (evs.length === 0) continue;
+        const tr = TRACKS[t];
+        emit(`REM --- ${tr.label} (${tr.sub}, ${evs.length}/128 notas FIFO) ---`);
+        evs.forEach((ev, idx) => {
+          const chStr = (idx === 0 && useFlush) ? `&1${ev.ch}` : String(ev.ch);
+          emit(`SOUND ${chStr}, ${ev.amp}, ${ev.pitch}, ${ev.dur}`);
+        });
+      }
+      if (wrapProc) emit('ENDPROC');
+      return { text: lines.join('\r\n'), counts, maxFifo };
+    }
+
+    // 4B. Compact DATA + FIFO Player
+    if (incWaves && waveDataStart.length > 0) {
+      for (const wb of waveDataStart) {
+        const s = wb.bytes.map(v => v.toString(16).toUpperCase().padStart(2, '0')).join('');
+        emit(`REM Onda SCC Banco ${wb.bank}`);
+        emit(`FOR A% = 0 TO 31 : H% = (${wb.hexAddr}+A%) DIV 256 : L% = (${wb.hexAddr}+A%) AND 255 : D% = 151 : E% = 1 : F% = A% : A% = EVAL("&" + MID$("${s}", F%*2+1, 2)) : CALL &FFCA : A% = F% : NEXT A%`);
+      }
+    }
+
+    // Interleave note tuples by track so FIFO fills cleanly (or round-robin chunks if >128)
+    const tuples = [];
+    const maxLen = Math.max(0, ...perTrack.map(e => e.length));
+    for (let idx = 0; idx < maxLen; idx++) {
+      for (let t = 0; t < 8; t++) {
+        const ev = perTrack[t][idx];
+        if (!ev) continue;
+        const chVal = (idx === 0 && useFlush) ? (16 + ev.ch) : ev.ch;
+        tuples.push([chVal, ev.amp, ev.pitch, ev.dur]);
+      }
+    }
+
+    const restoreLine = ln + step * 5;
+    emit('LOCAL ch%, am%, pi%, du%');
+    emit(`RESTORE ${restoreLine}`);
+    emit('REPEAT');
+    emit('  READ ch%, am%, pi%, du% : IF ch% >= 0 THEN SOUND ch%, am%, pi%, du%');
+    emit('UNTIL ch% < 0');
+    emit(wrapProc ? 'ENDPROC' : 'END');
+
+    // Emit DATA lines (4 notes = 16 ints per line)
+    for (let i = 0; i < tuples.length; i += 4) {
+      const chunk = tuples.slice(i, i + 4).flat().join(',');
+      emit(`DATA ${chunk}`);
+    }
+    emit('DATA -1,0,0,0');
+
+    return { text: lines.join('\r\n'), counts, maxFifo };
+  }
+
+  // ==========================================================================
+  // Built-in Demos: 1) Adventure Theme ("Cripta MSX2"), 2) SFX Pack
+  // ==========================================================================
+  function createDemoAdventure() {
+    const envs = makeDefaultEnvelopes();
+    const waves = [
+      WAVE_PRESETS.saw.gen(),     // Bank 0 (SCC-1): warm saw bass
+      WAVE_PRESETS.pulse25.gen(), // Bank 1 (SCC-2): 25% pulse arpeggio
+      WAVE_PRESETS.strings.gen(), // Bank 2 (SCC-3): warm pad
+      WAVE_PRESETS.triangle.gen(),// Bank 3 (SCC-4/5): triangle counter-melody
+    ];
+
+    const p0 = createEmptyPattern(32, 'Tema A (Cripta)');
+    const p1 = createEmptyPattern(32, 'Tema B (Puente)');
+
+    const setNote = (pat, row, track, midi, amp) => {
+      const chip = TRACKS[track].chip;
+      const m = midiToChipPitch(midi, chip);
+      pat.grid[row][track] = { kind: 'note', midi, pitch: m.pitch, amp };
+    };
+    const setNoise = (pat, row, pitch, amp) => {
+      pat.grid[row][2] = { kind: 'noise', pitch, amp };
+    };
+    const setOff = (pat, row, track) => {
+      pat.grid[row][track] = { kind: 'off' };
+    };
+
+    // Pattern 0: A minor gothic adventure theme (32 rows, dur=4, tempo=1 -> 75/150 BPM feel)
+    // Track 0 (AY-A): Lead melody with Env 2 (Vibrato)
+    const mel0 = [
+      [0, 69], [4, 72], [6, 76], [8, 74], [12, 72], [14, 71],
+      [16, 69], [20, 67], [22, 69], [24, 71], [28, 64],
+    ];
+    mel0.forEach(([r, m]) => setNote(p0, r, 0, m, 2));
+
+    // Track 1 (AY-B): Pluck harmony with Env 4
+    const har0 = [
+      [0, 64], [8, 65], [16, 60], [24, 59], [28, 62],
+    ];
+    har0.forEach(([r, m]) => setNote(p0, r, 1, m, 4));
+
+    // Track 2 (AY-C / Noise): Percussion loop
+    for (let r = 0; r < 32; r += 2) {
+      if (r % 8 === 0) setNoise(p0, r, 26, 8);       // deep thump
+      else if (r % 8 === 4) setNoise(p0, r, 12, 6);  // snare
+      else setNoise(p0, r, 2, 7);                    // hi-hat
+    }
+
+    // Track 3 (SCC-1, Sawtooth): Bassline (A2, F3, C3, E3) with Env 3
+    const bass0 = [
+      [0, 45], [4, 45], [6, 48], [8, 53], [12, 53], [14, 52],
+      [16, 48], [20, 48], [22, 50], [24, 52], [28, 52], [30, 47],
+    ];
+    bass0.forEach(([r, m]) => setNote(p0, r, 3, m, 3));
+
+    // Track 4 (SCC-2, Pulse 25%): Atmospheric arpeggios with Env 4
+    const chords0 = [
+      [0,  [57, 60, 64, 60]], // Am
+      [8,  [53, 57, 60, 57]], // F
+      [16, [48, 52, 55, 52]], // C
+      [24, [52, 56, 59, 56]], // E
+    ];
+    chords0.forEach(([start, notes]) => {
+      for (let i = 0; i < 8; i++) {
+        setNote(p0, start + i, 4, notes[i % 4], 4);
+      }
+    });
+
+    // Pattern 1: Bridge (D minor -> G -> C -> E7)
+    const mel1 = [
+      [0, 74], [4, 77], [6, 76], [8, 74], [12, 71], [14, 74],
+      [16, 72], [20, 71], [22, 69], [24, 68], [28, 71], [30, 76],
+    ];
+    mel1.forEach(([r, m]) => setNote(p1, r, 0, m, 2));
+    [[0, 65], [8, 62], [16, 64], [24, 64]].forEach(([r, m]) => setNote(p1, r, 1, m, 5));
+    for (let r = 0; r < 32; r += 2) {
+      if (r % 8 === 0) setNoise(p1, r, 26, 8);
+      else if (r % 8 === 4) setNoise(p1, r, 12, 6);
+      else setNoise(p1, r, 2, 7);
+    }
+    [[0, 50], [4, 50], [8, 55], [12, 55], [16, 48], [20, 48], [24, 52], [28, 52]].forEach(([r, m]) => setNote(p1, r, 3, m, 3));
+    const chords1 = [
+      [0,  [50, 53, 57, 53]], // Dm
+      [8,  [55, 59, 62, 59]], // G
+      [16, [48, 52, 55, 52]], // C
+      [24, [52, 56, 59, 62]], // E7
+    ];
+    chords1.forEach(([start, notes]) => {
+      for (let i = 0; i < 8; i++) setNote(p1, start + i, 4, notes[i % 4], 4);
+    });
+    setOff(p1, 31, 0);
+
+    return {
+      tempoDiv: 1,
+      rowDur: 4,
+      envelopes: envs,
+      sccWaves: waves,
+      patterns: [p0, p1],
+      songOrder: [0, 0, 1, 0],
+    };
+  }
+
+  function createDemoSfx() {
+    const envs = makeDefaultEnvelopes();
+    const waves = [
+      WAVE_PRESETS.square_def.gen(),
+      WAVE_PRESETS.pulse25.gen(),
+      WAVE_PRESETS.saw.gen(),
+      WAVE_PRESETS.sine.gen(),
+    ];
+    const p0 = createEmptyPattern(32, 'Banco SFX');
+    // Laser on Ch1 (row 0)
+    p0.grid[0][0] = { kind: 'note', midi: 79, pitch: 222, amp: 9 };
+    p0.grid[4][0] = { kind: 'off' };
+    // Coin / Ruby on Ch1 (row 6)
+    p0.grid[6][0] = { kind: 'note', midi: 71, pitch: 185, amp: 10 };
+    p0.grid[10][0] = { kind: 'off' };
+    // Snare + Explosion on Ch0 (rows 12 & 16)
+    p0.grid[12][2] = { kind: 'noise', pitch: 12, amp: 6 };
+    p0.grid[16][2] = { kind: 'noise', pitch: 28, amp: 8 };
+    p0.grid[22][2] = { kind: 'off' };
+    // Siren alarm on Ch2 (row 24)
+    p0.grid[24][1] = { kind: 'note', midi: 69, pitch: 173, amp: 12 };
+    p0.grid[30][1] = { kind: 'off' };
+
+    return {
+      tempoDiv: 1,
+      rowDur: 4,
+      envelopes: envs,
+      sccWaves: waves,
+      patterns: [p0],
+      songOrder: [0],
+    };
+  }
+
+  global.MsxSound = {
+    BASE_CLK,
+    NOTE_NAMES,
+    TRACKS,
+    WAVE_PRESETS,
+    ENVELOPE_PRESETS,
+    ayPitchToHz,
+    sccPitchToHz,
+    chipPitchToHz,
+    midiToHz,
+    midiToName,
+    midiToChipPitch,
+    chipPitchToMidi,
+    durToTicks,
+    calcBpm,
+    makeDefaultSccWave,
+    isWaveModified,
+    makeEnv,
+    makeDefaultEnvelopes,
+    envToBasicLine,
+    simulateEnvelopeCurve,
+    MsxSoundSynth,
+    createEmptyPattern,
+    compileTracks,
+    formatBasicExport,
+    createDemoAdventure,
+    createDemoSfx,
+  };
+})(window);
+
+</script>
+  <script>
+/* ============================================================================
+ * MSX2 BBC BASIC Sound Studio — Tracker, Envelope & SCC Wavetable UI
+ * ============================================================================ */
+(function () {
+  'use strict';
+
+  const S = window.MsxSound;
+  const $ = (id) => document.getElementById(id);
+
+  // PC keyboard -> semitone offset (ProTracker / FastTracker layout)
+  const KEY_TO_SEMI = {
+    z: 0, s: 1, x: 2, d: 3, c: 4, v: 5, g: 6, b: 7, h: 8, n: 9, j: 10, m: 11,
+    q: 12, '2': 13, w: 14, '3': 15, e: 16, r: 17, '5': 18, t: 19, '6': 20, y: 21, '7': 22, u: 23,
+  };
+
+  const NOISE_PADS = [
+    { label: 'Hi-Hat (P=2)',  pitch: 2,  env: 7, dur: 3 },
+    { label: 'Rimshot (P=6)', pitch: 6,  env: 7, dur: 4 },
+    { label: 'Caja (P=12)',   pitch: 12, env: 6, dur: 8 },
+    { label: 'Disparo (P=16)',pitch: 16, env: 6, dur: 10 },
+    { label: 'Bombo (P=26)',  pitch: 26, env: 8, dur: 6 },
+    { label: 'Explosion (28)',pitch: 28, env: 8, dur: 22 },
+  ];
+
+  const state = {
+    tempoDiv: 1,
+    rowDur: 4,
+    envelopes: S.makeDefaultEnvelopes(),
+    sccWaves: [S.makeDefaultSccWave(), S.makeDefaultSccWave(), S.makeDefaultSccWave(), S.makeDefaultSccWave()],
+    patterns: [],
+    songOrder: [0],
+    curPattern: 0,
+
+    // Selection & entry controls
+    selRow: 0,
+    selTrack: 0,
+    octave: 4,
+    editStep: 1,
+    ampMode: 'env',      // 'env' or 'vol'
+    curEnv: 1,           // 1..64
+    curVol: -15,         // -15..-1
+    curWaveBank: 0,      // 0..3
+    auditionNoise: false,
+    auditionPitch: 173,
+    auditionNoisePitch: 12,
+    auditionDur: 10,
+
+    // Track mute/solo
+    muted: new Array(8).fill(false),
+    solo: -1,
+
+    // Playback state
+    playing: false,
+    playMode: 'pattern', // 'pattern' or 'song'
+    loopPlay: true,
+    playOrderIdx: 0,
+    playRow: 0,
+    playTimer: null,
+
+    // Undo / Redo
+    history: [],
+    redoStack: [],
+
+    // Export options
+    exportOpts: {
+      format: 'direct',
+      scope: 'pattern',
+      startLine: 1000,
+      step: 10,
+      numbered: true,
+      wrapProc: true,
+      procName: 'PROC_musica',
+      includeTempo: true,
+      includeEnvs: true,
+      includeWaves: true,
+      useFlush: true,
+    },
+  };
+
+  const synth = new S.MsxSoundSynth();
+
+  // ==========================================================================
+  // History (Undo / Redo)
+  // ==========================================================================
+  function snapshot() {
+    return JSON.stringify({
+      tempoDiv: state.tempoDiv,
+      rowDur: state.rowDur,
+      envelopes: state.envelopes,
+      sccWaves: state.sccWaves,
+      patterns: state.patterns,
+      songOrder: state.songOrder,
+      curPattern: state.curPattern,
+    });
+  }
+
+  function pushHistory() {
+    state.history.push(snapshot());
+    if (state.history.length > 50) state.history.shift();
+    state.redoStack = [];
+    updateHistoryBtns();
+  }
+
+  function restoreSnap(str) {
+    const o = JSON.parse(str);
+    state.tempoDiv = o.tempoDiv;
+    state.rowDur = o.rowDur;
+    state.envelopes = o.envelopes;
+    state.sccWaves = o.sccWaves;
+    state.patterns = o.patterns;
+    state.songOrder = o.songOrder;
+    state.curPattern = Math.min(o.curPattern, state.patterns.length - 1);
+    syncSynth();
+    syncAllUI();
+  }
+
+  function undo() {
+    if (!state.history.length) return;
+    state.redoStack.push(snapshot());
+    restoreSnap(state.history.pop());
+    updateHistoryBtns();
+  }
+
+  function redo() {
+    if (!state.redoStack.length) return;
+    state.history.push(snapshot());
+    restoreSnap(state.redoStack.pop());
+    updateHistoryBtns();
+  }
+
+  function updateHistoryBtns() {
+    $('btnUndo').disabled = state.history.length === 0;
+    $('btnRedo').disabled = state.redoStack.length === 0;
+  }
+
+  function syncSynth() {
+    synth.setEnvelopes(state.envelopes);
+    synth.setTempo(state.tempoDiv);
+    for (let b = 0; b < 4; b++) synth.setSccWave(b, state.sccWaves[b]);
+    synth.setMuteSolo(state.muted, state.solo);
+  }
+
+  function getCurAmp() {
+    return state.ampMode === 'env' ? state.curEnv : state.curVol;
+  }
+
+  function ensureEnvExists(n) {
+    if (!state.envelopes[n]) {
+      state.envelopes[n] = S.makeEnv(n, 'piano');
+      state.envelopes[n].name = 'Env ' + n;
+    }
+    return state.envelopes[n];
+  }
+
+  // ==========================================================================
+  // Playback Engine (Row-by-row driven at exact SOUND.LIB 50 Hz timing)
+  // ==========================================================================
+  function rowMs() {
+    const ticks = S.durToTicks(state.rowDur) * Math.max(1, state.tempoDiv);
+    return ticks * 20; // 50 Hz = 20 ms/tick
+  }
+
+  function stopPlayback() {
+    if (state.playTimer) clearTimeout(state.playTimer);
+    state.playTimer = null;
+    state.playing = false;
+    synth.stopAll();
+    $('btnPlayPat').classList.remove('active');
+    $('btnPlaySong').classList.remove('active');
+    highlightPlayRow(-1);
+  }
+
+  function highlightPlayRow(r) {
+    document.querySelectorAll('table.tracker-table tbody tr.playing-row').forEach(tr => tr.classList.remove('playing-row'));
+    if (r >= 0) {
+      const tr = $('trow_' + r);
+      if (tr) {
+        tr.classList.add('playing-row');
+        tr.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }
+
+  function triggerRow(pat, row) {
+    for (let t = 0; t < 8; t++) {
+      const cell = pat.grid[row][t];
+      if (!cell) continue;
+      const tr = S.TRACKS[t];
+      if (cell.kind === 'off') {
+        synth.sound(0x10 | tr.bbcCh, 0, 0, 0);
+      } else {
+        // Compute hold length in rows inside this pattern
+        let span = 1;
+        while (row + span < pat.rows && !pat.grid[row + span][t]) span++;
+        const dur = Math.min(254, span * state.rowDur);
+        const ch = cell.kind === 'noise' ? 0 : tr.bbcCh;
+        synth.sound(0x10 | ch, cell.amp, cell.pitch, dur);
+      }
+    }
+  }
+
+  function stepPlayback() {
+    if (!state.playing) return;
+    const patIdx = state.playMode === 'song'
+      ? (state.songOrder[state.playOrderIdx] ?? 0)
+      : state.curPattern;
+    const pat = state.patterns[patIdx];
+    if (!pat) { stopPlayback(); return; }
+
+    if (state.playMode === 'song' && patIdx !== state.curPattern) {
+      state.curPattern = patIdx;
+      renderPatternSelect();
+      renderTrackerGrid();
+    }
+
+    highlightPlayRow(state.playRow);
+    triggerRow(pat, state.playRow);
+
+    state.playRow++;
+    if (state.playRow >= pat.rows) {
+      state.playRow = 0;
+      if (state.playMode === 'song') {
+        state.playOrderIdx++;
+        if (state.playOrderIdx >= state.songOrder.length) {
+          if (state.loopPlay) state.playOrderIdx = 0;
+          else { stopPlayback(); return; }
+        }
+      } else if (!state.loopPlay) {
+        state.playTimer = setTimeout(stopPlayback, rowMs());
+        return;
+      }
+    }
+    state.playTimer = setTimeout(stepPlayback, rowMs());
+  }
+
+  function startPlayback(mode) {
+    stopPlayback();
+    syncSynth();
+    synth.ensureAudio();
+    state.playing = true;
+    state.playMode = mode;
+    state.playOrderIdx = 0;
+    state.playRow = 0;
+    if (mode === 'pattern') $('btnPlayPat').classList.add('active');
+    else $('btnPlaySong').classList.add('active');
+    stepPlayback();
+  }
+
+  // ==========================================================================
+  // Tracker Grid Rendering & Cell Editing
+  // ==========================================================================
+  function formatCellHtml(cell) {
+    if (!cell) return '<span class="c-empty">--- ···</span>';
+    if (cell.kind === 'off') return '<span class="c-off">=== OFF</span>';
+    const ampHtml = cell.amp > 0
+      ? `<span class="c-env">E${String(cell.amp).padStart(2, '0')}</span>`
+      : `<span class="c-amp">${String(cell.amp).padStart(3, ' ')}</span>`;
+    if (cell.kind === 'noise') {
+      return `<span class="c-noise">N${String(cell.pitch & 31).padStart(2, '0')}</span>${ampHtml}`;
+    }
+    const nm = cell.midi !== undefined ? S.midiToName(cell.midi) : ('P' + String(cell.pitch).padStart(3, '0'));
+    return `<span class="c-note">${nm}</span>${ampHtml}`;
+  }
+
+  function renderTrackerHeader() {
+    const thead = $('trackerHead');
+    let html = '<tr><th class="row-col">#</th>';
+    S.TRACKS.forEach((tr, i) => {
+      const mCls = state.muted[i] ? 'muted' : '';
+      const sCls = state.solo === i ? 'soloed' : '';
+      html += `<th>
+        <div class="${tr.cls}">${tr.label}</div>
+        <div style="font-size:9.5px;color:var(--muted);font-weight:400;">${tr.sub}</div>
+        <div class="ch-ctrl">
+          <button data-mute="${i}" class="${mCls}" title="Silenciar canal">M</button>
+          <button data-solo="${i}" class="${sCls}" title="Solo canal">S</button>
+        </div>
+      </th>`;
+    });
+    html += '</tr>';
+    thead.innerHTML = html;
+
+    thead.querySelectorAll('button[data-mute]').forEach(b => {
+      b.addEventListener('click', () => {
+        const idx = parseInt(b.dataset.mute, 10);
+        state.muted[idx] = !state.muted[idx];
+        synth.setMuteSolo(state.muted, state.solo);
+        renderTrackerHeader();
+      });
+    });
+    thead.querySelectorAll('button[data-solo]').forEach(b => {
+      b.addEventListener('click', () => {
+        const idx = parseInt(b.dataset.solo, 10);
+        state.solo = (state.solo === idx) ? -1 : idx;
+        synth.setMuteSolo(state.muted, state.solo);
+        renderTrackerHeader();
+      });
+    });
+  }
+
+  function renderTrackerGrid() {
+    const pat = state.patterns[state.curPattern];
+    if (!pat) return;
+    if (state.selRow >= pat.rows) state.selRow = pat.rows - 1;
+    const tbody = $('trackerBody');
+    let html = '';
+    for (let r = 0; r < pat.rows; r++) {
+      const beatCls = (r % 4 === 0) ? 'beat' : '';
+      html += `<tr id="trow_${r}" class="${beatCls}">`;
+      html += `<td class="row-num">${String(r).padStart(2, '0')}</td>`;
+      for (let t = 0; t < 8; t++) {
+        const sel = (r === state.selRow && t === state.selTrack) ? ' selected' : '';
+        html += `<td id="tc_${r}_${t}" data-r="${r}" data-t="${t}" class="${sel}">${formatCellHtml(pat.grid[r][t])}</td>`;
+      }
+      html += '</tr>';
+    }
+    tbody.innerHTML = html;
+
+    tbody.querySelectorAll('td[data-r]').forEach(td => {
+      td.addEventListener('mousedown', () => {
+        selectCell(parseInt(td.dataset.r, 10), parseInt(td.dataset.t, 10));
+      });
+      td.addEventListener('dblclick', () => {
+        const r = parseInt(td.dataset.r, 10);
+        const t = parseInt(td.dataset.t, 10);
+        selectCell(r, t);
+        const cur = pat.grid[r][t];
+        const tr = S.TRACKS[t];
+        const defVal = cur && cur.kind !== 'off' ? String(cur.pitch) : (tr.canNoise ? 'N12' : '173');
+        const ans = window.prompt(
+          `Editar ${tr.label} fila ${r}:\n- Pitch directo 0..250 (ej. 173)\n- Nota musical (ej. A4, C#5, F3)\n- Ruido en AY-C/N: N0..N31 (ej. N12)\n- OFF para silencio, vacio para borrar`,
+          defVal
+        );
+        if (ans === null) return;
+        applyPromptInput(r, t, ans.trim());
+      });
+    });
+    updateCellStatus();
+  }
+
+  function selectCell(r, t) {
+    const pat = state.patterns[state.curPattern];
+    if (!pat) return;
+    r = Math.max(0, Math.min(pat.rows - 1, r));
+    t = Math.max(0, Math.min(7, t));
+    const oldTd = $(`tc_${state.selRow}_${state.selTrack}`);
+    if (oldTd) oldTd.classList.remove('selected');
+    state.selRow = r;
+    state.selTrack = t;
+    const newTd = $(`tc_${r}_${t}`);
+    if (newTd) {
+      newTd.classList.add('selected');
+      newTd.scrollIntoView({ block: 'nearest' });
+    }
+    updateCellStatus();
+    // Auto-switch SCC wave bank preview when selecting an SCC track
+    if (S.TRACKS[t].bank >= 0 && state.curWaveBank !== S.TRACKS[t].bank) {
+      state.curWaveBank = S.TRACKS[t].bank;
+      $('waveBankSel').value = String(state.curWaveBank);
+      renderWaveCanvas();
+    }
+  }
+
+  function applyPromptInput(r, t, str) {
+    const pat = state.patterns[state.curPattern];
+    const tr = S.TRACKS[t];
+    if (!str) {
+      setCellData(r, t, null, false);
+      return;
+    }
+    if (/^off$/i.test(str) || str === '===') {
+      setCellData(r, t, { kind: 'off' }, false);
+      return;
+    }
+    let m;
+    if (tr.canNoise && (m = str.match(/^N(\d+)$/i))) {
+      const p = Math.max(0, Math.min(31, parseInt(m[1], 10)));
+      setCellData(r, t, { kind: 'noise', pitch: p, amp: getCurAmp() }, true);
+      return;
+    }
+    if ((m = str.match(/^([A-G])([#b]?)(-?)(\d)$/i))) {
+      const baseMap = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+      let semi = baseMap[m[1].toUpperCase()];
+      if (m[2] === '#') semi++;
+      else if (m[2] === 'b') semi--;
+      const oct = parseInt(m[4], 10);
+      const midi = (oct + 1) * 12 + semi;
+      const mapped = S.midiToChipPitch(midi, tr.chip);
+      setCellData(r, t, { kind: 'note', midi, pitch: mapped.pitch, amp: getCurAmp() }, true);
+      return;
+    }
+    const num = parseInt(str, 10);
+    if (!isNaN(num)) {
+      const p = Math.max(0, Math.min(255, num));
+      const midi = S.chipPitchToMidi(p, tr.chip);
+      setCellData(r, t, { kind: 'note', midi, pitch: p, amp: getCurAmp() }, true);
+    }
+  }
+
+  function setCellData(r, t, data, audition) {
+    const pat = state.patterns[state.curPattern];
+    if (!pat) return;
+    pushHistory();
+    pat.grid[r][t] = data;
+    const td = $(`tc_${r}_${t}`);
+    if (td) td.innerHTML = formatCellHtml(data);
+
+    if (audition && data && data.kind !== 'off') {
+      syncSynth();
+      const ch = data.kind === 'noise' ? 0 : S.TRACKS[t].bbcCh;
+      synth.sound(0x10 | ch, data.amp, data.pitch, Math.max(4, state.rowDur));
+      state.auditionNoise = data.kind === 'noise';
+      if (data.kind === 'noise') state.auditionNoisePitch = data.pitch;
+      else state.auditionPitch = data.pitch;
+    }
+    refreshExport();
+    updateCellStatus();
+  }
+
+  function enterMidiAtCursor(midi) {
+    const tr = S.TRACKS[state.selTrack];
+    const mapped = S.midiToChipPitch(midi, tr.chip);
+    setCellData(state.selRow, state.selTrack, {
+      kind: 'note',
+      midi,
+      pitch: mapped.pitch,
+      amp: getCurAmp(),
+    }, true);
+    const pat = state.patterns[state.curPattern];
+    selectCell((state.selRow + state.editStep) % pat.rows, state.selTrack);
+  }
+
+  function enterNoiseAtCursor(pitch, envOverride) {
+    const amp = envOverride !== undefined ? envOverride : getCurAmp();
+    // Always place noise on Track 2 (AY-C/N, Ch 0)
+    if (state.selTrack !== 2) selectCell(state.selRow, 2);
+    setCellData(state.selRow, 2, { kind: 'noise', pitch: pitch & 31, amp }, true);
+    const pat = state.patterns[state.curPattern];
+    selectCell((state.selRow + state.editStep) % pat.rows, 2);
+  }
+
+  function updateCellStatus() {
+    const pat = state.patterns[state.curPattern];
+    if (!pat) return;
+    const tr = S.TRACKS[state.selTrack];
+    const cell = pat.grid[state.selRow][state.selTrack];
+    let info = `Fila <strong>${String(state.selRow).padStart(2, '0')}</strong> | <strong>${tr.label}</strong> (${tr.sub})`;
+    if (cell && cell.kind === 'note') {
+      const hz = S.chipPitchToHz(cell.pitch, tr.chip).toFixed(1);
+      info += ` | Nota: <strong>${S.midiToName(cell.midi)}</strong> -> pitch=<strong>${cell.pitch}</strong> (${hz} Hz) | amp=<strong>${cell.amp}</strong>`;
+    } else if (cell && cell.kind === 'noise') {
+      info += ` | Ruido Ch0: pitch=<strong>${cell.pitch}</strong> | amp=<strong>${cell.amp}</strong>`;
+    } else if (cell && cell.kind === 'off') {
+      info += ' | <strong>Silencio (OFF)</strong>';
+    } else {
+      const range = tr.chip === 'scc' ? 'A2..A4 (111..446 Hz)' : 'F#3..C#6 (186..1119 Hz)';
+      info += ` | Rango ${tr.chip.toUpperCase()}: ${range}`;
+    }
+    $('statusCell').innerHTML = info;
+  }
+
+  // ==========================================================================
+  // Left Panel A: Envelope Editor & Live ADSR + Pitch Canvas
+  // ==========================================================================
+  function renderEnvelopeUI() {
+    const env = ensureEnvExists(state.curEnv);
+    $('envNumInput').value = state.curEnv;
+    $('envNameInput').value = env.name || ('Env ' + env.n);
+    $('envT').value = env.t;
+    $('envNoRepeat').checked = !!env.noRepeat;
+    $('envPI1').value = env.pi1; $('envPI2').value = env.pi2; $('envPI3').value = env.pi3;
+    $('envPN1').value = env.pn1; $('envPN2').value = env.pn2; $('envPN3').value = env.pn3;
+    $('envAA').value = env.aa; $('envAD').value = env.ad; $('envAS').value = env.as; $('envAR').value = env.ar;
+    $('envALA').value = env.ala; $('envALD').value = env.ald;
+    $('envBasicLine').textContent = S.envToBasicLine(env);
+    drawEnvelopeCanvas(env);
+  }
+
+  function drawEnvelopeCanvas(env) {
+    const c = $('envCanvas');
+    const ctx = c.getContext('2d');
+    const W = c.width, H = c.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#090d14';
+    ctx.fillRect(0, 0, W, H);
+
+    const noteTicks = 40;   // 0.8s note-on
+    const totalTicks = 75;  // 1.5s total (showing Release after tick 40)
+    const sim = S.simulateEnvelopeCurve(env, noteTicks, totalTicks);
+
+    // Grid & note-off marker
+    ctx.strokeStyle = '#1b2434';
+    ctx.lineWidth = 1;
+    for (let y = 1; y <= 3; y++) {
+      const py = Math.round((H * y) / 4) + 0.5;
+      ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(W, py); ctx.stroke();
+    }
+    const relX = Math.round((noteTicks / totalTicks) * W) + 0.5;
+    ctx.strokeStyle = 'rgba(246,173,85,0.45)';
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(relX, 0); ctx.lineTo(relX, H); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Draw Amplitude curve (0..15) in cyan/green
+    ctx.fillStyle = 'rgba(79, 209, 197, 0.16)';
+    ctx.strokeStyle = '#4fd1c5';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, H - 6);
+    for (let i = 0; i < totalTicks; i++) {
+      const x = (i / (totalTicks - 1)) * W;
+      const y = (H - 8) - (sim.amps[i] / 15) * (H - 20);
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(W, H - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = 0; i < totalTicks; i++) {
+      const x = (i / (totalTicks - 1)) * W;
+      const y = (H - 8) - (sim.amps[i] / 15) * (H - 20);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Draw Pitch offset curve (purple/amber) if any pitch mod active
+    const maxP = Math.max(12, ...sim.pitches.map(v => Math.abs(v)));
+    const hasPitch = sim.pitches.some(v => v !== 0);
+    if (hasPitch) {
+      ctx.strokeStyle = '#b794f4';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      const midY = H / 2;
+      for (let i = 0; i < totalTicks; i++) {
+        const x = (i / (totalTicks - 1)) * W;
+        const y = midY - (sim.pitches[i] / maxP) * (H * 0.38);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#8b9db8';
+    ctx.font = '10px monospace';
+    ctx.fillText('ADSR (0..15)', 5, 11);
+    ctx.fillStyle = '#f6ad55';
+    ctx.fillText('Rel', relX + 3, 11);
+    if (hasPitch) {
+      ctx.fillStyle = '#b794f4';
+      ctx.fillText('Pitch', W - 36, 11);
+    }
+  }
+
+  // ==========================================================================
+  // Left Panel B: 32-byte SCC Wavetable Editor (Banks 0..3)
+  // ==========================================================================
+  function renderWaveCanvas() {
+    const c = $('waveCanvas');
+    const ctx = c.getContext('2d');
+    const W = c.width, H = c.height;
+    const wave = state.sccWaves[state.curWaveBank];
+
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#090d14';
+    ctx.fillRect(0, 0, W, H);
+
+    // Center zero line
+    ctx.strokeStyle = '#2d3b52';
+    ctx.beginPath();
+    ctx.moveTo(0, H / 2 + 0.5); ctx.lineTo(W, H / 2 + 0.5);
+    ctx.stroke();
+
+    const barW = W / 32;
+    for (let i = 0; i < 32; i++) {
+      const val = wave[i]; // -128..127
+      const norm = val / 128;
+      const mid = H / 2;
+      const h = norm * (H / 2 - 4);
+      ctx.fillStyle = val >= 0 ? '#b794f4' : '#7f5af0';
+      if (h >= 0) ctx.fillRect(i * barW + 1, mid - h, barW - 2, Math.max(1, h));
+      else ctx.fillRect(i * barW + 1, mid, barW - 2, Math.max(1, -h));
+    }
+
+    const baseAddr = (0x9800 + state.curWaveBank * 32).toString(16).toUpperCase();
+    const modTxt = S.isWaveModified(wave) ? 'modificada' : 'por defecto';
+    $('waveInfo').textContent = `Banco ${state.curWaveBank} (&${baseAddr}..&${(0x981F + state.curWaveBank * 32).toString(16).toUpperCase()}) · ${modTxt}`;
+  }
+
+  function bindWaveCanvasEvents() {
+    const c = $('waveCanvas');
+    let drawing = false;
+    const paint = (e) => {
+      const rect = c.getBoundingClientRect();
+      const idx = Math.max(0, Math.min(31, Math.floor(((e.clientX - rect.left) / rect.width) * 32)));
+      const ny = 1 - ((e.clientY - rect.top) / rect.height) * 2; // +1 top .. -1 bottom
+      const val = Math.max(-128, Math.min(127, Math.round(ny * 127)));
+      state.sccWaves[state.curWaveBank][idx] = val;
+      synth.setSccWave(state.curWaveBank, state.sccWaves[state.curWaveBank]);
+      renderWaveCanvas();
+      refreshExport();
+    };
+    c.addEventListener('mousedown', (e) => { pushHistory(); drawing = true; paint(e); });
+    window.addEventListener('mousemove', (e) => { if (drawing) paint(e); });
+    window.addEventListener('mouseup', () => { drawing = false; });
+  }
+
+  // ==========================================================================
+  // Left Panel C: Audition Piano & Noise SFX Pads
+  // ==========================================================================
+  function buildPianoAndNoise() {
+    const pWrap = $('pianoWrap');
+    pWrap.innerHTML = '';
+    const notes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    const isBlack = (n) => [1, 3, 6, 8, 10].includes(n % 12);
+
+    notes.forEach(off => {
+      const k = document.createElement('div');
+      k.className = 'pkey' + (isBlack(off) ? ' black' : '');
+      const nm = S.NOTE_NAMES[off % 12].replace('-', '');
+      k.textContent = nm;
+      k.title = `Tocar e insertar ${nm}${state.octave + Math.floor(off / 12)} en la celda activa`;
+      k.addEventListener('click', () => {
+        const midi = (state.octave + 1) * 12 + off;
+        enterMidiAtCursor(midi);
+      });
+      pWrap.appendChild(k);
+    });
+
+    const nWrap = $('noisePads');
+    nWrap.innerHTML = '';
+    NOISE_PADS.forEach(np => {
+      const b = document.createElement('button');
+      b.textContent = np.label;
+      b.title = `SOUND 0, ${np.env}, ${np.pitch}, ${np.dur}`;
+      b.addEventListener('click', () => {
+        enterNoiseAtCursor(np.pitch, np.env);
+      });
+      nWrap.appendChild(b);
+    });
+  }
+
+  // ==========================================================================
+  // Pattern Select, Song Order & Export Panel
+  // ==========================================================================
+  function renderPatternSelect() {
+    const sel = $('patSelect');
+    sel.innerHTML = '';
+    state.patterns.forEach((p, i) => {
+      const o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = `P${String(i).padStart(2, '0')} — ${p.name} (${p.rows}f)`;
+      if (i === state.curPattern) o.selected = true;
+      sel.appendChild(o);
+    });
+    const pat = state.patterns[state.curPattern];
+    if (pat) $('patRowsSel').value = String(pat.rows);
+    $('songOrderInput').value = state.songOrder.join(',');
+  }
+
+  function refreshBpm() {
+    const bpm = S.calcBpm(state.tempoDiv, state.rowDur);
+    const ms = rowMs();
+    $('bpmPill').textContent = `~${bpm} BPM (${ms} ms/fila)`;
+  }
+
+  function refreshExport() {
+    const res = S.formatBasicExport(state, state.exportOpts);
+    $('codeArea').value = res.text;
+    const totalNotes = res.counts.reduce((a, b) => a + b, 0);
+    const linesCnt = res.text.split('\n').length;
+    $('exportStats').textContent = `${linesCnt} lineas | ${totalNotes} SOUNDs | Max FIFO: ${res.maxFifo}/128`;
+
+    const fg = $('fifoGrid');
+    fg.innerHTML = '';
+    S.TRACKS.forEach((tr, i) => {
+      const cnt = res.counts[i] || 0;
+      let cls = 'fifo-chip ok';
+      if (cnt > 128) cls = 'fifo-chip over';
+      else if (cnt > 96) cls = 'fifo-chip warn';
+      const div = document.createElement('div');
+      div.className = cls;
+      div.innerHTML = `${tr.label}: <strong>${cnt}</strong>/128`;
+      div.title = cnt > 128 ? 'Supera 128 slots FIFO de SOUND.LIB en un solo envio' : `Slots FIFO usados en ${tr.label}`;
+      fg.appendChild(div);
+    });
+  }
+
+  function syncAllUI() {
+    $('tempoInput').value = state.tempoDiv;
+    $('rowDurSel').value = String(state.rowDur);
+    $('ampModeSel').value = state.ampMode;
+    $('activeEnvSel').value = state.curEnv;
+    $('activeVolSel').value = state.curVol;
+    $('octSel').value = String(state.octave);
+    $('stepSel').value = String(state.editStep);
+    $('activeEnvWrap').style.display = state.ampMode === 'env' ? 'inline-flex' : 'none';
+    $('activeVolWrap').style.display = state.ampMode === 'vol' ? 'inline-flex' : 'none';
+    refreshBpm();
+    renderPatternSelect();
+    renderTrackerHeader();
+    renderTrackerGrid();
+    renderEnvelopeUI();
+    renderWaveCanvas();
+    refreshExport();
+    updateHistoryBtns();
+  }
+
+  // ==========================================================================
+  // Controls & Event Binding
+  // ==========================================================================
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+  }
+
+  function loadDemoObj(d) {
+    stopPlayback();
+    pushHistory();
+    state.tempoDiv = d.tempoDiv;
+    state.rowDur = d.rowDur;
+    state.envelopes = d.envelopes;
+    state.sccWaves = d.sccWaves;
+    state.patterns = d.patterns;
+    state.songOrder = d.songOrder;
+    state.curPattern = 0;
+    state.selRow = 0;
+    state.selTrack = 0;
+    syncSynth();
+    syncAllUI();
+  }
+
+  function bindControls() {
+    // Transport
+    $('btnPlayPat').addEventListener('click', () => startPlayback('pattern'));
+    $('btnPlaySong').addEventListener('click', () => startPlayback('song'));
+    $('btnStop').addEventListener('click', stopPlayback);
+    $('chkLoop').addEventListener('change', (e) => { state.loopPlay = e.target.checked; });
+    $('btnUndo').addEventListener('click', undo);
+    $('btnRedo').addEventListener('click', redo);
+
+    $('tempoInput').addEventListener('change', (e) => {
+      pushHistory();
+      state.tempoDiv = Math.max(1, Math.min(255, parseInt(e.target.value, 10) || 1));
+      synth.setTempo(state.tempoDiv);
+      refreshBpm();
+      refreshExport();
+    });
+    $('rowDurSel').addEventListener('change', (e) => {
+      pushHistory();
+      state.rowDur = Math.max(1, Math.min(40, parseInt(e.target.value, 10) || 4));
+      refreshBpm();
+      refreshExport();
+    });
+
+    // Demos & project files
+    $('btnDemoAdv').addEventListener('click', () => loadDemoObj(S.createDemoAdventure()));
+    $('btnDemoSfx').addEventListener('click', () => loadDemoObj(S.createDemoSfx()));
+    $('btnNewSong').addEventListener('click', () => {
+      if (!window.confirm('Crear proyecto vacio?')) return;
+      loadDemoObj({
+        tempoDiv: 1,
+        rowDur: 4,
+        envelopes: S.makeDefaultEnvelopes(),
+        sccWaves: [S.makeDefaultSccWave(), S.makeDefaultSccWave(), S.makeDefaultSccWave(), S.makeDefaultSccWave()],
+        patterns: [S.createEmptyPattern(32, 'Patron 0')],
+        songOrder: [0],
+      });
+    });
+
+    $('btnSaveJson').addEventListener('click', () => {
+      const payload = JSON.stringify({
+        version: 1,
+        tempoDiv: state.tempoDiv,
+        rowDur: state.rowDur,
+        envelopes: state.envelopes,
+        sccWaves: state.sccWaves,
+        patterns: state.patterns,
+        songOrder: state.songOrder,
+      }, null, 2);
+      downloadBlob(new Blob([payload], { type: 'application/json' }), 'musica-msx2.json');
+    });
+
+    $('jsonFile').addEventListener('change', (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const obj = JSON.parse(reader.result);
+          loadDemoObj(obj);
+        } catch (err) {
+          window.alert('JSON invalido: ' + err.message);
+        }
+      };
+      reader.readAsText(f);
+      e.target.value = '';
+    });
+
+    // Left panel tabs
+    document.querySelectorAll('.left-tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.left-tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.left-tab-pane').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        $(btn.dataset.tab).classList.add('active');
+      });
+    });
+
+    // Envelope presets & parameter inputs
+    const envPresetSel = $('envPresetSel');
+    Object.keys(S.ENVELOPE_PRESETS).forEach(k => {
+      const o = document.createElement('option');
+      o.value = k; o.textContent = S.ENVELOPE_PRESETS[k].name;
+      envPresetSel.appendChild(o);
+    });
+    $('btnApplyEnvPreset').addEventListener('click', () => {
+      pushHistory();
+      const k = envPresetSel.value;
+      state.envelopes[state.curEnv] = S.makeEnv(state.curEnv, k);
+      syncSynth();
+      renderEnvelopeUI();
+      refreshExport();
+    });
+
+    $('envNumInput').addEventListener('change', (e) => {
+      state.curEnv = Math.max(1, Math.min(64, parseInt(e.target.value, 10) || 1));
+      $('activeEnvSel').value = state.curEnv;
+      renderEnvelopeUI();
+      if (state.exportOpts.format === 'sfx') refreshExport();
+    });
+
+    const bindEnvField = (elId, key, min, max) => {
+      $(elId).addEventListener('change', (e) => {
+        pushHistory();
+        const env = ensureEnvExists(state.curEnv);
+        env[key] = Math.max(min, Math.min(max, parseInt(e.target.value, 10) || 0));
+        syncSynth();
+        renderEnvelopeUI();
+        refreshExport();
+      });
+    };
+    $('envNameInput').addEventListener('change', (e) => {
+      ensureEnvExists(state.curEnv).name = e.target.value || ('Env ' + state.curEnv);
+    });
+    bindEnvField('envT', 't', 1, 127);
+    $('envNoRepeat').addEventListener('change', (e) => {
+      pushHistory();
+      ensureEnvExists(state.curEnv).noRepeat = e.target.checked;
+      syncSynth(); renderEnvelopeUI(); refreshExport();
+    });
+    bindEnvField('envPI1', 'pi1', -128, 127);
+    bindEnvField('envPI2', 'pi2', -128, 127);
+    bindEnvField('envPI3', 'pi3', -128, 127);
+    bindEnvField('envPN1', 'pn1', 0, 255);
+    bindEnvField('envPN2', 'pn2', 0, 255);
+    bindEnvField('envPN3', 'pn3', 0, 255);
+    bindEnvField('envAA', 'aa', -127, 127);
+    bindEnvField('envAD', 'ad', -127, 127);
+    bindEnvField('envAS', 'as', -127, 0);
+    bindEnvField('envAR', 'ar', -127, 0);
+    bindEnvField('envALA', 'ala', 0, 126);
+    bindEnvField('envALD', 'ald', 0, 126);
+
+    $('btnTestEnv').addEventListener('click', () => {
+      syncSynth();
+      const tr = S.TRACKS[state.selTrack];
+      const isNoiseEnv = [6, 7, 8].includes(state.curEnv) || state.auditionNoise;
+      if (isNoiseEnv && tr.canNoise) {
+        synth.sound(0x10 | 0, state.curEnv, state.auditionNoisePitch, 14);
+      } else {
+        const m = S.midiToChipPitch(state.selTrack >= 3 ? 57 : 69, tr.chip);
+        synth.sound(0x10 | tr.bbcCh, state.curEnv, m.pitch, 16);
+      }
+    });
+
+    // SCC Wavetable controls
+    const wpSel = $('wavePresetSel');
+    Object.keys(S.WAVE_PRESETS).forEach(k => {
+      const o = document.createElement('option');
+      o.value = k; o.textContent = S.WAVE_PRESETS[k].name;
+      wpSel.appendChild(o);
+    });
+    $('waveBankSel').addEventListener('change', (e) => {
+      state.curWaveBank = parseInt(e.target.value, 10);
+      renderWaveCanvas();
+    });
+    $('btnApplyWave').addEventListener('click', () => {
+      const pr = S.WAVE_PRESETS[wpSel.value];
+      if (!pr) return;
+      pushHistory();
+      state.sccWaves[state.curWaveBank] = pr.gen();
+      synth.setSccWave(state.curWaveBank, state.sccWaves[state.curWaveBank]);
+      renderWaveCanvas();
+      refreshExport();
+    });
+    $('btnSmoothWave').addEventListener('click', () => {
+      pushHistory();
+      const w = state.sccWaves[state.curWaveBank];
+      const next = w.map((_, i) => Math.round((w[(i + 31) % 32] + w[i] * 2 + w[(i + 1) % 32]) / 4));
+      state.sccWaves[state.curWaveBank] = next;
+      synth.setSccWave(state.curWaveBank, next);
+      renderWaveCanvas(); refreshExport();
+    });
+    $('btnInvertWave').addEventListener('click', () => {
+      pushHistory();
+      const next = state.sccWaves[state.curWaveBank].map(v => Math.max(-128, Math.min(127, -v)));
+      state.sccWaves[state.curWaveBank] = next;
+      synth.setSccWave(state.curWaveBank, next);
+      renderWaveCanvas(); refreshExport();
+    });
+    $('btnTestWave').addEventListener('click', () => {
+      syncSynth();
+      const bbcCh = 4 + state.curWaveBank;
+      const m = S.midiToChipPitch(57, 'scc'); // A3
+      synth.sound(0x10 | bbcCh, getCurAmp(), m.pitch, 16);
+    });
+
+    // Tracker bar controls
+    $('patSelect').addEventListener('change', (e) => {
+      state.curPattern = parseInt(e.target.value, 10);
+      state.selRow = 0;
+      renderPatternSelect();
+      renderTrackerGrid();
+      refreshExport();
+    });
+    $('btnAddPat').addEventListener('click', () => {
+      pushHistory();
+      const idx = state.patterns.length;
+      state.patterns.push(S.createEmptyPattern(32, 'Patron ' + idx));
+      state.curPattern = idx;
+      state.songOrder.push(idx);
+      syncAllUI();
+    });
+    $('btnDupPat').addEventListener('click', () => {
+      pushHistory();
+      const copy = JSON.parse(JSON.stringify(state.patterns[state.curPattern]));
+      copy.name += ' (copia)';
+      state.patterns.push(copy);
+      state.curPattern = state.patterns.length - 1;
+      syncAllUI();
+    });
+    $('btnDelPat').addEventListener('click', () => {
+      if (state.patterns.length <= 1) return;
+      pushHistory();
+      state.patterns.splice(state.curPattern, 1);
+      state.songOrder = state.songOrder
+        .filter(i => i !== state.curPattern)
+        .map(i => (i > state.curPattern ? i - 1 : i));
+      if (state.songOrder.length === 0) state.songOrder = [0];
+      state.curPattern = Math.max(0, state.curPattern - 1);
+      syncAllUI();
+    });
+    $('patRowsSel').addEventListener('change', (e) => {
+      const nr = parseInt(e.target.value, 10);
+      const pat = state.patterns[state.curPattern];
+      if (!pat || pat.rows === nr) return;
+      pushHistory();
+      while (pat.grid.length < nr) pat.grid.push(Array.from({ length: 8 }, () => null));
+      if (pat.grid.length > nr) pat.grid.length = nr;
+      pat.rows = nr;
+      syncAllUI();
+    });
+    $('songOrderInput').addEventListener('change', (e) => {
+      const nums = e.target.value.split(/[\s,]+/)
+        .map(x => parseInt(x, 10))
+        .filter(x => !isNaN(x) && x >= 0 && x < state.patterns.length);
+      if (nums.length > 0) {
+        pushHistory();
+        state.songOrder = nums;
+        refreshExport();
+      }
+      e.target.value = state.songOrder.join(',');
+    });
+
+    // Entry bar controls
+    $('octSel').addEventListener('change', (e) => { state.octave = parseInt(e.target.value, 10); buildPianoAndNoise(); });
+    $('stepSel').addEventListener('change', (e) => { state.editStep = parseInt(e.target.value, 10); });
+    $('ampModeSel').addEventListener('change', (e) => {
+      state.ampMode = e.target.value;
+      $('activeEnvWrap').style.display = state.ampMode === 'env' ? 'inline-flex' : 'none';
+      $('activeVolWrap').style.display = state.ampMode === 'vol' ? 'inline-flex' : 'none';
+    });
+    $('activeEnvSel').addEventListener('change', (e) => {
+      state.curEnv = Math.max(1, Math.min(64, parseInt(e.target.value, 10) || 1));
+      renderEnvelopeUI();
+    });
+    $('activeVolSel').addEventListener('change', (e) => {
+      state.curVol = Math.max(-15, Math.min(-1, parseInt(e.target.value, 10) || -15));
+    });
+    $('btnNoteOff').addEventListener('click', () => {
+      const pat = state.patterns[state.curPattern];
+      setCellData(state.selRow, state.selTrack, { kind: 'off' }, false);
+      selectCell((state.selRow + state.editStep) % pat.rows, state.selTrack);
+    });
+    $('btnClearCell').addEventListener('click', () => {
+      setCellData(state.selRow, state.selTrack, null, false);
+    });
+    $('btnClearTrack').addEventListener('click', () => {
+      const pat = state.patterns[state.curPattern];
+      if (!window.confirm(`Limpiar toda la pista ${S.TRACKS[state.selTrack].label} en este patron?`)) return;
+      pushHistory();
+      for (let r = 0; r < pat.rows; r++) pat.grid[r][state.selTrack] = null;
+      renderTrackerGrid();
+      refreshExport();
+    });
+
+    // Export options
+    $('expFormat').addEventListener('change', (e) => { state.exportOpts.format = e.target.value; refreshExport(); });
+    $('expScope').addEventListener('change', (e) => { state.exportOpts.scope = e.target.value; refreshExport(); });
+    $('expStartLine').addEventListener('change', (e) => { state.exportOpts.startLine = parseInt(e.target.value, 10) || 1000; refreshExport(); });
+    $('expStep').addEventListener('change', (e) => { state.exportOpts.step = parseInt(e.target.value, 10) || 10; refreshExport(); });
+    $('expProcName').addEventListener('change', (e) => { state.exportOpts.procName = e.target.value || 'PROC_musica'; refreshExport(); });
+    $('expNumbered').addEventListener('change', (e) => { state.exportOpts.numbered = e.target.checked; refreshExport(); });
+    $('expWrapProc').addEventListener('change', (e) => { state.exportOpts.wrapProc = e.target.checked; refreshExport(); });
+    $('expIncTempo').addEventListener('change', (e) => { state.exportOpts.includeTempo = e.target.checked; refreshExport(); });
+    $('expIncEnvs').addEventListener('change', (e) => { state.exportOpts.includeEnvs = e.target.checked; refreshExport(); });
+    $('expIncWaves').addEventListener('change', (e) => { state.exportOpts.includeWaves = e.target.checked; refreshExport(); });
+    $('expUseFlush').addEventListener('change', (e) => { state.exportOpts.useFlush = e.target.checked; refreshExport(); });
+
+    $('btnCopyCode').addEventListener('click', () => {
+      const txt = $('codeArea').value;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(txt).then(() => {
+          $('btnCopyCode').textContent = 'Copiado!';
+          setTimeout(() => { $('btnCopyCode').textContent = 'Copiar'; }, 1200);
+        });
+      } else {
+        $('codeArea').select();
+        document.execCommand('copy');
+      }
+    });
+    $('btnDownloadTxt').addEventListener('click', () => {
+      const res = S.formatBasicExport(state, state.exportOpts);
+      downloadBlob(new Blob([res.text + '\r\n'], { type: 'text/plain' }), 'MUSICA.TXT');
+    });
+
+    // Keyboard navigation & ProTracker note entry
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+
+      const pat = state.patterns[state.curPattern];
+      if (!pat) return;
+
+      if (e.key === ' ') {
+        e.preventDefault();
+        if (state.playing) stopPlayback();
+        else startPlayback('pattern');
+        return;
+      }
+      if (e.key === 'ArrowDown')  { e.preventDefault(); selectCell((state.selRow + 1) % pat.rows, state.selTrack); return; }
+      if (e.key === 'ArrowUp')    { e.preventDefault(); selectCell((state.selRow - 1 + pat.rows) % pat.rows, state.selTrack); return; }
+      if (e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); selectCell(state.selRow, (state.selTrack + 1) % 8); return; }
+      if (e.key === 'ArrowLeft'  || (e.key === 'Tab' && e.shiftKey))  { e.preventDefault(); selectCell(state.selRow, (state.selTrack + 7) % 8); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        setCellData(state.selRow, state.selTrack, null, false);
+        return;
+      }
+      if (e.key === '=' || e.key === '1') {
+        e.preventDefault();
+        setCellData(state.selRow, state.selTrack, { kind: 'off' }, false);
+        selectCell((state.selRow + state.editStep) % pat.rows, state.selTrack);
+        return;
+      }
+
+      const lk = e.key.toLowerCase();
+      if (KEY_TO_SEMI[lk] !== undefined) {
+        e.preventDefault();
+        const midi = (state.octave + 1) * 12 + KEY_TO_SEMI[lk];
+        enterMidiAtCursor(midi);
+      }
+    });
+  }
+
+  // ==========================================================================
+  // Init
+  // ==========================================================================
+  function init() {
+    bindWaveCanvasEvents();
+    buildPianoAndNoise();
+    bindControls();
+    // Load rich adventure demo ready to play & export
+    const d = S.createDemoAdventure();
+    state.tempoDiv = d.tempoDiv;
+    state.rowDur = d.rowDur;
+    state.envelopes = d.envelopes;
+    state.sccWaves = d.sccWaves;
+    state.patterns = d.patterns;
+    state.songOrder = d.songOrder;
+    syncSynth();
+    syncAllUI();
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
+
+</script>
+</body>
+</html>

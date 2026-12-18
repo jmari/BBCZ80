@@ -1,0 +1,314 @@
+10 REM =============================================================
+20 REM WORLD.BBC v2.3 - Objetos, Contenedores, PNJs, Fisica, Save/Load
+30 REM =============================================================
+40 W_MAX% = 47 : W_CNT% = 0 : W_LAST% = -1 : W_SALA% = 1 : W_FLG% = 0
+50 W_CHK% = 0 : W_O2% = -1 : W_MSG$ = ""
+60 DIM W_NAM$(47), W_ALS$(47), W_LOC%(47), W_AFF%(47), W_STR%(47)
+70 DIM W_END% 0
+80 END
+100 REM --- Gestion de objetos ---
+110 DEF PROCwld_reset
+120 W_CNT% = 0 : W_LAST% = -1 : W_MSG$ = ""
+130 ENDPROC
+140 DEF PROCwld_addobj(i%, n$, a$, l%, f%, s%)
+150 IF i% >= 0 AND i% <= W_MAX% THEN
+160   W_NAM$(i%) = n$
+170   W_ALS$(i%) = "|" + FNpls_norm$(n$, 0) + "|" + FNpls_norm$(a$, 0) + "|"
+180   W_LOC%(i%) = l% : W_AFF%(i%) = f% : W_STR%(i%) = s%
+190   IF i% >= W_CNT% THEN W_CNT% = i% + 1
+200 ENDIF
+210 ENDPROC
+220 DEF PROCwld_setloc(i%, l%)
+230 IF i% >= 0 AND i% < W_CNT% THEN W_LOC%(i%) = l%
+240 ENDPROC
+250 DEF PROCwld_setaff(i%, f%)
+260 IF i% >= 0 AND i% < W_CNT% THEN W_AFF%(i%) = f%
+270 ENDPROC
+280 DEF PROCwld_setlast(i%)
+290 W_LAST% = i%
+300 ENDPROC
+310 DEF FNwld_count = W_CNT%
+320 DEF FNwld_max = W_MAX%
+330 DEF FNwld_getlast = W_LAST%
+340 DEF FNwld_o2 = W_O2%
+350 DEF FNwld_in(c%) = -(c% + 100)
+360 DEF FNwld_getloc(i%)
+370 IF i% < 0 OR i% >= W_CNT% THEN = -99
+380 = W_LOC%(i%)
+390 DEF FNwld_getaff(i%)
+400 IF i% < 0 OR i% >= W_CNT% THEN = 0
+410 = W_AFF%(i%)
+420 DEF FNwld_getstr(i%)
+430 IF i% < 0 OR i% >= W_CNT% THEN = 0
+440 = W_STR%(i%)
+450 DEF FNwld_name$(i%)
+460 IF i% < 0 OR i% >= W_CNT% THEN = ""
+470 = W_NAM$(i%)
+480 DEF FNwld_parent(i%)
+490 IF i% < 0 OR i% >= W_CNT% THEN = -1
+500 IF W_LOC%(i%) <= -100 THEN = -W_LOC%(i%) - 100
+510 = -1
+520 DEF FNwld_visible(i%, s%) = (FNwld_reach(i%, s%, -1) > 0)
+530 DEF FNwld_contents$(c%)
+540 LOCAL i%, k%, o$
+550 o$ = "" : k% = -(c% + 100)
+560 IF W_CNT% > 0 THEN
+570   FOR i% = 0 TO W_CNT% - 1
+580     IF W_LOC%(i%) = k% THEN o$ = o$ + " [" + W_NAM$(i%) + "]"
+590   NEXT i%
+600 ENDIF
+610 = o$
+620 DEF FNw_err(m$)
+630 W_MSG$ = m$
+640 = 3
+880 REM --- Alcance: 0=oculto, 1=alcanzable, 2=solo visible ---
+890 DEF FNwld_reach(i%, s%, a%)
+900 LOCAL c%, l%, p%, h%, b%, r%
+910 IF i% < 0 OR i% >= W_CNT% THEN = 0
+920 c% = i% : b% = FALSE : h% = 0 : r% = -1
+930 WHILE h% < 4 AND r% = -1
+940   l% = W_LOC%(c%)
+950   IF l% = s% OR l% = -1 THEN
+960     IF b% THEN
+970       r% = 2
+980     ELSE
+990       r% = 1
+1000     ENDIF
+1010   ELSE
+1020     IF l% > -100 THEN
+1030       r% = 0
+1040     ELSE
+1050       p% = -l% - 100
+1060       IF p% < 0 OR p% >= W_CNT% THEN
+1070         r% = 0
+1080       ELSE
+1090         IF (W_AFF%(p%) AND 8192) <> 0 THEN
+1100           IF a% <> p% THEN b% = TRUE
+1110         ELSE
+1120           IF (W_AFF%(p%) AND 2048) = 0 THEN
+1130             IF (W_AFF%(p%) AND 4096) <> 0 THEN
+1140               b% = TRUE
+1150             ELSE
+1160               r% = 0
+1170             ENDIF
+1180           ENDIF
+1190         ENDIF
+1200         c% = p%
+1210       ENDIF
+1220     ENDIF
+1230   ENDIF
+1240   h% = h% + 1
+1250 ENDWHILE
+1260 IF r% < 0 THEN r% = 0
+1270 = r%
+1290 REM --- Busqueda de PNJ, objeto y herramienta ---
+1300 DEF FNwld_findnpc(t$, s%, any%)
+1310 LOCAL i%, w$, k$, p%, r%
+1320 IF t$ = "" OR W_CNT% = 0 THEN = -1
+1330 w$ = t$ : p% = INSTR(w$, " ") : IF p% > 0 THEN w$ = LEFT$(w$, p% - 1)
+1340 k$ = w$ : IF LEN(k$) > 5 THEN k$ = LEFT$(k$, 5)
+1350 r% = -1 : i% = 0
+1360 WHILE i% < W_CNT% AND r% < 0
+1370   IF (W_AFF%(i%) AND 8192) <> 0 AND (any% OR W_LOC%(i%) = s%) THEN
+1380     IF INSTR(W_ALS$(i%), "|" + t$ + "|") > 0 OR INSTR(W_ALS$(i%), "|" + w$ + "|") > 0 OR INSTR(W_ALS$(i%), "|" + k$) > 0 THEN r% = i%
+1390   ENDIF
+1400   i% = i% + 1
+1410 ENDWHILE
+1420 = r%
+1440 DEF FNwld_findobj(t$, s%, pr%, a%)
+1450 LOCAL i%, b%, w$, k$, p%, al%, hit%
+1460 IF t$ = "" OR W_CNT% = 0 THEN = -1
+1470 IF a% < 0 THEN al% = -1 ELSE al% = -(a% + 100)
+1480 b% = -1 : hit% = -1 : w$ = t$
+1490 p% = INSTR(w$, " ") : IF p% > 0 THEN w$ = LEFT$(w$, p% - 1)
+1500 k$ = w$ : IF LEN(k$) > 5 THEN k$ = LEFT$(k$, 5)
+1510 i% = 0
+1520 WHILE i% < W_CNT% AND hit% < 0
+1530   IF FNwld_reach(i%, s%, a%) > 0 THEN
+1540     IF INSTR(W_ALS$(i%), "|" + t$ + "|") > 0 OR INSTR(W_ALS$(i%), "|" + w$ + "|") > 0 OR INSTR(W_ALS$(i%), "|" + k$) > 0 THEN
+1550       IF pr% AND W_LOC%(i%) = al% THEN hit% = i%
+1560       IF b% = -1 THEN b% = i%
+1570     ENDIF
+1580   ENDIF
+1590   i% = i% + 1
+1600 ENDWHILE
+1610 IF hit% >= 0 THEN = hit%
+1620 = b%
+1640 DEF FNw_ftool(fb%, al%)
+1650 LOCAL i%, b%, s%
+1660 IF W_CNT% = 0 THEN = -1
+1670 b% = -1 : s% = -1
+1680 FOR i% = 0 TO W_CNT% - 1
+1690   IF W_LOC%(i%) = al% AND (W_AFF%(i%) AND fb%) <> 0 THEN
+1700     IF W_STR%(i%) > s% THEN b% = i% : s% = W_STR%(i%)
+1710   ENDIF
+1720 NEXT i%
+1730 = b%
+1750 REM --- Bono contextual y filtro de affordances ---
+1760 DEF FNwld_bonus(id%, o1%, o2%, d%)
+1770 LOCAL b%, a1%, a2%
+1780 b% = 0 : a1% = 0 : a2% = 0
+1790 IF o1% >= 0 THEN a1% = W_AFF%(o1%)
+1800 IF o2% >= 0 THEN a2% = W_AFF%(o2%)
+1810 CASE id% OF
+1820   WHEN 0: IF (a1% AND 1) <> 0 THEN b% = 2
+1830   WHEN 3: IF (a1% AND 2) <> 0 AND (a1% AND 8) = 0 THEN b% = 2
+1840   WHEN 4: IF (a1% AND 8) <> 0 OR (a2% AND 16) <> 0 THEN b% = 3
+1850   WHEN 5: IF (a1% AND 64) <> 0 OR (a2% AND 32) <> 0 THEN b% = 3
+1860   WHEN 6: IF (a1% AND 128) <> 0 OR (a2% AND 256) <> 0 THEN b% = 3
+1870   WHEN 7: IF (a2% AND 1024) <> 0 OR (a1% AND 512) <> 0 THEN b% = 2
+1880   WHEN 9: IF (a1% AND 8192) <> 0 OR (a2% AND 8192) <> 0 THEN b% = 3
+1890   WHEN 10: IF d% >= 0 THEN b% = 4
+1900   WHEN 14: IF (a2% AND 8192) <> 0 THEN b% = 3
+1910 ENDCASE
+1920 = b%
+1940 DEF FNwld_match(id%, i%, s%, a%, sr%)
+1950 LOCAL f%, al%, r%, ok%
+1960 IF a% < 0 THEN al% = -1 ELSE al% = -(a% + 100)
+1970 f% = W_AFF%(i%) : r% = FNwld_reach(i%, s%, a%) : ok% = FALSE
+1980 CASE id% OF
+1990   WHEN 0:
+2000     IF sr% < 0 THEN
+2010       ok% = (W_LOC%(i%) = sr% AND (f% AND 1) <> 0)
+2020     ELSE
+2030       ok% = (r% = 1 AND W_LOC%(i%) <> al% AND (f% AND 1) <> 0 AND (f% AND 8192) = 0)
+2040     ENDIF
+2050   WHEN 1, 7, 14: ok% = (W_LOC%(i%) = al%)
+2060   WHEN 2: ok% = (r% > 0)
+2070   WHEN 3: ok% = (r% = 1 AND (f% AND 2) <> 0 AND (f% AND 2048) = 0)
+2080   WHEN 4: ok% = (r% = 1 AND (f% AND 12) <> 0)
+2090   WHEN 5: ok% = (r% = 1 AND (f% AND 64) <> 0)
+2100   WHEN 6: ok% = (r% = 1 AND (f% AND 128) <> 0)
+2110 ENDCASE
+2120 = ok%
+2140 REM --- Validacion fisica y mensajes causales ---
+2150 DEF FNw_tool(tb%, al%, o1%, m$)
+2160 LOCAL t%
+2170 IF W_O2% < 0 THEN
+2180   t% = FNw_ftool(tb%, al%)
+2190   IF t% >= 0 THEN W_O2% = t%
+2200 ENDIF
+2210 IF W_O2% < 0 THEN = FNw_err(m$ + " " + W_NAM$(o1%) + ".")
+2220 IF W_LOC%(W_O2%) <> al% THEN = FNw_err("Primero coge " + W_NAM$(W_O2%) + ".")
+2230 IF (W_AFF%(W_O2%) AND tb%) = 0 THEN = FNw_err(W_NAM$(W_O2%) + " no sirve para eso.")
+2240 = 0
+2260 DEF FNwld_validate(id%, o1%, o2%, np%, s%)
+2270 LOCAL a1%, a2%, al%, p%, r%
+2280 W_O2% = o2% : W_MSG$ = ""
+2290 IF np% < 0 THEN al% = -1 ELSE al% = -(np% + 100)
+2300 IF o1% >= 0 THEN a1% = W_AFF%(o1%) ELSE a1% = 0
+2310 IF o2% >= 0 THEN a2% = W_AFF%(o2%) ELSE a2% = 0
+2320 IF o1% >= 0 AND id% <> 2 AND id% <> 9 THEN
+2330   IF FNwld_reach(o1%, s%, np%) = 2 THEN
+2340     p% = FNwld_parent(o1%)
+2350     IF p% >= 0 AND (W_AFF%(p%) AND 8192) <> 0 THEN = FNw_err(W_NAM$(p%) + " no dejara que le quites " + W_NAM$(o1%) + ".")
+2360     = FNw_err("Tendras que abrir " + W_NAM$(p%) + " antes.")
+2370   ENDIF
+2380 ENDIF
+2390 CASE id% OF
+2400   WHEN 0:
+2410     IF W_LOC%(o1%) = al% THEN = FNw_err("Ya lleva " + W_NAM$(o1%) + ".")
+2420     IF (a1% AND 1) = 0 THEN = FNw_err("No se puede cargar con " + W_NAM$(o1%) + ".")
+2430   WHEN 1:
+2440     IF W_LOC%(o1%) <> al% THEN = FNw_err("No lleva " + W_NAM$(o1%) + ".")
+2450   WHEN 3:
+2460     IF (a1% AND 2) = 0 THEN = FNw_err(W_NAM$(o1%) + " no se puede abrir.")
+2470     IF (a1% AND 2048) <> 0 THEN = FNw_err(W_NAM$(o1%) + " ya esta abierto.")
+2480     IF (a1% AND 8) <> 0 THEN = FNw_err(W_NAM$(o1%) + " esta clavado; habra que forzarlo.")
+2490     IF (a1% AND 4) <> 0 THEN
+2500       IF o2% >= 0 AND (a2% AND 512) <> 0 THEN
+2510         IF W_LOC%(o2%) <> al% THEN = FNw_err("Primero coge " + W_NAM$(o2%) + ".")
+2520         W_LAST% = o1% : = 1
+2530       ENDIF
+2540       = FNw_err(W_NAM$(o1%) + " esta cerrado con llave.")
+2550     ENDIF
+2560   WHEN 4:
+2570     IF (a1% AND 12) = 0 THEN = FNw_err("No hace falta forzar " + W_NAM$(o1%) + ".")
+2580     r% = FNw_tool(16, al%, o1%, "Sin herramienta no puedes forzar")
+2590     IF r% <> 0 THEN = r%
+2600     IF W_STR%(W_O2%) < W_STR%(o1%) THEN = FNw_err(W_NAM$(W_O2%) + " es demasiado fragil para forzar " + W_NAM$(o1%) + ".")
+2610   WHEN 5:
+2620     IF (a1% AND 64) = 0 THEN = FNw_err("No se puede cortar " + W_NAM$(o1%) + ".")
+2630     r% = FNw_tool(32, al%, o1%, "Sin nada afilado no puedes cortar")
+2640     IF r% <> 0 THEN = r%
+2650   WHEN 6:
+2660     IF (a1% AND 128) = 0 THEN = FNw_err(W_NAM$(o1%) + " no parece que vaya a arder.")
+2670     r% = FNw_tool(256, al%, o1%, "No hay fuego para encender")
+2680     IF r% <> 0 THEN = r%
+2690   WHEN 7:
+2700     IF (a1% AND 1) = 0 THEN = FNw_err("No puedes mover " + W_NAM$(o1%) + ".")
+2710     IF o2% < 0 THEN = FNw_err("Donde quieres meter " + W_NAM$(o1%) + "?")
+2720     IF o1% = o2% THEN = FNw_err("No cabe dentro de si mismo.")
+2730     IF W_LOC%(o1%) <> al% THEN = FNw_err("Primero coge " + W_NAM$(o1%) + ".")
+2740     IF (a1% AND 512) <> 0 AND (a2% AND 4) <> 0 THEN W_LAST% = o1% : = 1
+2750     IF (a2% AND 1024) = 0 THEN = FNw_err("No puedes meter nada en " + W_NAM$(o2%) + ".")
+2760     IF (a2% AND 2048) = 0 THEN = FNw_err(W_NAM$(o2%) + " esta cerrado.")
+2770   WHEN 9:
+2780     IF o1% < 0 THEN = FNw_err("Con quien quieres hablar?")
+2790     IF (a1% AND 8192) = 0 THEN = FNw_err(W_NAM$(o1%) + " no responde.")
+2800   WHEN 14:
+2810     IF W_LOC%(o1%) <> al% THEN = FNw_err("No lleva " + W_NAM$(o1%) + ".")
+2820     IF np% < 0 THEN
+2830       IF o2% < 0 THEN = FNw_err("A quien quieres dar " + W_NAM$(o1%) + "?")
+2840       IF (a2% AND 8192) = 0 THEN = FNw_err("No puedes darle objetos a " + W_NAM$(o2%) + ".")
+2850     ENDIF
+2860 ENDCASE
+2870 IF o1% >= 0 THEN W_LAST% = o1%
+2880 = 1
+2900 REM --- Persistencia binaria MSX-DOS 2 (SAVE/LOAD atomico) ---
+2910 DEF PROCw_w8(c%, b%)
+2920 b% = b% AND 255 : BPUT#c%, b%
+2930 W_CHK% = ((W_CHK% EOR b%) + 1) AND 255
+2940 ENDPROC
+2950 DEF PROCw_w16(c%, v%)
+2960 v% = v% AND &FFFF
+2970 PROCw_w8(c%, v%) : PROCw_w8(c%, v% DIV 256)
+2980 ENDPROC
+2990 DEF FNw_r16(c%, sg%)
+3000 LOCAL l%, v%
+3010 l% = BGET#c% : v% = l% + BGET#c% * 256
+3020 IF sg% AND v% > 32767 THEN v% = v% - 65536
+3030 = v%
+3050 DEF FNwld_save(f$, s%, fg%)
+3060 LOCAL c%, i%
+3070 c% = OPENOUT(f$)
+3080 IF c% = 0 THEN W_MSG$ = "No se pudo crear " + f$ + "." : = FALSE
+3090 W_CHK% = 0
+3100 PROCw_w8(c%, &50) : PROCw_w8(c%, &41) : PROCw_w8(c%, 1) : PROCw_w8(c%, W_CNT%)
+3110 PROCw_w16(c%, s%) : PROCw_w16(c%, fg%) : PROCw_w8(c%, W_LAST%) : PROCw_w8(c%, 0)
+3120 IF W_CNT% > 0 THEN
+3130   FOR i% = 0 TO W_CNT% - 1
+3140     PROCw_w16(c%, W_LOC%(i%)) : PROCw_w16(c%, W_AFF%(i%))
+3150   NEXT i%
+3160 ENDIF
+3170 BPUT#c%, W_CHK% : CLOSE#c%
+3180 W_MSG$ = "Partida guardada en " + f$ + "."
+3190 = TRUE
+3210 DEF FNwld_load(f$)
+3220 LOCAL c%, m%, v%, n%, i%, b%, k%, tt%, s%, fg%, lo%
+3230 c% = OPENIN(f$)
+3240 IF c% = 0 THEN W_MSG$ = "No existe " + f$ + "." : = FALSE
+3250 IF EXT#c% < 11 THEN CLOSE#c% : W_MSG$ = "Fichero invalido." : = FALSE
+3260 m% = BGET#c% : m% = m% * 256 + BGET#c% : v% = BGET#c% : n% = BGET#c%
+3270 tt% = 10 + n% * 4
+3280 IF m% <> &5041 OR v% <> 1 OR n% <> W_CNT% OR EXT#c% <> tt% + 1 THEN CLOSE#c% : W_MSG$ = "Partida incompatible." : = FALSE
+3290 PTR#c% = 0 : k% = 0
+3300 FOR i% = 1 TO tt%
+3310   b% = BGET#c% : k% = ((k% EOR b%) + 1) AND 255
+3320 NEXT i%
+3330 IF BGET#c% <> k% THEN CLOSE#c% : W_MSG$ = "Partida corrupta (checksum)." : = FALSE
+3340 PTR#c% = 4
+3350 s% = FNw_r16(c%, TRUE) : fg% = FNw_r16(c%, FALSE) : lo% = BGET#c% : b% = BGET#c%
+3360 IF n% > 0 THEN
+3370   FOR i% = 0 TO n% - 1
+3380     W_LOC%(i%) = FNw_r16(c%, TRUE) : W_AFF%(i%) = FNw_r16(c%, FALSE)
+3390   NEXT i%
+3400 ENDIF
+3410 CLOSE#c% : W_SALA% = s% : W_FLG% = fg%
+3420 IF lo% = 255 THEN W_LAST% = -1 ELSE W_LAST% = lo%
+3430 W_MSG$ = "Partida cargada desde " + f$ + "."
+3440 = TRUE
+3460 DEF FNwld_sala = W_SALA%
+3470 DEF FNwld_flags = W_FLG%
+3480 DEF FNwld_msg$ = W_MSG$
+3490 DEF FNwld_free = &C000 - W_END%

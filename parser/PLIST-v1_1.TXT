@@ -1,0 +1,240 @@
+10 REM =============================================================
+20 REM PLIST.BBC v1.1 - Listas multi-objeto (TODO) y encadenamiento
+30 REM Libreria INSTALL (< 15 KB en Pagina 2) para BBC BASIC V5 MSX2
+40 REM =============================================================
+50 DIM L_QLST&(47), L_EXM&(47)
+60 L_QN% = 0 : L_QI% = 0 : L_O2% = -1 : L_EN% = FALSE
+70 L_QR$ = "" : L_QNPC% = -1 : L_CNPC% = -1 : L_MSG$ = ""
+80 L_PR1$ = "|con|en|sobre|dentro|hacia|contra|bajo|sin|para|a|al|"
+90 L_ART$ = "|el|la|los|las|un|una|unos|unas|de|del|mi|tu|este|esta|ese|esa|"
+100 L_NOE$ = "|habla|hablo|sale|huele|sopla|vuela|salta|jala|cuela|cala|"
+110 L_CMD$ = "|di|dile|diles|pide|pidele|ordena|ordenale|manda|mandale|"
+120 L_ALL$ = "|todo|todos|todas|"
+130 L_CON$ = "|luego|despues|entonces|"
+140 L_D1$ = "|n=0|norte=0|s=1|sur=1|e=2|este=2|o=3|oeste=3|w=3|ne=4|noreste=4|no=5|noroeste=5|nw=5|se=6|sureste=6|so=7|suroeste=7|sw=7|"
+150 L_D2$ = "|arriba=8|arr=8|u=8|sube=8|subir=8|abajo=9|aba=9|d=9|baja=9|bajar=9|dentro=10|adentro=10|entra=10|entrar=10|fuera=11|afuera=11|sal=11|salir=11|"
+160 DIM L_END% 0
+170 END
+200 REM --- Control de estado y helpers compartidos ---
+210 DEF PROCpls_clear
+220 L_QN% = 0 : L_QI% = 0 : L_O2% = -1 : L_MSG$ = ""
+230 L_QR$ = "" : L_QNPC% = -1 : L_CNPC% = -1
+240 ENDPROC
+250 DEF PROCpls_clearq
+260 L_QR$ = "" : L_QNPC% = -1 : L_CNPC% = -1
+270 ENDPROC
+280 DEF PROCpls_set1(oid%)
+290 L_QLST&(0) = oid% : L_QN% = 1 : L_QI% = 0
+300 ENDPROC
+310 DEF PROCpls_resetl
+320 L_QN% = 0 : L_QI% = 0
+330 ENDPROC
+340 DEF FNl_in(l$, w$) = (INSTR(l$, "|" + w$ + "|") > 0)
+350 DEF FNl_aw$(a$, w$)
+360 IF a$ = "" THEN = w$
+370 = a$ + " " + w$
+380 DEF FNpls_strip$(w$)
+390 LOCAL i%
+400 IF FNl_in(L_ART$, LEFT$(w$, INSTR(w$ + " ", " ") - 1)) THEN
+410   i% = INSTR(w$, " ")
+420   IF i% > 0 THEN = MID$(w$, i% + 1)
+430 ENDIF
+440 = w$
+460 DEF FNpls_dir(w$)
+470 LOCAL p%, k$
+480 IF w$ = "" THEN = -1
+490 p% = INSTR(w$, " ") : IF p% > 0 THEN w$ = LEFT$(w$, p% - 1)
+500 k$ = "|" + w$ + "="
+510 p% = INSTR(L_D1$, k$) : IF p% > 0 THEN = VAL(MID$(L_D1$, p% + LEN(k$), 2))
+520 p% = INSTR(L_D2$, k$) : IF p% > 0 THEN = VAL(MID$(L_D2$, p% + LEN(k$), 2))
+530 = -1
+550 DEF FNpls_encl$(v$)
+560 L_EN% = FALSE
+570 IF LEN(v$) >= 5 AND NOT FNl_in(L_NOE$, v$) THEN
+580   IF RIGHT$(v$, 3) = "los" OR RIGHT$(v$, 3) = "las" OR RIGHT$(v$, 3) = "les" THEN
+590     v$ = LEFT$(v$, LEN(v$) - 3) : L_EN% = TRUE
+600   ELSE
+610     IF RIGHT$(v$, 2) = "lo" OR RIGHT$(v$, 2) = "la" OR RIGHT$(v$, 2) = "le" THEN v$ = LEFT$(v$, LEN(v$) - 2) : L_EN% = TRUE
+620   ENDIF
+630 ENDIF
+640 = v$
+660 REM --- Normalizador ASCII 7-bit + tildes MSX ---
+670 DEF FNpls_norm$(s$, m%)
+680 LOCAL i%, c%, sp%, o$
+690 IF s$ = "" THEN = ""
+700 o$ = "" : sp% = TRUE
+710 FOR i% = 1 TO LEN(s$)
+720   c% = ASC(MID$(s$, i%, 1))
+730   IF m% = 2 AND (c% = 44 OR c% = 46 OR c% = 59) THEN
+740     IF NOT sp% THEN o$ = o$ + " "
+750     o$ = o$ + CHR$(c%) + " " : sp% = TRUE
+760   ELSE
+770     IF m% = TRUE AND c% = 44 THEN
+780       IF NOT sp% THEN o$ = o$ + " "
+790       o$ = o$ + "y " : sp% = TRUE
+800     ELSE
+810       IF c% >= 65 AND c% <= 90 THEN c% = c% + 32
+820       IF c% = 160 THEN c% = 97
+830       IF c% = 130 THEN c% = 101
+840       IF c% = 161 THEN c% = 105
+850       IF c% = 162 THEN c% = 111
+860       IF c% = 163 OR c% = 129 THEN c% = 117
+870       IF c% = 164 OR c% = 165 THEN c% = 110
+880       IF (c% >= 97 AND c% <= 122) OR (c% >= 48 AND c% <= 57) OR c% = 124 THEN
+890         o$ = o$ + CHR$(c%) : sp% = FALSE
+900       ELSE
+910         IF NOT sp% THEN o$ = o$ + " " : sp% = TRUE
+920       ENDIF
+930     ENDIF
+940   ENDIF
+950 NEXT i%
+960 IF LEN(o$) > 0 AND RIGHT$(o$, 1) = " " THEN o$ = LEFT$(o$, LEN(o$) - 1)
+970 = o$
+1000 REM --- Construccion de listas multi-objeto y TODO EXCEPTO ---
+1010 DEF FNl_addseg(t$, s%, a%, pr%, ex%)
+1020 LOCAL u$, w$, g$, p%, o%, j%, d%, mx%, er%
+1030 u$ = t$ + " y" : g$ = "" : mx% = FNwld_max : er% = 0
+1040 WHILE LEN(u$) > 0 AND er% = 0
+1050   p% = INSTR(u$, " ")
+1060   IF p% = 0 THEN w$ = u$ : u$ = "" ELSE w$ = LEFT$(u$, p% - 1) : u$ = MID$(u$, p% + 1)
+1070   IF w$ = "y" OR w$ = "e" THEN
+1080     IF g$ <> "" THEN
+1090       o% = FNwld_findobj(g$, s%, pr%, a%)
+1100       IF ex% THEN
+1110         IF o% >= 0 THEN L_EXM&(o%) = 1
+1120       ELSE
+1130         IF o% < 0 THEN
+1140           L_MSG$ = "No veo ningun '" + g$ + "' por aqui." : er% = 3
+1150         ELSE
+1160           IF L_EXM&(o%) = 0 THEN
+1170             d% = FALSE
+1180             IF L_QN% > 0 THEN
+1190               FOR j% = 0 TO L_QN% - 1
+1200                 IF L_QLST&(j%) = o% THEN d% = TRUE
+1210               NEXT j%
+1220             ENDIF
+1230             IF NOT d% AND L_QN% <= mx% THEN L_QLST&(L_QN%) = o% : L_QN% = L_QN% + 1
+1240           ENDIF
+1250         ENDIF
+1260       ENDIF
+1270       g$ = ""
+1280     ENDIF
+1290   ELSE
+1300     g$ = FNl_aw$(g$, w$)
+1310   ENDIF
+1320 ENDWHILE
+1330 = er%
+1350 DEF FNl_expall(id%, s%, a%, pr$)
+1360 LOCAL i%, n%, mx%, sr%
+1370 sr% = 0 : n% = FNwld_count : mx% = FNwld_max
+1380 IF id% = 0 AND L_O2% >= 0 AND (pr$ = "de" OR pr$ = "del" OR pr$ = "en" OR pr$ = "dentro") THEN
+1390   IF (FNwld_getaff(L_O2%) AND 1024) <> 0 THEN
+1400     IF (FNwld_getaff(L_O2%) AND 2048) = 0 THEN L_MSG$ = FNwld_name$(L_O2%) + " esta cerrado." : = 3
+1410     sr% = FNwld_in(L_O2%) : L_O2% = -1
+1420   ENDIF
+1430 ENDIF
+1440 IF id% > 7 AND id% <> 14 THEN L_MSG$ = "No puedes hacer eso con todo a la vez." : = 3
+1450 IF n% > 0 THEN
+1460   FOR i% = 0 TO n% - 1
+1470     IF L_EXM&(i%) = 0 AND i% <> L_O2% AND i% <> a% THEN
+1480       IF FNwld_match(id%, i%, s%, a%, sr%) AND L_QN% <= mx% THEN L_QLST&(L_QN%) = i% : L_QN% = L_QN% + 1
+1490     ENDIF
+1500   NEXT i%
+1510 ENDIF
+1520 IF L_QN% = 0 THEN L_MSG$ = "No hay nada adecuado para " + FNtri_name$(id%) + "." : = 3
+1530 = 0
+1550 DEF FNpls_build(id%, o1$, s%, np%, o2%, pr$)
+1560 LOCAL i%, t$, ic$, ex$, p%, q%, kl%, prf%, rc%
+1570 L_QN% = 0 : L_QI% = 0 : L_O2% = o2% : L_MSG$ = ""
+1580 FOR i% = 0 TO 47 : L_EXM&(i%) = 0 : NEXT i%
+1590 t$ = " " + o1$ + " " : p% = 0 : kl% = 0
+1600 q% = INSTR(t$, " menos ") : IF q% > 0 THEN p% = q% : kl% = 7
+1610 q% = INSTR(t$, " excepto ") : IF q% > 0 AND (p% = 0 OR q% < p%) THEN p% = q% : kl% = 9
+1620 q% = INSTR(t$, " salvo ") : IF q% > 0 AND (p% = 0 OR q% < p%) THEN p% = q% : kl% = 7
+1630 IF p% > 0 THEN ic$ = MID$(t$, 2, p% - 2) : ex$ = MID$(t$, p% + kl%) ELSE ic$ = o1$ : ex$ = ""
+1640 IF LEN(ex$) > 0 AND RIGHT$(ex$, 1) = " " THEN ex$ = LEFT$(ex$, LEN(ex$) - 1)
+1650 IF RIGHT$(ic$, 2) = " y" THEN ic$ = LEFT$(ic$, LEN(ic$) - 2)
+1660 prf% = (id% = 1 OR id% = 7 OR id% = 14)
+1670 IF ex$ <> "" THEN rc% = FNl_addseg(ex$, s%, np%, prf%, TRUE)
+1680 IF FNl_in(L_ALL$, ic$) THEN = FNl_expall(id%, s%, np%, pr$)
+1690 rc% = FNl_addseg(ic$, s%, np%, prf%, FALSE)
+1700 IF rc% <> 0 THEN = rc%
+1710 IF L_QN% = 0 THEN L_MSG$ = "No queda ningun objeto tras excluir." : = 3
+1720 = 0
+1750 REM --- Encadenamiento perezoso de ordenes (L_QR$) ---
+1760 DEF FNl_isstart(w$, s%, np%)
+1770 LOCAL v$, id%
+1780 IF w$ = "" THEN = FALSE
+1790 IF w$ = "i" OR w$ = "inv" OR w$ = "m" OR w$ = "l" OR FNpls_dir(w$) >= 0 OR FNl_in(L_CMD$, w$) THEN = TRUE
+1800 IF FNl_in(L_ART$, w$) OR FNl_in(L_PR1$, w$) OR w$ = "menos" OR w$ = "excepto" OR w$ = "salvo" OR FNl_in(L_ALL$, w$) THEN = FALSE
+1810 IF FNwld_findnpc(w$, s%, FALSE) >= 0 THEN = TRUE
+1820 IF FNwld_findobj(w$, s%, FALSE, np%) >= 0 THEN = FALSE
+1830 v$ = FNpls_encl$(w$) : id% = FNtri_eval(v$)
+1840 = (id% >= 0 AND FNtri_sc1 >= 3)
+1860 DEF FNl_cut$(s$, sl%)
+1870 LOCAL rm$, c$, w$, nw$, r2$, p%, q%, wc%, vc%, nv%, dn%
+1880 rm$ = s$ : c$ = "" : wc% = 0 : vc% = L_CNPC% : dn% = FALSE
+1890 WHILE LEN(rm$) > 0 AND NOT dn%
+1900   p% = INSTR(rm$, " ")
+1910   IF p% = 0 THEN w$ = rm$ : rm$ = "" ELSE w$ = LEFT$(rm$, p% - 1) : rm$ = MID$(rm$, p% + 1)
+1920   IF c$ <> "" OR NOT (w$ = "," OR w$ = "." OR w$ = ";" OR w$ = "y" OR w$ = "e" OR FNl_in(L_CON$, w$)) THEN
+1930     IF w$ = "." OR w$ = ";" THEN
+1940       L_QNPC% = -1 : L_QR$ = rm$ : dn% = TRUE
+1950     ELSE
+1960       IF FNl_in(L_CON$, w$) THEN
+1970         L_QNPC% = vc% : L_QR$ = rm$ : dn% = TRUE
+1980       ELSE
+1990         IF w$ = "," OR w$ = "y" OR w$ = "e" THEN
+2000           q% = INSTR(rm$, " ")
+2010           IF q% = 0 THEN
+2020             nw$ = rm$ : r2$ = ""
+2030           ELSE
+2040             nw$ = LEFT$(rm$, q% - 1) : r2$ = MID$(rm$, q% + 1)
+2050           ENDIF
+2060           IF w$ = "," AND vc% < 0 AND wc% <= 2 THEN
+2070             nv% = FNwld_findnpc(FNpls_strip$(c$), sl%, TRUE)
+2080             IF nv% >= 0 THEN vc% = nv% : c$ = c$ + " ," : wc% = wc% + 1 : nw$ = ""
+2090           ENDIF
+2100           IF nw$ <> "" THEN
+2110             IF FNl_in(L_CON$, nw$) THEN
+2120               L_QNPC% = vc% : L_QR$ = r2$ : dn% = TRUE
+2130             ELSE
+2140               IF FNl_isstart(nw$, sl%, vc%) THEN
+2150                 L_QNPC% = vc% : L_QR$ = rm$ : dn% = TRUE
+2160               ELSE
+2170                 c$ = c$ + " " + w$ : wc% = wc% + 1
+2180               ENDIF
+2190             ENDIF
+2200           ENDIF
+2210         ELSE
+2220           c$ = FNl_aw$(c$, w$) : wc% = wc% + 1
+2230         ENDIF
+2240       ENDIF
+2250     ENDIF
+2260   ENDIF
+2270 ENDWHILE
+2280 IF NOT dn% THEN L_QNPC% = -1 : L_QR$ = ""
+2290 = c$
+2310 DEF FNpls_start$(lin$, s%)
+2320 LOCAL n$
+2330 L_CNPC% = -1 : L_QNPC% = -1 : L_QR$ = ""
+2340 n$ = FNpls_norm$(lin$, 2)
+2350 = FNl_cut$(n$, s%)
+2370 DEF FNpls_next$(s%)
+2380 LOCAL c$
+2390 IF L_QR$ = "" THEN = ""
+2400 L_CNPC% = L_QNPC%
+2410 c$ = FNl_cut$(L_QR$, s%)
+2420 IF c$ = "" THEN L_QNPC% = -1
+2430 = c$
+2450 REM --- Getters ---
+2460 DEF FNpls_count = L_QN%
+2470 DEF FNpls_item(k%)
+2480 IF k% < 0 OR k% >= L_QN% THEN = -1
+2490 = L_QLST&(k%)
+2500 DEF FNpls_o2 = L_O2%
+2510 DEF FNpls_encl = L_EN%
+2520 DEF FNpls_cnpc = L_CNPC%
+2530 DEF FNpls_hasmore = (L_QR$ <> "")
+2540 DEF FNpls_msg$ = L_MSG$
+2550 DEF FNpls_free = &C000 - L_END%
