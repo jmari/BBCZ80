@@ -1,0 +1,2305 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MSX2 Teletext Studio (TTX.LIB v1.05 — MODE &amp;87 / &amp;88)</title>
+  <style>
+/* MSX2 Teletext Studio (TTX.LIB v1.05 — MODE &87 / &88 · Mullard SAA5050) */
+:root {
+  --bg: #0d1117;
+  --panel: #151b25;
+  --panel-alt: #1d2534;
+  --border: #2a364a;
+  --text: #e6edf7;
+  --muted: #8b9db8;
+  --accent: #4aa3ff;
+  --accent-hi: #73bdff;
+  --ttx-cyan: #00e5ff;
+  --ttx-yel: #ffe033;
+  --ok: #38c172;
+  --warn: #f6ad55;
+  --danger: #e55353;
+  --mono: "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  overflow: hidden;
+}
+
+/* Header */
+.topbar {
+  height: 44px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  gap: 8px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.brand .badge {
+  background: #233452;
+  color: var(--accent-hi);
+  border: 1px solid #35588c;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: var(--mono);
+}
+
+.topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+button, select, input[type="number"], input[type="text"], textarea {
+  background: var(--panel-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 7px;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+button {
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+  white-space: nowrap;
+}
+button:hover { background: #263144; border-color: #415270; }
+button.primary { background: #20528a; border-color: #3676bd; color: #fff; }
+button.primary:hover { background: #2763a6; }
+button.play-btn { background: #1c5c3a; border-color: #2d8a57; color: #fff; }
+button.play-btn:hover { background: #237349; }
+button.danger { background: #4a2025; border-color: #7c323a; color: #ffd5d5; }
+button.danger:hover { background: #642830; }
+button.active {
+  background: #244b7a;
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(74, 163, 255, 0.35);
+}
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Main 3-column workspace */
+.workspace {
+  height: calc(100vh - 44px - 26px);
+  display: grid;
+  grid-template-columns: 294px 1fr 385px;
+  overflow: hidden;
+}
+
+.sidebar-left, .sidebar-right {
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.sidebar-left { border-right: 1px solid var(--border); }
+.sidebar-right { border-left: 1px solid var(--border); overflow: hidden; }
+
+.section {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 10px;
+}
+.section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  margin: 0 0 6px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.sub-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.sub-row label {
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Tool grid */
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px;
+  font-size: 11px;
+  gap: 3px;
+}
+.tool-btn .k {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  background: #10151f;
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+.tool-btn.active .k { color: #cce6ff; background: #193659; }
+
+/* Teletext Color Code Buttons (Alpha 80..87 & Graphics 90..97) */
+.ttx-col-row {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+  margin-top: 3px;
+}
+.ttx-cbtn {
+  height: 24px;
+  padding: 0;
+  border-radius: 3px;
+  border: 2px solid #0009;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-shadow: 0 1px 2px #000, 0 0 2px #000;
+  color: #fff;
+}
+.ttx-cbtn:hover { transform: translateY(-1px); border-color: #fff; }
+.ttx-cbtn.sel { border-color: #fff; box-shadow: 0 0 0 1px var(--accent); }
+
+/* Attribute control buttons */
+.attr-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  margin-top: 5px;
+}
+.attr-btn {
+  padding: 4px 4px;
+  font-size: 10.5px;
+  font-family: var(--mono);
+  text-align: center;
+}
+.attr-btn .hc { color: var(--muted); font-size: 9px; display: block; }
+
+/* Special glyph & mosaic stamp grid */
+.glyph-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  margin-top: 4px;
+}
+.glyph-btn {
+  padding: 3px 2px;
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: center;
+}
+.row-ops-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  margin-top: 5px;
+}
+.row-ops-grid button { padding: 3px 4px; font-size: 10.5px; }
+
+/* Center Stage */
+.center-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #090c12;
+}
+.stage-toolbar {
+  background: #131924;
+  border-bottom: 1px solid var(--border);
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stage-scroll {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background-image: radial-gradient(#1a2233 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+.crt-bezel {
+  background: #000;
+  padding: 10px 14px;
+  border: 2px solid #354764;
+  border-radius: 6px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.8);
+  position: relative;
+  line-height: 0;
+}
+.canvas-stack {
+  position: relative;
+  display: inline-block;
+}
+#ttxCanvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  display: block;
+  cursor: crosshair;
+  background: #000;
+}
+#ttxOverlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+/* Cell inspector bar below CRT */
+.cell-inspector {
+  background: #121824;
+  border-top: 1px solid var(--border);
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+.cell-inspector strong { color: var(--accent-hi); }
+
+/* Right Sidebar: Stats & Exporter */
+.stats-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: #111620;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.stat-chip {
+  background: #182030;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 3px 4px;
+  text-align: center;
+  color: var(--muted);
+}
+.stat-chip strong { color: var(--ok); }
+
+.code-controls {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.code-area {
+  flex: 1;
+  width: 100%;
+  background: #090d14;
+  color: #b7e4c7;
+  border: none;
+  padding: 9px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.44;
+  resize: none;
+  outline: none;
+  white-space: pre;
+  overflow: auto;
+}
+.code-footer {
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+  background: #121721;
+}
+.stat-pill { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+
+/* Statusbar */
+.statusbar {
+  height: 26px;
+  background: #111620;
+  border-top: 1px solid var(--border);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.statusbar strong { color: var(--text); }
+.hint-text { color: var(--accent-hi); }
+
+.mode-pill {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: #18283e;
+  border: 1px solid #35588c;
+  color: var(--accent-hi);
+}
+
+</style>
+</head>
+<body>
+
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <span>MSX2 Teletext Studio</span>
+      <span class="badge">TTX.LIB v1.05 · MODE &amp;87/&amp;88 · SAA5050</span>
+    </div>
+
+    <div class="topbar-group">
+      <select id="modeSel" title="Modo hardware V9938 de TTX.LIB">
+        <option value="0">MODE &amp;87 (512×212 Prog)</option>
+        <option value="1" selected>MODE &amp;88 (512×424i SAA5050)</option>
+      </select>
+      <select id="charsetSel" title="Juego de caracteres Teletexto">
+        <option value="0">Charset UK (BBC Micro)</option>
+        <option value="1" selected>Charset ES (ETS 300 706)</option>
+      </select>
+      <select id="flashModeSel" title="Ritmo de parpadeo FLASH (SYS 154,13)">
+        <option value="3:1" selected>Flash 3:1 (BBC)</option>
+        <option value="1:1">Flash 1:1</option>
+        <option value="off">Flash OFF</option>
+      </select>
+      <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;" title="SYS 154, 12, 1: mostrar texto oculto (Conceal &98)">
+        <input id="chkReveal" type="checkbox" /> Reveal
+      </label>
+      <button id="btnUndo" title="Deshacer (Ctrl+Z)">↶</button>
+      <button id="btnRedo" title="Rehacer (Ctrl+Y)">↷</button>
+    </div>
+
+    <div class="topbar-group">
+      <button id="btnDemoES" title="Cargar pagina demo MSX2 en espanol">Demo ES</button>
+      <button id="btnDemoUK" title="Cargar pagina demo BBC Micro UK">Demo UK</button>
+      <button id="btnClearAll" class="danger" title="Limpiar pagina">Nuevo</button>
+      <button id="btnSaveJson" title="Guardar proyecto (.json)">Guardar</button>
+      <label style="cursor:pointer;" title="Abrir proyecto .json o pagina binaria .TTX / .M7 (1000 bytes)">
+        <span style="display:inline-block;background:var(--panel-alt);border:1px solid var(--border);border-radius:4px;padding:4px 7px;font-size:12px;">Abrir / .TTX</span>
+        <input id="openFile" type="file" accept=".json,.ttx,.m7,.bin" style="display:none;" />
+      </label>
+    </div>
+  </header>
+
+  <!-- MAIN 3-COLUMN WORKSPACE -->
+  <main class="workspace">
+
+    <!-- LEFT SIDEBAR: TOOLS, CONTROL CODES, ATTRIBUTES, GLYPHS & ROW OPS -->
+    <aside class="sidebar-left">
+
+      <div class="section">
+        <div class="section-title">
+          <span>Herramientas</span>
+          <span id="stampLbl" style="font-family:var(--mono);font-size:10px;color:var(--accent-hi);">&amp;7F</span>
+        </div>
+        <div id="toolGrid" class="tool-grid"></div>
+        <div class="sub-row">
+          <label title="En modo Sixel, inserta automaticamente color grafico a la izquierda si estas en modo Alpha"><input id="chkAutoGfx" type="checkbox" checked /> Auto Gfx</label>
+          <label title="Modo insercion (empuja caracteres a la derecha)"><input id="chkInsert" type="checkbox" /> Insertar</label>
+        </div>
+      </div>
+
+      <!-- TELETEXT COLORS (ALPHA & GRAPHICS) -->
+      <div class="section">
+        <div class="section-title"><span>Colores Alpha (&amp;80..&amp;87)</span></div>
+        <div id="alphaColRow" class="ttx-col-row"></div>
+        <div class="section-title" style="margin-top:8px;"><span>Colores Mosaico (&amp;90..&amp;97)</span></div>
+        <div id="graphColRow" class="ttx-col-row"></div>
+      </div>
+
+      <!-- CONTROL ATTRIBUTES -->
+      <div class="section">
+        <div class="section-title"><span>Atributos Teletexto (SET-AT / AFTER)</span></div>
+        <div id="attrGrid" class="attr-grid"></div>
+      </div>
+
+      <!-- SPECIAL GLYPHS & MOSAIC STAMPS -->
+      <div class="section">
+        <div class="section-title"><span>Caracteres Especiales (UK / ES)</span></div>
+        <div id="specialGlyphGrid" class="glyph-grid"></div>
+        <div class="section-title" style="margin-top:8px;"><span>Sellos Mosaico Sixel</span></div>
+        <div id="mosaicGrid" class="glyph-grid"></div>
+      </div>
+
+      <!-- ROW OPERATIONS -->
+      <div class="section">
+        <div class="section-title"><span>Operaciones sobre Fila Activa</span></div>
+        <div class="row-ops-grid">
+          <button id="btnRowShL" title="Desplazar fila a la izquierda">← Fila</button>
+          <button id="btnRowShR" title="Desplazar fila a la derecha">Fila →</button>
+          <button id="btnRowCenter" title="Centrar texto de la fila">Centrar</button>
+          <button id="btnRowClear" class="danger" title="Borrar fila actual">Limpiar</button>
+          <button id="btnRowIns" title="Insertar fila vacia arriba">+ Fila</button>
+          <button id="btnRowDel" class="danger" title="Eliminar fila actual">- Fila</button>
+          <button id="btnRowDup" title="Duplicar fila hacia abajo">Duplicar</button>
+          <button id="btnRowFill" title="Rellenar desde cursor con sello actual">Rellenar</button>
+        </div>
+      </div>
+
+    </aside>
+
+    <!-- CENTER STAGE: 40x25 SAA5050 TELETEXT CRT CANVAS -->
+    <section class="center-stage">
+      <div class="stage-toolbar">
+        <div class="topbar-group">
+          <label style="font-size:11px;color:var(--muted);">Zoom:
+            <select id="zoomSel">
+              <option value="1">1× (480×400)</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5" selected>1.5× (720×600)</option>
+              <option value="2">2× (960×800)</option>
+            </select>
+          </label>
+          <label style="font-size:11px;color:var(--muted);"><input id="chkGrid" type="checkbox" checked /> Rejilla 40×25</label>
+          <label style="font-size:11px;color:var(--muted);"><input id="chkSixelGrid" type="checkbox" /> Sub-rejilla 80×75</label>
+          <label style="font-size:11px;color:var(--muted);"><input id="chkCtrlCodes" type="checkbox" checked /> Ver codigos control</label>
+        </div>
+        <span class="mode-pill">SCREEN 7 · 40×25 · 1000 B</span>
+      </div>
+
+      <div class="stage-scroll">
+        <div class="crt-bezel">
+          <div class="canvas-stack">
+            <canvas id="ttxCanvas" width="480" height="400"></canvas>
+            <canvas id="ttxOverlay" width="720" height="600"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- CELL INSPECTOR -->
+      <div class="cell-inspector">
+        <span id="inspCell">Celda <strong>(0,0)</strong></span>
+        <span id="inspState" style="color:var(--ok);"></span>
+        <div class="topbar-group">
+          <label style="font-size:11px;color:var(--muted);">Byte:<input id="rawByteInp" type="number" min="0" max="255" value="32" style="width:54px;font-family:var(--mono);" /></label>
+          <button id="btnApplyRaw">Aplicar</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT SIDEBAR: STATS & EXPORTER -->
+    <aside class="sidebar-right">
+      <div class="section" style="padding:7px 10px;">
+        <div class="section-title" style="margin-bottom:0;">
+          <span>Exportador BBC BASIC + Binarios TTX.LIB</span>
+        </div>
+      </div>
+
+      <div class="stats-bar">
+        <div id="statMode" class="stat-chip">Modo: <strong>&amp;88</strong></div>
+        <div id="statCharset" class="stat-chip">Set: <strong>ES</strong></div>
+        <div id="statCtrl" class="stat-chip">Ctrl: <strong>0</strong></div>
+        <div id="statSize" class="stat-chip">Bin: <strong>1000</strong>B</div>
+      </div>
+
+      <div class="code-controls">
+        <div class="sub-row" style="margin-top:0;">
+          <label style="flex:1;">Formato:
+            <select id="expTarget" style="flex:1;">
+              <option value="print" selected>BBC BASIC PRINT / CHR$ (legible)</option>
+              <option value="file_loader">Cargador .TTX binario (SYS 154,14 · 0 RAM)</option>
+              <option value="data_rle">Compacto RLE DATA + SYS 154,17 (LOAD_MEM)</option>
+              <option value="poke">POKE disperso (SYS 154,5 · solo celdas != 32)</option>
+              <option value="viewdata">Stream Viewdata / Prestel (ESC 1Bh)</option>
+            </select>
+          </label>
+        </div>
+        <div class="sub-row" style="margin-top:0;">
+          <label>Inicio:
+            <select id="expInitStyle">
+              <option value="sys" selected>SYS 154, 2, mode, cs</option>
+              <option value="mode">MODE &amp;87 / &amp;88</option>
+            </select>
+          </label>
+          <label>Linea:<input id="expStartLine" type="number" value="10" style="width:48px;" /></label>
+          <label>Paso:<input id="expStep" type="number" value="10" style="width:40px;" /></label>
+        </div>
+        <div class="sub-row" style="margin-top:0;">
+          <label>PROC:<input id="expProcName" type="text" value="PROC_teletexto" style="width:105px;" /></label>
+          <label>Fich:<input id="expFileName" type="text" value="PAGINA.TTX" style="width:86px;" /></label>
+        </div>
+        <div class="sub-row" style="margin-top:0;">
+          <label><input id="expWrapProc" type="checkbox" /> Envolver DEF PROC</label>
+          <label><input id="expFlashLoop" type="checkbox" checked /> Bucle Flash+Reveal (R/ESC)</label>
+        </div>
+      </div>
+
+      <textarea id="codeArea" class="code-area" spellcheck="false" readonly></textarea>
+
+      <div class="code-footer">
+        <span id="codeStats" class="stat-pill">0 lineas</span>
+        <div class="topbar-group">
+          <button id="btnCopyCode" class="primary">Copiar</button>
+          <button id="btnDlTxt" title="Descargar codigo BBC BASIC (.TXT)">.TXT</button>
+        </div>
+        <div class="topbar-group" style="width:100%;justify-content:space-between;margin-top:2px;">
+          <button id="btnDlTtx" title="Descargar frame binario 1000 B para SYS 154,14 (.TTX)">.TTX (1000B)</button>
+          <button id="btnDlM7" title="Descargar pagina BBC Micro Mode 7 (.M7)">.M7 (Mode 7)</button>
+          <button id="btnDlVdt" title="Descargar stream Viewdata/Prestel (.VDT)">.VDT (Prestel)</button>
+        </div>
+      </div>
+    </aside>
+
+  </main>
+
+  <!-- STATUS BAR -->
+  <footer class="statusbar">
+    <span id="statusHover">Cursor: <strong>(0, 0)</strong></span>
+    <span id="toolHint" class="hint-text">F1=Texto F2=Sixel F3=Pincel F4=Bloque F5=Relleno F6=Gotas | Ctrl+Z/Y</span>
+  </footer>
+
+  <script>
+/* ============================================================================
+ * MSX2 Teletext Engine (TTX.LIB v1.05 — MODE &87 / &88, Mullard SAA5050)
+ * Faithful 1:1 port of ttxbios.asm (Device ID 154, SCREEN 7 512x212 / 512x424i):
+ * - Exact 96x8 FONT_UK (BBC Micro MODE 7) + 13x8 FONT_ES (ETS 300 706 Opt. 5)
+ * - Exact RESOLVE_ROW serial Teletext Level 1 state machine:
+ *   SET-AT (89, 8C, 98, 99, 9A, 9C, 9D, 9E) & SET-AFTER (80..88, 8D, 90..97, 9F)
+ * - Exact SAA5050_ROUND diagonal rounding in MODE &88 (interlaced 512x424i)
+ * - Exact 6-sixel contiguous & separated mosaics + Blast-Through Alphanumerics
+ * - Exporters: BBC BASIC PRINT/VDU, SYS 154,14 (.TTX loader), SYS 154,5 (POKE),
+ *   Self-contained DATA + SYS 154,17 (LOAD_MEM), Viewdata/Prestel (.VDT), .TTX/.M7
+ * ============================================================================ */
+
+(function (global) {
+  'use strict';
+
+  const COLS = 40;
+  const ROWS = 25;
+  const CELL_W = 12; // 10 px glyph/mosaic + 2 px spacing in 512-px SC7 space
+  const CELL_H = 16; // 16 interlaced scanlines (8 progressive rows x 2) -> 480x400 canvas
+
+  // Exact 8-color Teletext RGB palette (0..7)
+  const TTX_COLORS = [
+    [0, 0, 0],       // 0: Negro
+    [255, 0, 0],     // 1: Rojo
+    [0, 255, 0],     // 2: Verde
+    [255, 255, 0],   // 3: Amarillo
+    [0, 0, 255],     // 4: Azul
+    [255, 0, 255],   // 5: Magenta
+    [0, 255, 255],   // 6: Cian
+    [255, 255, 255], // 7: Blanco
+  ];
+
+  const TTX_HEX = [
+    '#000000', '#ff0000', '#00ff00', '#ffff00',
+    '#0000ff', '#ff00ff', '#00ffff', '#ffffff',
+  ];
+
+  const COLOR_NAMES = ['Negro', 'Rojo', 'Verde', 'Amarillo', 'Azul', 'Magenta', 'Cian', 'Blanco'];
+
+  // Control code catalog (BBC Mode 7 80h..9Fh == Teletext 00h..1Fh)
+  const CTRL_INFO = {
+    0x00: { short: 'aK', name: 'Alpha Negro',     type: 'after', col: 0 },
+    0x01: { short: 'aR', name: 'Alpha Rojo',      type: 'after', col: 1 },
+    0x02: { short: 'aG', name: 'Alpha Verde',     type: 'after', col: 2 },
+    0x03: { short: 'aY', name: 'Alpha Amarillo',  type: 'after', col: 3 },
+    0x04: { short: 'aB', name: 'Alpha Azul',      type: 'after', col: 4 },
+    0x05: { short: 'aM', name: 'Alpha Magenta',   type: 'after', col: 5 },
+    0x06: { short: 'aC', name: 'Alpha Cian',      type: 'after', col: 6 },
+    0x07: { short: 'aW', name: 'Alpha Blanco',    type: 'after', col: 7 },
+    0x08: { short: 'FL', name: 'Flash',           type: 'after' },
+    0x09: { short: 'ST', name: 'Steady',          type: 'at' },
+    0x0C: { short: 'NH', name: 'Normal Height',   type: 'at' },
+    0x0D: { short: 'DH', name: 'Double Height',   type: 'after' },
+    0x10: { short: 'gK', name: 'Graph Negro',     type: 'after', col: 0 },
+    0x11: { short: 'gR', name: 'Graph Rojo',      type: 'after', col: 1 },
+    0x12: { short: 'gG', name: 'Graph Verde',     type: 'after', col: 2 },
+    0x13: { short: 'gY', name: 'Graph Amarillo',  type: 'after', col: 3 },
+    0x14: { short: 'gB', name: 'Graph Azul',      type: 'after', col: 4 },
+    0x15: { short: 'gM', name: 'Graph Magenta',   type: 'after', col: 5 },
+    0x16: { short: 'gC', name: 'Graph Cian',      type: 'after', col: 6 },
+    0x17: { short: 'gW', name: 'Graph Blanco',    type: 'after', col: 7 },
+    0x18: { short: 'CN', name: 'Conceal',         type: 'at' },
+    0x19: { short: 'CG', name: 'Contiguous Gfx',  type: 'at' },
+    0x1A: { short: 'SG', name: 'Separated Gfx',   type: 'at' },
+    0x1C: { short: 'BK', name: 'Black BG',        type: 'at' },
+    0x1D: { short: 'NB', name: 'New BG (BG=FG)',  type: 'at' },
+    0x1E: { short: 'HG', name: 'Hold Graphics',   type: 'at' },
+    0x1F: { short: 'RG', name: 'Release Graphics',type: 'after' },
+  };
+
+  // Exact 96x8 SAA5050 UK BBC Micro font from ttxbios.asm (20h..7Fh)
+  const FONT_UK = [
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, // 20h ' '
+    0x04,0x04,0x04,0x04,0x04,0x00,0x04,0x00, // 21h '!'
+    0x0A,0x0A,0x0A,0x00,0x00,0x00,0x00,0x00, // 22h '"'
+    0x06,0x09,0x08,0x1C,0x08,0x08,0x1F,0x00, // 23h '£'
+    0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04,0x00, // 24h '$'
+    0x18,0x19,0x02,0x04,0x08,0x13,0x03,0x00, // 25h '%'
+    0x0C,0x12,0x14,0x08,0x15,0x12,0x0D,0x00, // 26h '&'
+    0x04,0x04,0x08,0x00,0x00,0x00,0x00,0x00, // 27h '''
+    0x02,0x04,0x08,0x08,0x08,0x04,0x02,0x00, // 28h '('
+    0x08,0x04,0x02,0x02,0x02,0x04,0x08,0x00, // 29h ')'
+    0x00,0x04,0x15,0x0E,0x15,0x04,0x00,0x00, // 2Ah '*'
+    0x00,0x04,0x04,0x1F,0x04,0x04,0x00,0x00, // 2Bh '+'
+    0x00,0x00,0x00,0x00,0x00,0x04,0x04,0x08, // 2Ch ','
+    0x00,0x00,0x00,0x1F,0x00,0x00,0x00,0x00, // 2Dh '-'
+    0x00,0x00,0x00,0x00,0x00,0x0C,0x0C,0x00, // 2Eh '.'
+    0x00,0x01,0x02,0x04,0x08,0x10,0x00,0x00, // 2Fh '/'
+    0x0E,0x11,0x13,0x15,0x19,0x11,0x0E,0x00, // 30h '0'
+    0x04,0x0C,0x04,0x04,0x04,0x04,0x0E,0x00, // 31h '1'
+    0x0E,0x11,0x01,0x02,0x04,0x08,0x1F,0x00, // 32h '2'
+    0x0E,0x11,0x01,0x06,0x01,0x11,0x0E,0x00, // 33h '3'
+    0x02,0x06,0x0A,0x12,0x1F,0x02,0x02,0x00, // 34h '4'
+    0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E,0x00, // 35h '5'
+    0x06,0x08,0x10,0x1E,0x11,0x11,0x0E,0x00, // 36h '6'
+    0x1F,0x01,0x02,0x04,0x08,0x08,0x08,0x00, // 37h '7'
+    0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E,0x00, // 38h '8'
+    0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C,0x00, // 39h '9'
+    0x00,0x04,0x04,0x00,0x04,0x04,0x00,0x00, // 3Ah ':'
+    0x00,0x04,0x04,0x00,0x04,0x04,0x08,0x00, // 3Bh ';'
+    0x02,0x04,0x08,0x10,0x08,0x04,0x02,0x00, // 3Ch '<'
+    0x00,0x00,0x1F,0x00,0x1F,0x00,0x00,0x00, // 3Dh '='
+    0x08,0x04,0x02,0x01,0x02,0x04,0x08,0x00, // 3Eh '>'
+    0x0E,0x11,0x01,0x02,0x04,0x00,0x04,0x00, // 3Fh '?'
+    0x0E,0x11,0x17,0x15,0x17,0x10,0x0E,0x00, // 40h '@'
+    0x0E,0x11,0x11,0x1F,0x11,0x11,0x11,0x00, // 41h 'A'
+    0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E,0x00, // 42h 'B'
+    0x0E,0x11,0x10,0x10,0x10,0x11,0x0E,0x00, // 43h 'C'
+    0x1C,0x12,0x11,0x11,0x11,0x12,0x1C,0x00, // 44h 'D'
+    0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F,0x00, // 45h 'E'
+    0x1F,0x10,0x10,0x1E,0x10,0x10,0x10,0x00, // 46h 'F'
+    0x0E,0x11,0x10,0x17,0x11,0x11,0x0F,0x00, // 47h 'G'
+    0x11,0x11,0x11,0x1F,0x11,0x11,0x11,0x00, // 48h 'H'
+    0x0E,0x04,0x04,0x04,0x04,0x04,0x0E,0x00, // 49h 'I'
+    0x07,0x02,0x02,0x02,0x02,0x12,0x0C,0x00, // 4Ah 'J'
+    0x11,0x12,0x14,0x18,0x14,0x12,0x11,0x00, // 4Bh 'K'
+    0x10,0x10,0x10,0x10,0x10,0x10,0x1F,0x00, // 4Ch 'L'
+    0x11,0x1B,0x15,0x15,0x11,0x11,0x11,0x00, // 4Dh 'M'
+    0x11,0x19,0x15,0x13,0x11,0x11,0x11,0x00, // 4Eh 'N'
+    0x0E,0x11,0x11,0x11,0x11,0x11,0x0E,0x00, // 4Fh 'O'
+    0x1E,0x11,0x11,0x1E,0x10,0x10,0x10,0x00, // 50h 'P'
+    0x0E,0x11,0x11,0x11,0x15,0x12,0x0D,0x00, // 51h 'Q'
+    0x1E,0x11,0x11,0x1E,0x14,0x12,0x11,0x00, // 52h 'R'
+    0x0E,0x11,0x10,0x0E,0x01,0x11,0x0E,0x00, // 53h 'S'
+    0x1F,0x04,0x04,0x04,0x04,0x04,0x04,0x00, // 54h 'T'
+    0x11,0x11,0x11,0x11,0x11,0x11,0x0E,0x00, // 55h 'U'
+    0x11,0x11,0x11,0x11,0x11,0x0A,0x04,0x00, // 56h 'V'
+    0x11,0x11,0x11,0x15,0x15,0x1B,0x11,0x00, // 57h 'W'
+    0x11,0x11,0x0A,0x04,0x0A,0x11,0x11,0x00, // 58h 'X'
+    0x11,0x11,0x0A,0x04,0x04,0x04,0x04,0x00, // 59h 'Y'
+    0x1F,0x01,0x02,0x04,0x08,0x10,0x1F,0x00, // 5Ah 'Z'
+    0x00,0x04,0x08,0x1F,0x08,0x04,0x00,0x00, // 5Bh '←'
+    0x10,0x11,0x12,0x04,0x0B,0x02,0x07,0x00, // 5Ch '½'
+    0x00,0x04,0x02,0x1F,0x02,0x04,0x00,0x00, // 5Dh '→'
+    0x04,0x0E,0x15,0x04,0x04,0x04,0x00,0x00, // 5Eh '↑'
+    0x0A,0x0A,0x1F,0x0A,0x1F,0x0A,0x0A,0x00, // 5Fh '#'
+    0x00,0x00,0x00,0x1F,0x00,0x00,0x00,0x00, // 60h '—'
+    0x00,0x00,0x0E,0x01,0x0F,0x11,0x0F,0x00, // 61h 'a'
+    0x10,0x10,0x1E,0x11,0x11,0x11,0x1E,0x00, // 62h 'b'
+    0x00,0x00,0x0E,0x11,0x10,0x11,0x0E,0x00, // 63h 'c'
+    0x01,0x01,0x0F,0x11,0x11,0x11,0x0F,0x00, // 64h 'd'
+    0x00,0x00,0x0E,0x11,0x1F,0x10,0x0E,0x00, // 65h 'e'
+    0x06,0x08,0x1C,0x08,0x08,0x08,0x08,0x00, // 66h 'f'
+    0x00,0x00,0x0F,0x11,0x11,0x0F,0x01,0x0E, // 67h 'g'
+    0x10,0x10,0x1E,0x11,0x11,0x11,0x11,0x00, // 68h 'h'
+    0x04,0x00,0x0C,0x04,0x04,0x04,0x0E,0x00, // 69h 'i'
+    0x02,0x00,0x06,0x02,0x02,0x02,0x12,0x0C, // 6Ah 'j'
+    0x10,0x10,0x12,0x14,0x18,0x14,0x12,0x00, // 6Bh 'k'
+    0x0C,0x04,0x04,0x04,0x04,0x04,0x0E,0x00, // 6Ch 'l'
+    0x00,0x00,0x1A,0x15,0x15,0x15,0x15,0x00, // 6Dh 'm'
+    0x00,0x00,0x1E,0x11,0x11,0x11,0x11,0x00, // 6Eh 'n'
+    0x00,0x00,0x0E,0x11,0x11,0x11,0x0E,0x00, // 6Fh 'o'
+    0x00,0x00,0x1E,0x11,0x11,0x1E,0x10,0x10, // 70h 'p'
+    0x00,0x00,0x0F,0x11,0x11,0x0F,0x01,0x01, // 71h 'q'
+    0x00,0x00,0x16,0x19,0x10,0x10,0x10,0x00, // 72h 'r'
+    0x00,0x00,0x0F,0x10,0x0E,0x01,0x1E,0x00, // 73h 's'
+    0x08,0x08,0x1C,0x08,0x08,0x09,0x06,0x00, // 74h 't'
+    0x00,0x00,0x11,0x11,0x11,0x13,0x0D,0x00, // 75h 'u'
+    0x00,0x00,0x11,0x11,0x11,0x0A,0x04,0x00, // 76h 'v'
+    0x00,0x00,0x11,0x11,0x15,0x15,0x0A,0x00, // 77h 'w'
+    0x00,0x00,0x11,0x0A,0x04,0x0A,0x11,0x00, // 78h 'x'
+    0x00,0x00,0x11,0x11,0x11,0x0F,0x01,0x0E, // 79h 'y'
+    0x00,0x00,0x1F,0x02,0x04,0x08,0x1F,0x00, // 7Ah 'z'
+    0x10,0x11,0x12,0x04,0x0A,0x0F,0x02,0x00, // 7Bh '¼'
+    0x0A,0x0A,0x0A,0x0A,0x0A,0x0A,0x0A,0x00, // 7Ch '‖'
+    0x18,0x05,0x1A,0x04,0x0A,0x0F,0x02,0x00, // 7Dh '¾'
+    0x00,0x04,0x00,0x1F,0x00,0x04,0x00,0x00, // 7Eh '÷'
+    0x1F,0x1F,0x1F,0x1F,0x1F,0x1F,0x1F,0x1F, // 7Fh '█'
+  ];
+
+  // Exact 13-glyph ETS 300 706 Spanish/Catalan Option 5 patch from ttxbios.asm
+  const ES_CODE_TAB = [0x03,0x04,0x20,0x3B,0x3C,0x3D,0x3E,0x3F,0x40,0x5B,0x5C,0x5D,0x5E];
+  const FONT_ES = [
+    0x00,0x00,0x0E,0x10,0x10,0x0E,0x04,0x0C, // 23h 'ç'
+    0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04,0x00, // 24h '$'
+    0x04,0x00,0x04,0x04,0x04,0x04,0x04,0x00, // 40h '¡'
+    0x02,0x04,0x0E,0x01,0x0F,0x11,0x0F,0x00, // 5Bh 'á'
+    0x02,0x04,0x0E,0x11,0x1F,0x10,0x0E,0x00, // 5Ch 'é'
+    0x02,0x04,0x0C,0x04,0x04,0x04,0x0E,0x00, // 5Dh 'í'
+    0x02,0x04,0x0E,0x11,0x11,0x11,0x0E,0x00, // 5Eh 'ó'
+    0x02,0x04,0x11,0x11,0x11,0x13,0x0D,0x00, // 5Fh 'ú'
+    0x04,0x00,0x04,0x08,0x10,0x11,0x0E,0x00, // 60h '¿'
+    0x0A,0x00,0x11,0x11,0x11,0x13,0x0D,0x00, // 7Bh 'ü'
+    0x0D,0x12,0x1E,0x11,0x11,0x11,0x11,0x00, // 7Ch 'ñ'
+    0x08,0x04,0x0E,0x11,0x1F,0x10,0x0E,0x00, // 7Dh 'è'
+    0x08,0x04,0x0E,0x01,0x0F,0x11,0x0F,0x00, // 7Eh 'à'
+  ];
+
+  // Special clickable glyphs for UK vs ES
+  const SPECIAL_UK = [
+    { ch: '£', code: 0x23 }, { ch: '←', code: 0x5B }, { ch: '½', code: 0x5C },
+    { ch: '→', code: 0x5D }, { ch: '↑', code: 0x5E }, { ch: '#', code: 0x5F },
+    { ch: '—', code: 0x60 }, { ch: '¼', code: 0x7B }, { ch: '‖', code: 0x7C },
+    { ch: '¾', code: 0x7D }, { ch: '÷', code: 0x7E }, { ch: '█', code: 0x7F },
+  ];
+  const SPECIAL_ES = [
+    { ch: 'ç', code: 0x23 }, { ch: '¡', code: 0x40 }, { ch: 'á', code: 0x5B },
+    { ch: 'é', code: 0x5C }, { ch: 'í', code: 0x5D }, { ch: 'ó', code: 0x5E },
+    { ch: 'ú', code: 0x5F }, { ch: '¿', code: 0x60 }, { ch: 'ü', code: 0x7B },
+    { ch: 'ñ', code: 0x7C }, { ch: 'è', code: 0x7D }, { ch: 'à', code: 0x7E },
+    { ch: '█', code: 0x7F },
+  ];
+
+  const ES_KEY_MAP = {
+    'ç': 0x23, 'Ç': 0x23, '¡': 0x40,
+    'á': 0x5B, 'Á': 0x5B, 'é': 0x5C, 'É': 0x5C,
+    'í': 0x5D, 'Í': 0x5D, 'ó': 0x5E, 'Ó': 0x5E,
+    'ú': 0x5F, 'Ú': 0x5F, '¿': 0x60,
+    'ü': 0x7B, 'Ü': 0x7B, 'ñ': 0x7C, 'Ñ': 0x7C,
+    'è': 0x7D, 'È': 0x7D, 'à': 0x7E, 'À': 0x7E,
+  };
+
+  function getGlyphRow(idx0_95, r, charset) {
+    if (charset === 1) {
+      const pos = ES_CODE_TAB.indexOf(idx0_95);
+      if (pos >= 0) return FONT_ES[pos * 8 + r];
+    }
+    return FONT_UK[idx0_95 * 8 + r];
+  }
+
+  // Exact SAA5050_ROUND diagonal rounding from ttxbios.asm
+  function saa5050Round(C, N) {
+    const mask = (~C) & N & 0x1F;
+    const cm = C & (~N) & 0x1F;
+    const L = (C | (mask & (cm >> 1))) & 0x1F;
+    const R = (C | (mask & ((cm << 1) & 0x1F))) & 0x1F;
+    return { L, R };
+  }
+
+  // Sixel helpers (Teletext mosaic encoding: bits 0..4 = TL,TR,ML,MR,BL; bit 6 = BR)
+  function isMosaicChar(b7) {
+    return (b7 >= 0x20 && b7 <= 0x3F) || (b7 >= 0x60 && b7 <= 0x7F);
+  }
+  function byteToSixelMask(b7) {
+    if (!isMosaicChar(b7)) return 0;
+    return (b7 & 0x1F) | ((b7 & 0x40) ? 0x20 : 0);
+  }
+  function sixelMaskToByte(mask6) {
+    return 0x20 | (mask6 & 0x1F) | ((mask6 & 0x20) ? 0x40 : 0);
+  }
+
+  // ==========================================================================
+  // Exact RESOLVE_ROW + Double Height Cascade (verbatim from ttxbios.asm)
+  // ==========================================================================
+  function computeDoubleHeightRows(buf) {
+    const rowIsBot = new Uint8Array(ROWS);
+    let prevDh = false;
+    for (let r = 0; r < ROWS; r++) {
+      if (prevDh) {
+        rowIsBot[r] = 1;
+        prevDh = false;
+      } else {
+        rowIsBot[r] = 0;
+        let hasDh = false;
+        const off = r * COLS;
+        for (let c = 0; c < COLS; c++) {
+          if ((buf[off + c] & 0x7F) === 0x0D) { hasDh = true; break; }
+        }
+        prevDh = hasDh;
+      }
+    }
+    return rowIsBot;
+  }
+
+  function resolveRow(buf, row, rowIsBot, reveal) {
+    const isBot = rowIsBot[row] !== 0;
+    const srcRow = isBot ? (row - 1) : row;
+    const off = srcRow * COLS;
+
+    let fg = 7, bg = 0, graph = false, flash = false, dh = false;
+    let sep = false, conceal = false, hold = false;
+    let heldCh = 0x20, heldSep = false;
+
+    const cells = new Array(COLS);
+
+    const makeMosaicCode = (d, s) => {
+      return 0x80 | (s ? 0x40 : 0) | (d & 0x1F) | ((d & 0x40) ? 0x20 : 0);
+    };
+
+    const emitBlank = (col, rawByte) => {
+      cells[col] = {
+        raw: rawByte,
+        code: 0,
+        fg: 0,
+        bg,
+        flash: false,
+        dh: false,
+        isBot,
+        stateFg: fg,
+        stateBg: bg,
+        stateGraph: graph,
+        stateFlash: flash,
+        stateDh: dh,
+        stateSep: sep,
+        stateConceal: conceal,
+        stateHold: hold,
+      };
+    };
+
+    const emitCode = (col, rawByte, code) => {
+      if (conceal && !reveal) { emitBlank(col, rawByte); return; }
+      if (isBot && !dh) { emitBlank(col, rawByte); return; }
+      cells[col] = {
+        raw: rawByte,
+        code,
+        fg,
+        bg,
+        flash,
+        dh,
+        isBot,
+        stateFg: fg,
+        stateBg: bg,
+        stateGraph: graph,
+        stateFlash: flash,
+        stateDh: dh,
+        stateSep: sep,
+        stateConceal: conceal,
+        stateHold: hold,
+      };
+    };
+
+    for (let col = 0; col < COLS; col++) {
+      const raw = buf[off + col];
+      const b7 = raw & 0x7F;
+
+      if (b7 < 0x20) {
+        // 1) SET-AT rules
+        if (b7 === 0x09) flash = false;
+        else if (b7 === 0x0C) { if (dh) { dh = false; heldSep = false; heldCh = 0x20; } }
+        else if (b7 === 0x18) conceal = true;
+        else if (b7 === 0x19) sep = false;
+        else if (b7 === 0x1A) sep = true;
+        else if (b7 === 0x1C) bg = 0;
+        else if (b7 === 0x1D) bg = fg;
+        else if (b7 === 0x1E) hold = true;
+
+        // 2) Emit control cell (blank or held mosaic)
+        if (graph && hold) emitCode(col, raw, makeMosaicCode(heldCh, heldSep));
+        else emitBlank(col, raw);
+
+        // 3) SET-AFTER rules
+        if (b7 <= 0x07) {
+          if (graph) { graph = false; heldSep = false; heldCh = 0x20; }
+          fg = b7;
+          conceal = false;
+        } else if (b7 === 0x08) {
+          flash = true;
+        } else if (b7 === 0x0D) {
+          if (!dh) { dh = true; heldSep = false; heldCh = 0x20; }
+        } else if (b7 >= 0x10 && b7 <= 0x17) {
+          if (!graph) { graph = true; heldSep = false; heldCh = 0x20; }
+          fg = b7 & 0x07;
+          conceal = false;
+        } else if (b7 === 0x1F) {
+          hold = false; heldSep = false; heldCh = 0x20;
+        }
+      } else {
+        // Printable / Mosaic (20h..7Fh)
+        if (graph && (b7 & 0x20) !== 0) {
+          heldCh = b7;
+          heldSep = sep;
+          emitCode(col, raw, makeMosaicCode(b7, sep));
+        } else {
+          // Alpha or Blast-Through Alphanumeric (40h..5Fh does NOT overwrite heldCh)
+          emitCode(col, raw, b7 - 0x20);
+        }
+      }
+    }
+    return cells;
+  }
+
+  // ==========================================================================
+  // Exact 480x400 Pixel Renderer (MODE &87 Progressive & MODE &88 Interlaced)
+  // ==========================================================================
+  function renderScreen(canvas, buf, opts) {
+    const W = COLS * CELL_W; // 480
+    const H = ROWS * CELL_H; // 400
+    if (canvas.width !== W || canvas.height !== H) {
+      canvas.width = W; canvas.height = H;
+    }
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(W, H);
+    const d = img.data;
+
+    const mode = opts.mode || 0;         // 0 = MODE &87 Prog, 1 = MODE &88 Interlaced
+    const charset = opts.charset || 0;   // 0 = UK, 1 = ES
+    const reveal = !!opts.reveal;
+    const flashOff = !!opts.flashOff;
+
+    const rowIsBot = computeDoubleHeightRows(buf);
+    const resolvedAll = new Array(ROWS);
+
+    const putPx = (x, y, colIdx) => {
+      const p = (y * W + x) * 4;
+      const rgb = TTX_COLORS[colIdx & 7];
+      d[p] = rgb[0]; d[p + 1] = rgb[1]; d[p + 2] = rgb[2]; d[p + 3] = 255;
+    };
+
+    for (let row = 0; row < ROWS; row++) {
+      const cells = resolveRow(buf, row, rowIsBot, reveal);
+      resolvedAll[row] = cells;
+
+      for (let col = 0; col < COLS; col++) {
+        const cell = cells[col];
+        const x0 = col * CELL_W;
+        const y0 = row * CELL_H;
+        const hideFlash = cell.flash && flashOff;
+        const fg = cell.fg, bg = cell.bg;
+
+        for (let scan = 0; scan < 8; scan++) {
+          const effR = cell.dh ? ((scan >> 1) + (cell.isBot ? 4 : 0)) : scan;
+
+          // Compute the 2 vertical display lines for this scan (yEven = Page 0, yOdd = Page 1)
+          const yEven = y0 + scan * 2;
+          const yOdd  = yEven + 1;
+
+          if (hideFlash || cell.code === 0) {
+            for (let dx = 0; dx < 12; dx++) {
+              putPx(x0 + dx, yEven, bg);
+              putPx(x0 + dx, yOdd, bg);
+            }
+            continue;
+          }
+
+          if ((cell.code & 0x80) !== 0) {
+            // 6-Sixel Mosaic
+            const isSep = (cell.code & 0x40) !== 0;
+            let pairBits = 0, isGapRow = false;
+            if (effR < 3) { pairBits = cell.code & 3; isGapRow = (effR === 2); }
+            else if (effR < 6) { pairBits = (cell.code >> 2) & 3; isGapRow = (effR === 5); }
+            else { pairBits = (cell.code >> 4) & 3; isGapRow = (effR === 7); }
+
+            for (let field = 0; field < 2; field++) {
+              const py = field === 0 ? yEven : yOdd;
+              // In interlaced mode, separated vertical gap is 1 line (field 1 only); in prog, both lines
+              const gapNow = isSep && isGapRow && (mode === 0 || field === 1);
+              const bL = gapNow ? 0 : (pairBits & 1);
+              const bR = gapNow ? 0 : ((pairBits >> 1) & 1);
+
+              // Left half (6 px)
+              for (let dx = 0; dx < 6; dx++) {
+                const on = bL && (!isSep || (dx >= 1 && dx <= 4));
+                putPx(x0 + dx, py, on ? fg : bg);
+              }
+              // Right half (6 px)
+              for (let dx = 0; dx < 6; dx++) {
+                const on = bR && (!isSep || (dx >= 1 && dx <= 4));
+                putPx(x0 + 6 + dx, py, on ? fg : bg);
+              }
+            }
+            continue;
+          }
+
+          // Alphanumeric glyph (code = 1..95)
+          const C = getGlyphRow(cell.code, effR, charset);
+          if (mode === 0) {
+            // MODE &87 Progressive: 5 doubled columns (10 px) + 2 px BG spacing
+            for (let b = 0; b < 5; b++) {
+              const on = ((C >> (4 - b)) & 1) !== 0;
+              const colIdx = on ? fg : bg;
+              putPx(x0 + b * 2,     yEven, colIdx);
+              putPx(x0 + b * 2 + 1, yEven, colIdx);
+              putPx(x0 + b * 2,     yOdd,  colIdx);
+              putPx(x0 + b * 2 + 1, yOdd,  colIdx);
+            }
+            putPx(x0 + 10, yEven, bg); putPx(x0 + 11, yEven, bg);
+            putPx(x0 + 10, yOdd,  bg); putPx(x0 + 11, yOdd,  bg);
+          } else {
+            // MODE &88 Interlaced 512x424i with exact Mullard SAA5050 rounding!
+            const prevC = effR > 0 ? getGlyphRow(cell.code, effR - 1, charset) : 0;
+            const nextC = effR < 7 ? getGlyphRow(cell.code, effR + 1, charset) : 0;
+
+            for (let field = 0; field < 2; field++) {
+              const py = field === 0 ? yEven : yOdd;
+              let N = C;
+              if (!cell.dh) {
+                N = (field === 0) ? prevC : nextC;
+              } else {
+                const oddScan = scan & 1;
+                if (field === 0 && oddScan === 0) N = prevC;
+                else if (field === 1 && oddScan === 1) N = nextC;
+                else N = C;
+              }
+              const { L, R } = saa5050Round(C, N);
+              for (let b = 0; b < 5; b++) {
+                const bitL = ((L >> (4 - b)) & 1) !== 0;
+                const bitR = ((R >> (4 - b)) & 1) !== 0;
+                putPx(x0 + b * 2,     py, bitL ? fg : bg);
+                putPx(x0 + b * 2 + 1, py, bitR ? fg : bg);
+              }
+              putPx(x0 + 10, py, bg);
+              putPx(x0 + 11, py, bg);
+            }
+          }
+        }
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+    return { resolvedAll, rowIsBot };
+  }
+
+  // ==========================================================================
+  // Exporters (BBC BASIC PRINT/VDU, .TTX Loader, POKE, DATA+LOAD_MEM, Viewdata)
+  // ==========================================================================
+  function createEmptyBuffer() {
+    const b = new Uint8Array(COLS * ROWS);
+    b.fill(0x20);
+    return b;
+  }
+
+  // Build Viewdata/Prestel byte stream (24 rows, ESC 1Bh + 40h..5Fh for 80h..9Fh)
+  function buildViewdataStream(buf) {
+    const out = [0x0C]; // FF = CLS
+    for (let r = 0; r < 24; r++) {
+      let last = 39;
+      while (last >= 0 && buf[r * COLS + last] === 0x20) last--;
+      if (last < 0) {
+        if (r < 23) out.push(0x0D, 0x0A);
+        continue;
+      }
+      for (let c = 0; c <= last; c++) {
+        const b = buf[r * COLS + c] & 0x7F;
+        if (b < 0x20) out.push(0x1B, 0x40 | b);
+        else out.push(b);
+      }
+      if (last < 39 && r < 23) out.push(0x0D, 0x0A);
+    }
+    return new Uint8Array(out);
+  }
+
+  function hex2(v) { return '&' + (v & 0xFF).toString(16).toUpperCase().padStart(2, '0'); }
+
+  function encodeBasicRowExpr(buf, row) {
+    // Trim trailing spaces
+    const off = row * COLS;
+    let last = COLS - 1;
+    while (last >= 0 && buf[off + last] === 0x20) last--;
+    if (last < 0) return null;
+
+    const parts = [];
+    let str = '';
+    const flushStr = () => { if (str) { parts.push('"' + str + '"'); str = ''; } };
+
+    for (let c = 0; c <= last; c++) {
+      const raw = buf[off + c];
+      const b7 = raw & 0x7F;
+      if (b7 < 0x20) {
+        flushStr();
+        parts.push(`CHR$(${128 + b7})`);
+      } else if (b7 === 0x22) {
+        flushStr();
+        parts.push('CHR$(34)');
+      } else if (b7 >= 0x20 && b7 <= 0x7E) {
+        str += String.fromCharCode(b7);
+      } else {
+        flushStr();
+        parts.push(`CHR$(${b7})`);
+      }
+    }
+    flushStr();
+    return { expr: parts.join(';'), fullWidth: last === COLS - 1 };
+  }
+
+  function generateBasic(state, opts) {
+    const buf = state.buf;
+    const mode = state.mode;       // 0 = MODE &87, 1 = MODE &88
+    const charset = state.charset; // 0 = UK, 1 = ES
+    const target = opts.target || 'print';
+    const initStyle = opts.initStyle || 'sys'; // 'sys' or 'mode'
+    const startLine = Number(opts.startLine) || 10;
+    const step = Number(opts.step) || 10;
+    const wrapProc = !!opts.wrapProc;
+    const procName = (opts.procName || 'PROC_teletexto').replace(/[^A-Za-z0-9_]/g, '') || 'PROC_teletexto';
+    const fileName = (opts.fileName || 'PAGINA.TTX').toUpperCase();
+    const addFlashLoop = !!opts.addFlashLoop;
+
+    const lines = [];
+    let ln = startLine;
+    const emit = (s) => { lines.push(`${ln} ${s}`); ln += step; };
+
+    const modeName = mode === 1 ? 'MODE &88 (Entrelazado 512x424i SAA5050)' : 'MODE &87 (Progresivo 512x212)';
+    const csName = charset === 1 ? 'ES (ETS 300 706)' : 'UK (BBC Micro)';
+
+    emit('REM =============================================================');
+    emit(`REM Pagina Teletexto MSX2 - ${modeName} | Charset: ${csName}`);
+    emit('REM Requiere TTX.LIB v1.05 cargado en MSX-DOS 2 (LD TTX.LIB)');
+    emit('REM =============================================================');
+    if (wrapProc) emit(`DEF ${procName}`);
+
+    // Mode initialization
+    if (initStyle === 'mode') {
+      emit(`MODE ${mode === 1 ? '&88' : '&87'}`);
+      if (charset === 1) emit('SYS 154, 16, 3 : REM Auto-flush ON + Charset ES');
+    } else {
+      emit(`SYS 154, 2, ${mode}, ${charset} TO ver%, md%`);
+    }
+
+    if (target === 'file_loader') {
+      emit('REM Carga instantanea de 1000 bytes desde disco (0 bytes de RAM BASIC)');
+      emit(`$&80 = "${fileName}"`);
+      emit('SYS 154, 14, 0, 0 TO err%, nb%');
+      emit('IF err% <> 0 THEN PRINT "ERROR cargando ' + fileName + ' ("; err%; ")"');
+      emit('SYS 154, 11, 0, 0 : REM Ocultar cursor');
+    } else if (target === 'print') {
+      emit('SYS 154, 16, ' + (charset === 1 ? 2 : 0) + ' : REM Auto-flush OFF durante dibujado');
+      emit('SYS 154, 8 : REM Limpiar pantalla');
+      for (let r = 0; r < ROWS; r++) {
+        const enc = encodeBasicRowExpr(buf, r);
+        if (!enc) continue;
+        emit(`SYS 154, 9, 0, ${r} : PRINT ${enc.expr};`);
+      }
+      emit('SYS 154, 11, 0, 0 : SYS 154, 4 : REM Ocultar cursor y volcar VRAM');
+      emit('SYS 154, 16, ' + (charset === 1 ? 3 : 1) + ' : REM Restaurar auto-flush');
+    } else if (target === 'poke') {
+      emit('LOCAL i%, x%, y%, b%');
+      emit('SYS 154, 16, ' + (charset === 1 ? 2 : 0));
+      emit('SYS 154, 8');
+      const triples = [];
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const b = buf[r * COLS + c];
+          if (b !== 0x20) triples.push([c, r, b]);
+        }
+      }
+      const restLn = ln + step * 5;
+      emit(`RESTORE ${restLn}`);
+      emit('REPEAT');
+      emit('  READ x%, y%, b% : IF x% >= 0 THEN SYS 154, 5, x%, y%, b%');
+      emit('UNTIL x% < 0');
+      emit('SYS 154, 11, 0, 0 : SYS 154, 4');
+      if (wrapProc) emit('ENDPROC');
+      for (let i = 0; i < triples.length; i += 5) {
+        const chunk = triples.slice(i, i + 5).flat().join(',');
+        emit(`DATA ${chunk}`);
+      }
+      emit('DATA -1,0,0');
+      return { text: lines.join('\r\n'), lineCount: lines.length };
+    } else if (target === 'data_rle') {
+      // Compact RLE stream decoded directly into 1000-byte RAM buffer and sent via SYS 154, 17!
+      const rle = [];
+      let i = 0;
+      while (i < 1000) {
+        const b = buf[i];
+        let run = 1;
+        while (i + run < 1000 && buf[i + run] === b && run < 255) run++;
+        rle.push(run, b);
+        i += run;
+      }
+      emit('LOCAL p%, n%, b%, k%');
+      emit('DIM TTX_P% 999 : p% = 0');
+      const restLn = ln + step * 6;
+      emit(`RESTORE ${restLn}`);
+      emit('REPEAT');
+      emit('  READ n%, b% : IF n% > 0 THEN FOR k% = 1 TO n% : TTX_P%?p% = b% : p% = p% + 1 : NEXT k%');
+      emit('UNTIL n% = 0');
+      emit('SYS 154, 11, 0, 0 : SYS 154, 17, TTX_P%, 1000 : REM Volcado bloque 1000B');
+      if (wrapProc) emit('ENDPROC');
+      for (let j = 0; j < rle.length; j += 16) {
+        emit('DATA ' + rle.slice(j, j + 16).join(','));
+      }
+      emit('DATA 0,0');
+      return { text: lines.join('\r\n'), lineCount: lines.length };
+    } else if (target === 'viewdata') {
+      const vdt = buildViewdataStream(buf);
+      emit(`REM Modo Viewdata/Prestel (stream ${vdt.length} bytes, ESC 1Bh + 40h..5Fh)`);
+      emit(`SYS 154, 16, ${charset === 1 ? 6 : 4} : REM Viewdata ON, auto-flush OFF`);
+      const restLn = ln + step * 5;
+      emit('LOCAL i%, b%');
+      emit(`RESTORE ${restLn}`);
+      emit(`FOR i% = 1 TO ${vdt.length} : READ b% : SYS 154, 1, b% : NEXT i%`);
+      emit('SYS 154, 11, 0, 0 : SYS 154, 4');
+      if (wrapProc) emit('ENDPROC');
+      for (let j = 0; j < vdt.length; j += 16) {
+        emit('DATA ' + Array.from(vdt.slice(j, j + 16)).join(','));
+      }
+      return { text: lines.join('\r\n'), lineCount: lines.length };
+    }
+
+    if (addFlashLoop && !wrapProc) {
+      emit('REM Bucle interactivo: R = Reveal ocultos, ESC = Salir');
+      emit('rev% = 0');
+      emit('REPEAT');
+      emit('  SYS 154, 13, 255 TO ph% : REM Parpadeo 3:1 automatico por JIFFY');
+      emit('  k% = INKEY(1)');
+      emit('  IF k% = 82 OR k% = 114 THEN rev% = 1 - rev% : SYS 154, 12, rev%');
+      emit('UNTIL k% = 27');
+      emit('SYS 154, 3 : MODE 0 : END');
+    }
+
+    if (wrapProc) emit('ENDPROC');
+    return { text: lines.join('\r\n'), lineCount: lines.length };
+  }
+
+  // ==========================================================================
+  // Built-in Authentic Demo Pages (1: BBC/MSX2 Magazine, 2: Spanish Viewdata)
+  // ==========================================================================
+  function writeRowStr(buf, row, col, tokens) {
+    let x = col;
+    for (const tk of tokens) {
+      if (typeof tk === 'number') {
+        if (x < COLS) buf[row * COLS + x++] = tk;
+      } else if (typeof tk === 'string') {
+        for (let i = 0; i < tk.length && x < COLS; i++) {
+          const ch = tk[i];
+          if (ES_KEY_MAP[ch] !== undefined) buf[row * COLS + x++] = ES_KEY_MAP[ch];
+          else buf[row * COLS + x++] = tk.charCodeAt(i) & 0x7F;
+        }
+      }
+    }
+  }
+
+  function createDemoPageMSX() {
+    const buf = createEmptyBuffer();
+    // Row 0: Classic Ceefax-style header bar
+    writeRowStr(buf, 0, 0, [0x87, 'P100 ', 0x86, 'MSX2-TTX ', 0x83, '100 ', 0x87, 'SAB 19 DIC ', 0x83, '12:00/00']);
+    // Row 1: Blue banner with Double Height yellow title (occupies rows 1 & 2!)
+    writeRowStr(buf, 1, 0, [0x84, 0x9D, 0x8D, 0x83, '  MSX2 TELETEXTO  MODE &87/&88   ']);
+    // Row 3: Separator bar in cyan mosaic
+    writeRowStr(buf, 3, 0, [0x96, '\x2C'.repeat(39)]);
+    // Rows 4..8: Mosaic MSX2 badge on left + intro text on right
+    writeRowStr(buf, 4, 0, [0x91, 0x7F, 0x6F, 0x7F, 0x20, 0x93, 0x7F, 0x2F, 0x7F, 0x20, 0x86, 'Driver TTX.LIB v1.05 (SAA5050)']);
+    writeRowStr(buf, 5, 0, [0x91, 0x7F, 0x25, 0x7F, 0x20, 0x93, 0x35, 0x7F, 0x2A, 0x20, 0x87, 'Resolucion: 512x212 / 512x424i']);
+    writeRowStr(buf, 6, 0, [0x91, 0x7F, 0x20, 0x7F, 0x20, 0x93, 0x7F, 0x70, 0x7F, 0x20, 0x82, 'Charset ES: á é í ó ú ñ ü ¡ ¿']);
+    writeRowStr(buf, 7, 0, [0x96, '\x23'.repeat(9), 0x87, '40x25 celdas · 80x75 sixels']);
+    // Row 9: Separated graphics showcase
+    writeRowStr(buf, 9, 0, [0x83, 'Mosaicos:', 0x92, 0x7F,0x7F,0x7F, 0x9A, 0x7F,0x7F,0x7F, 0x99, 0x87, ' Contiguo / Separado']);
+    // Row 10: Hold graphics showcase
+    writeRowStr(buf, 10, 0, [0x83, 'Hold Gfx:', 0x96, 0x9E, 0x7F, 0x93, 0x7F, 0x95, 0x7F, 0x91, 0x7F, 0x9F, 0x87, ' Sin huecos negros']);
+    // Row 12..13: Double Height Alert + Flash
+    writeRowStr(buf, 12, 0, [0x81, 0x9D, 0x8D, 0x88, 0x83, '  ALERTA FLASH 50Hz ACTIVO!  ', 0x89]);
+    // Row 15: News / Adventure index
+    writeRowStr(buf, 15, 0, [0x86, 0x9D, 0x80, ' INDICE DE SERVICIOS MSX-DOS 2        ']);
+    writeRowStr(buf, 16, 0, [0x83, ' 101 ', 0x87, 'Motor de Aventuras BBC BASIC V5']);
+    writeRowStr(buf, 17, 0, [0x83, ' 200 ', 0x87, 'Graficos V9938 GRX.LIB & AGX.LIB']);
+    writeRowStr(buf, 18, 0, [0x83, ' 300 ', 0x87, 'Sintesis AY-3-8910 + Konami SCC']);
+    writeRowStr(buf, 19, 0, [0x83, ' 400 ', 0x87, 'Conexion Viewdata / Prestel UNAPI']);
+    // Row 21: Concealed quiz answer (test Reveal button!)
+    writeRowStr(buf, 21, 0, [0x82, 'Pista secreta (REVEAL):', 0x98, 0x83, 'FLOYD EMPUJA!']);
+    // Row 23: Color test bar
+    writeRowStr(buf, 23, 0, [
+      0x81, 0x9D, ' ROJ ', 0x82, 0x9D, ' VER ', 0x83, 0x9D, 0x80, 'AMA ',
+      0x84, 0x9D, 0x87, 'AZU ', 0x85, 0x9D, ' MAG ', 0x86, 0x9D, 0x80, 'CIA ',
+      0x87, 0x9D, 0x80, 'BLA ',
+    ]);
+    // Row 24: Fastext footer buttons
+    writeRowStr(buf, 24, 0, [0x81, 'Inicio   ', 0x82, 'Indice   ', 0x83, 'Noticias  ', 0x86, 'Guardar']);
+    return { mode: 1, charset: 1, buf };
+  }
+
+  function createDemoPageUK() {
+    const buf = createEmptyBuffer();
+    writeRowStr(buf, 0, 0, [0x87, 'P100 ', 0x83, 'CEEFAX 1 ', 0x87, '100 SAT 19 DEC ', 0x83, '12:00/00']);
+    writeRowStr(buf, 1, 0, [0x84, 0x9D, 0x8D, 0x87, '   BBC MICRO MODE 7 ON MSX2   ']);
+    writeRowStr(buf, 3, 0, [0x93, '\x7F'.repeat(39)]);
+    writeRowStr(buf, 5, 0, [0x86, 'Mullard SAA5050 UK Character Set:']);
+    writeRowStr(buf, 7, 0, [0x87, 'Price: \x23199  Fractions: \x7B \x5C \x7D  Div: \x7E']);
+    writeRowStr(buf, 8, 0, [0x87, 'Arrows: \x5B \x5E \x5D  Hash: \x5F  Bar: \x7C  Dash: \x60']);
+    writeRowStr(buf, 10, 0, [0x83, 'Blast-Through Alphanumerics in Graph:']);
+    writeRowStr(buf, 11, 0, [0x92, 0x7F, 0x7F, ' HELLO MODE 7 ', 0x7F, 0x7F, 0x96, 0x7F, ' MSX2 ', 0x7F]);
+    writeRowStr(buf, 13, 0, [0x85, 0x9D, 0x8D, 0x87, '  512x424i DIAGONAL ROUNDING  ']);
+    writeRowStr(buf, 16, 0, [0x87, 'Switch between MODE &87 (Progressive)']);
+    writeRowStr(buf, 17, 0, [0x87, 'and MODE &88 (Interlaced Rounded) in']);
+    writeRowStr(buf, 18, 0, [0x87, 'the top bar to inspect SAA5050 curves!']);
+    writeRowStr(buf, 20, 0, [0x82, 'Quiz answer (press Reveal):', 0x98, 0x83, '42!']);
+    writeRowStr(buf, 22, 0, [0x88, 0x81, '*** FLASHING TELETEXT INDICATOR ***', 0x89]);
+    writeRowStr(buf, 24, 0, [0x81, 'News     ', 0x82, 'Sport    ', 0x83, 'Weather   ', 0x86, 'Index']);
+    return { mode: 1, charset: 0, buf };
+  }
+
+  global.MsxTtx = {
+    COLS,
+    ROWS,
+    CELL_W,
+    CELL_H,
+    TTX_COLORS,
+    TTX_HEX,
+    COLOR_NAMES,
+    CTRL_INFO,
+    FONT_UK,
+    FONT_ES,
+    ES_CODE_TAB,
+    SPECIAL_UK,
+    SPECIAL_ES,
+    ES_KEY_MAP,
+    getGlyphRow,
+    saa5050Round,
+    isMosaicChar,
+    byteToSixelMask,
+    sixelMaskToByte,
+    computeDoubleHeightRows,
+    resolveRow,
+    renderScreen,
+    createEmptyBuffer,
+    buildViewdataStream,
+    generateBasic,
+    createDemoPageMSX,
+    createDemoPageUK,
+  };
+})(window);
+
+</script>
+  <script>
+/* ============================================================================
+ * MSX2 Teletext Studio — Interactive 40x25 / 80x75 Sixel & Control Code UI
+ * ============================================================================ */
+(function () {
+  'use strict';
+
+  const T = window.MsxTtx;
+  const $ = (id) => document.getElementById(id);
+
+  const TOOLS = [
+    { id: 'text',   label: 'Texto',    key: 'F1', hint: 'Escribe directamente en pantalla (flechas, Enter, Backspace, tildes ES).' },
+    { id: 'sixel',  label: 'Sixel',    key: 'F2', hint: 'Pinta/borra subpixeles 80x75 (clic izq=ON, clic der=OFF).' },
+    { id: 'brush',  label: 'Pincel',   key: 'F3', hint: 'Estampa el caracter/codigo seleccionado en celdas.' },
+    { id: 'rect',   label: 'Bloque',   key: 'F4', hint: 'Arrastra para rellenar un rectangulo de celdas con el sello actual.' },
+    { id: 'fill',   label: 'Relleno',  key: 'F5', hint: 'Inundacion de celdas con el caracter/sello actual.' },
+    { id: 'picker', label: 'Gotas',    key: 'F6', hint: 'Toma el byte exacto de una celda como sello actual.' },
+  ];
+
+  const ATTRS = [
+    { code: 0x88, label: 'Flash',    hex: '&88' },
+    { code: 0x89, label: 'Steady',   hex: '&89' },
+    { code: 0x8C, label: 'Normal H', hex: '&8C' },
+    { code: 0x8D, label: 'Double H', hex: '&8D' },
+    { code: 0x98, label: 'Conceal',  hex: '&98' },
+    { code: 0x99, label: 'Contig.',  hex: '&99' },
+    { code: 0x9A, label: 'Separ.',   hex: '&9A' },
+    { code: 0x9C, label: 'Black BG', hex: '&9C' },
+    { code: 0x9D, label: 'New BG',   hex: '&9D' },
+    { code: 0x9E, label: 'Hold Gfx', hex: '&9E' },
+    { code: 0x9F, label: 'Release',  hex: '&9F' },
+    { code: 0x20, label: 'Espacio',  hex: '&20' },
+  ];
+
+  const MOSAIC_STAMPS = [
+    { label: '█', code: 0x7F, title: 'Sixel lleno (&7F)' },
+    { label: '▀', code: 0x2F, title: 'Mitad superior (&2F)' },
+    { label: '▄', code: 0x7C, title: 'Mitad inferior (&7C)' },
+    { label: '▌', code: 0x35, title: 'Mitad izquierda (&35)' },
+    { label: '▐', code: 0x6A, title: 'Mitad derecha (&6A)' },
+    { label: '─', code: 0x2C, title: 'Barra media (&2C)' },
+    { label: '═', code: 0x63, title: 'Barra sup+inf (&63)' },
+  ];
+
+  const state = {
+    mode: 1,             // 0 = MODE &87 Prog, 1 = MODE &88 Interlaced SAA5050
+    charset: 1,          // 0 = UK BBC, 1 = ES ETS 300 706
+    buf: T.createEmptyBuffer(),
+    curX: 0,
+    curY: 0,
+    tool: 'text',
+    stampByte: 0x7F,     // Current brush/rect/fill byte
+    sixelColor: 3,       // Graphics color auto-hint for sixel mode (0..7)
+    autoGfxCode: true,   // Auto-insert graphics color if drawing sixel on alpha cell
+    insertMode: false,
+
+    // View overlays
+    zoom: 1.5,
+    showGrid: true,
+    showSixelGrid: false,
+    showCtrlCodes: true,
+    reveal: false,
+    flashMode: '3:1',    // '3:1', '1:1', 'off'
+    flashOff: false,
+    flashTick: 0,
+    flashTimer: null,
+    cursorVisible: true,
+
+    // Cached render info
+    lastResolved: null,
+    lastRowIsBot: null,
+
+    // Drag
+    drawing: false,
+    drawBtn: 0,
+    dragStart: null,
+    dragCur: null,
+
+    // History
+    history: [],
+    redoStack: [],
+
+    // Export options
+    exportOpts: {
+      target: 'print',
+      initStyle: 'sys',
+      startLine: 10,
+      step: 10,
+      wrapProc: false,
+      procName: 'PROC_teletexto',
+      fileName: 'PAGINA.TTX',
+      addFlashLoop: true,
+    },
+  };
+
+  // ==========================================================================
+  // History (Undo / Redo)
+  // ==========================================================================
+  function pushHistory() {
+    state.history.push(Array.from(state.buf));
+    if (state.history.length > 60) state.history.shift();
+    state.redoStack = [];
+    updateHistoryBtns();
+  }
+
+  function undo() {
+    if (!state.history.length) return;
+    state.redoStack.push(Array.from(state.buf));
+    state.buf = new Uint8Array(state.history.pop());
+    syncAll();
+  }
+
+  function redo() {
+    if (!state.redoStack.length) return;
+    state.history.push(Array.from(state.buf));
+    state.buf = new Uint8Array(state.redoStack.pop());
+    syncAll();
+  }
+
+  function updateHistoryBtns() {
+    $('btnUndo').disabled = state.history.length === 0;
+    $('btnRedo').disabled = state.redoStack.length === 0;
+  }
+
+  // ==========================================================================
+  // Flash 50Hz Timer (matches ttxbios.asm 38/12 ticks 3:1 or 25/25 ticks 1:1)
+  // ==========================================================================
+  function startFlashTimer() {
+    if (state.flashTimer) clearInterval(state.flashTimer);
+    state.flashTimer = setInterval(() => {
+      if (state.flashMode === 'off') {
+        if (state.flashOff) { state.flashOff = false; renderScreen(); }
+        return;
+      }
+      state.flashTick++;
+      const thresh = state.flashMode === '1:1' ? 5 : (state.flashOff ? 2 : 7); // ~100ms per step
+      if (state.flashTick >= thresh) {
+        state.flashTick = 0;
+        state.flashOff = !state.flashOff;
+        renderScreen();
+      }
+    }, 100);
+  }
+
+  // ==========================================================================
+  // Screen Rendering + Overlays (Grid, Sixels, Control Code Badges, Cursor)
+  // ==========================================================================
+  function applyCanvasZoom() {
+    const W = Math.round(T.COLS * T.CELL_W * state.zoom);
+    const H = Math.round(T.ROWS * T.CELL_H * state.zoom);
+    const c = $('ttxCanvas');
+    const ov = $('ttxOverlay');
+    c.style.width = W + 'px';
+    c.style.height = H + 'px';
+    ov.width = W;
+    ov.height = H;
+    ov.style.width = W + 'px';
+    ov.style.height = H + 'px';
+  }
+
+  function renderScreen(previewRect) {
+    const res = T.renderScreen($('ttxCanvas'), state.buf, {
+      mode: state.mode,
+      charset: state.charset,
+      reveal: state.reveal,
+      flashOff: state.flashOff,
+    });
+    state.lastResolved = res.resolvedAll;
+    state.lastRowIsBot = res.rowIsBot;
+    renderOverlay(previewRect);
+    updateInspector();
+  }
+
+  function renderOverlay(previewRect) {
+    const ov = $('ttxOverlay');
+    const ctx = ov.getContext('2d');
+    ctx.clearRect(0, 0, ov.width, ov.height);
+
+    const cw = ov.width / T.COLS;
+    const ch = ov.height / T.ROWS;
+
+    // 1. 40x25 Cell Grid
+    if (state.showGrid) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x <= T.COLS; x++) {
+        const px = Math.round(x * cw) + 0.5;
+        ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, ov.height); ctx.stroke();
+      }
+      for (let y = 0; y <= T.ROWS; y++) {
+        const py = Math.round(y * ch) + 0.5;
+        ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(ov.width, py); ctx.stroke();
+      }
+    }
+
+    // 2. 80x75 Sixel Sub-Grid (when Sixel tool active or checkbox on)
+    if (state.showSixelGrid || state.tool === 'sixel') {
+      ctx.strokeStyle = 'rgba(74,163,255,0.16)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < T.COLS; x++) {
+        const mx = Math.round((x + 0.5) * cw) + 0.5;
+        ctx.beginPath(); ctx.moveTo(mx, 0); ctx.lineTo(mx, ov.height); ctx.stroke();
+      }
+      for (let y = 0; y < T.ROWS; y++) {
+        for (const frac of [3 / 8, 6 / 8]) {
+          const my = Math.round((y + frac) * ch) + 0.5;
+          ctx.beginPath(); ctx.moveTo(0, my); ctx.lineTo(ov.width, my); ctx.stroke();
+        }
+      }
+    }
+
+    // 3. Control Code Badges (shows where every 80h..9Fh Teletext attribute lives!)
+    if (state.showCtrlCodes) {
+      ctx.font = `bold ${Math.max(8, Math.floor(cw * 0.5))}px monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let r = 0; r < T.ROWS; r++) {
+        const isBot = state.lastRowIsBot && state.lastRowIsBot[r];
+        for (let c = 0; c < T.COLS; c++) {
+          const b7 = state.buf[r * T.COLS + c] & 0x7F;
+          if (b7 < 0x20) {
+            const info = T.CTRL_INFO[b7];
+            const lbl = info ? info.short : b7.toString(16).toUpperCase();
+            const x = c * cw, y = r * ch;
+            ctx.fillStyle = isBot ? 'rgba(90,40,40,0.65)' : 'rgba(18, 28, 46, 0.84)';
+            ctx.fillRect(x + 1, y + 1, cw - 2, ch - 2);
+            ctx.strokeStyle = (info && info.col !== undefined) ? T.TTX_HEX[info.col] : '#6cb8ff';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x + 1.5, y + 1.5, cw - 3, ch - 3);
+            ctx.fillStyle = (info && info.col !== undefined && info.col !== 0) ? T.TTX_HEX[info.col] : '#d8e9ff';
+            ctx.fillText(lbl, x + cw / 2, y + ch / 2 + 0.5);
+          }
+        }
+      }
+    }
+
+    // 4. Rect drag preview
+    if (previewRect) {
+      const [x0, y0, x1, y1] = previewRect;
+      ctx.fillStyle = 'rgba(74,163,255,0.28)';
+      ctx.fillRect(x0 * cw, y0 * ch, (x1 - x0 + 1) * cw, (y1 - y0 + 1) * ch);
+      ctx.strokeStyle = '#73bdff';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x0 * cw + 0.5, y0 * ch + 0.5, (x1 - x0 + 1) * cw - 1, (y1 - y0 + 1) * ch - 1);
+    }
+
+    // 5. Active cursor box
+    const cx = state.curX * cw, cy = state.curY * ch;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx + 1, cy + 1, cw - 2, ch - 2);
+    ctx.strokeStyle = '#4aa3ff';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx + 2.5, cy + 2.5, cw - 5, ch - 5);
+  }
+
+  // ==========================================================================
+  // Cell & Sixel Editing Operations
+  // ==========================================================================
+  function setCell(col, row, byteVal, recordHist) {
+    if (col < 0 || col >= T.COLS || row < 0 || row >= T.ROWS) return;
+    if (recordHist) pushHistory();
+    state.buf[row * T.COLS + col] = byteVal & 0xFF;
+  }
+
+  function advanceCursor() {
+    state.curX++;
+    if (state.curX >= T.COLS) {
+      state.curX = 0;
+      if (state.curY < T.ROWS - 1) state.curY++;
+    }
+  }
+
+  function insertByteAtCursor(byteVal) {
+    pushHistory();
+    if (state.insertMode) {
+      const off = state.curY * T.COLS;
+      for (let c = T.COLS - 1; c > state.curX; c--) {
+        state.buf[off + c] = state.buf[off + c - 1];
+      }
+    }
+    state.buf[state.curY * T.COLS + state.curX] = byteVal & 0xFF;
+    advanceCursor();
+    syncAfterEdit();
+  }
+
+  function paintSixelAt(col, row, sx, sy, turnOn) {
+    // sx in {0, 1}, sy in {0, 1, 2} -> bit index 0..5
+    const idx = row * T.COLS + col;
+    const raw = state.buf[idx];
+    const b7 = raw & 0x7F;
+    if (b7 < 0x20) return; // Don't clobber an explicit control code cell
+
+    // If autoGfxCode enabled and cell is currently in Alpha mode, insert Graphics color to the left if possible
+    if (turnOn && state.autoGfxCode && state.lastResolved && state.lastResolved[row]) {
+      const cellInfo = state.lastResolved[row][col];
+      if (cellInfo && !cellInfo.stateGraph && col > 0) {
+        const leftIdx = row * T.COLS + (col - 1);
+        if (state.buf[leftIdx] === 0x20) {
+          state.buf[leftIdx] = 0x90 | (state.sixelColor & 7);
+        }
+      }
+    }
+
+    const bitIdx = sy * 2 + sx; // 0=TL, 1=TR, 2=ML, 3=MR, 4=BL, 5=BR
+    let mask = T.byteToSixelMask(b7);
+    if (turnOn) mask |= (1 << bitIdx);
+    else mask &= ~(1 << bitIdx);
+    state.buf[idx] = T.sixelMaskToByte(mask);
+  }
+
+  function floodFillCells(startCol, startRow, newByte) {
+    const target = state.buf[startRow * T.COLS + startCol];
+    if (target === newByte) return;
+    pushHistory();
+    const stack = [[startCol, startRow]];
+    while (stack.length) {
+      const [c, r] = stack.pop();
+      if (c < 0 || c >= T.COLS || r < 0 || r >= T.ROWS) continue;
+      const idx = r * T.COLS + c;
+      if (state.buf[idx] !== target) continue;
+      state.buf[idx] = newByte;
+      stack.push([c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]);
+    }
+    syncAfterEdit();
+  }
+
+  // ==========================================================================
+  // Canvas Pointer Events (40x25 cells + 80x75 sixel precision!)
+  // ==========================================================================
+  function bindCanvasEvents() {
+    const c = $('ttxCanvas');
+    c.addEventListener('contextmenu', e => e.preventDefault());
+
+    const hitPos = (e) => {
+      const r = c.getBoundingClientRect();
+      const fx = Math.max(0, Math.min(0.9999, (e.clientX - r.left) / r.width));
+      const fy = Math.max(0, Math.min(0.9999, (e.clientY - r.top) / r.height));
+      const col = Math.floor(fx * T.COLS);
+      const row = Math.floor(fy * T.ROWS);
+      const subX = (fx * T.COLS - col) < 0.5 ? 0 : 1;
+      const inRow = (fy * T.ROWS - row);
+      const subY = inRow < (3 / 8) ? 0 : (inRow < (6 / 8) ? 1 : 2);
+      return { col, row, subX, subY };
+    };
+
+    c.addEventListener('mousedown', (e) => {
+      const p = hitPos(e);
+      state.curX = p.col;
+      state.curY = p.row;
+      const isRight = e.button === 2;
+
+      if (state.tool === 'text') {
+        renderOverlay();
+        updateInspector();
+        return;
+      }
+      if (state.tool === 'picker') {
+        state.stampByte = state.buf[p.row * T.COLS + p.col];
+        updateStampUI();
+        renderOverlay();
+        updateInspector();
+        return;
+      }
+      if (state.tool === 'fill') {
+        floodFillCells(p.col, p.row, isRight ? 0x20 : state.stampByte);
+        return;
+      }
+
+      pushHistory();
+      state.drawing = true;
+      state.drawBtn = e.button;
+      state.dragStart = p;
+      state.dragCur = p;
+
+      if (state.tool === 'sixel') {
+        paintSixelAt(p.col, p.row, p.subX, p.subY, !isRight);
+        renderScreen();
+      } else if (state.tool === 'brush') {
+        setCell(p.col, p.row, isRight ? 0x20 : state.stampByte, false);
+        renderScreen();
+      } else if (state.tool === 'rect') {
+        renderOverlay([p.col, p.row, p.col, p.row]);
+      }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      const r = c.getBoundingClientRect();
+      const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      if (inside) {
+        const p = hitPos(e);
+        const raw = state.buf[p.row * T.COLS + p.col];
+        $('statusHover').innerHTML = `Cursor: <strong>(${p.col}, ${p.row})</strong> | Sixel: <strong>(${p.col * 2 + p.subX}, ${p.row * 3 + p.subY})</strong> | Byte: <strong>&amp;${raw.toString(16).toUpperCase().padStart(2, '0')}</strong>`;
+      }
+      if (!state.drawing) return;
+      const p = hitPos(e);
+      state.dragCur = p;
+      state.curX = p.col; state.curY = p.row;
+      const isRight = state.drawBtn === 2;
+
+      if (state.tool === 'sixel') {
+        paintSixelAt(p.col, p.row, p.subX, p.subY, !isRight);
+        renderScreen();
+      } else if (state.tool === 'brush') {
+        setCell(p.col, p.row, isRight ? 0x20 : state.stampByte, false);
+        renderScreen();
+      } else if (state.tool === 'rect' && state.dragStart) {
+        renderOverlay([
+          Math.min(state.dragStart.col, p.col), Math.min(state.dragStart.row, p.row),
+          Math.max(state.dragStart.col, p.col), Math.max(state.dragStart.row, p.row),
+        ]);
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!state.drawing) return;
+      const isRight = state.drawBtn === 2;
+      if (state.tool === 'rect' && state.dragStart && state.dragCur) {
+        const x0 = Math.min(state.dragStart.col, state.dragCur.col);
+        const x1 = Math.max(state.dragStart.col, state.dragCur.col);
+        const y0 = Math.min(state.dragStart.row, state.dragCur.row);
+        const y1 = Math.max(state.dragStart.row, state.dragCur.row);
+        const fillB = isRight ? 0x20 : state.stampByte;
+        for (let r = y0; r <= y1; r++) {
+          for (let col = x0; col <= x1; col++) state.buf[r * T.COLS + col] = fillB;
+        }
+      }
+      state.drawing = false;
+      state.dragStart = null;
+      syncAfterEdit();
+    });
+  }
+
+  // ==========================================================================
+  // UI Builders (Tools, Color Codes, Attributes, Special Glyphs, Inspector)
+  // ==========================================================================
+  function buildLeftPanels() {
+    // 1. Tools
+    const tg = $('toolGrid');
+    tg.innerHTML = '';
+    for (const t of TOOLS) {
+      const b = document.createElement('button');
+      b.className = 'tool-btn' + (state.tool === t.id ? ' active' : '');
+      b.dataset.tool = t.id;
+      b.title = t.hint;
+      b.innerHTML = `<span>${t.label}</span><span class="k">${t.key}</span>`;
+      b.addEventListener('click', () => selectTool(t.id));
+      tg.appendChild(b);
+    }
+
+    // 2. Alpha Colors (80h..87h)
+    const ac = $('alphaColRow');
+    ac.innerHTML = '';
+    for (let i = 0; i < 8; i++) {
+      const b = document.createElement('button');
+      b.className = 'ttx-cbtn';
+      b.style.background = T.TTX_HEX[i];
+      b.textContent = 'A' + i;
+      b.title = `Alpha ${T.COLOR_NAMES[i]} (CHR$(${128 + i}) / &8${i}) — Clic: insertar en cursor`;
+      b.addEventListener('click', () => {
+        if (state.tool === 'brush' || state.tool === 'rect' || state.tool === 'fill') {
+          state.stampByte = 0x80 + i; updateStampUI();
+        } else {
+          insertByteAtCursor(0x80 + i);
+        }
+      });
+      ac.appendChild(b);
+    }
+
+    // 3. Graphics Colors (90h..97h)
+    const gc = $('graphColRow');
+    gc.innerHTML = '';
+    for (let i = 0; i < 8; i++) {
+      const b = document.createElement('button');
+      b.className = 'ttx-cbtn' + (i === state.sixelColor ? ' sel' : '');
+      b.dataset.gcol = String(i);
+      b.style.background = T.TTX_HEX[i];
+      b.textContent = 'G' + i;
+      b.title = `Graphics ${T.COLOR_NAMES[i]} (CHR$(${144 + i}) / &9${i}) — Clic: insertar (o fija color auto Sixel)`;
+      b.addEventListener('click', () => {
+        state.sixelColor = i;
+        gc.querySelectorAll('.ttx-cbtn').forEach(x => x.classList.toggle('sel', Number(x.dataset.gcol) === i));
+        if (state.tool === 'brush' || state.tool === 'rect' || state.tool === 'fill') {
+          state.stampByte = 0x90 + i; updateStampUI();
+        } else if (state.tool === 'text') {
+          insertByteAtCursor(0x90 + i);
+        }
+      });
+      gc.appendChild(b);
+    }
+
+    // 4. Teletext Control Attributes
+    const ag = $('attrGrid');
+    ag.innerHTML = '';
+    for (const a of ATTRS) {
+      const b = document.createElement('button');
+      b.className = 'attr-btn';
+      b.innerHTML = `${a.label}<span class="hc">${a.hex} (${a.code})</span>`;
+      b.title = `Insertar ${a.label} (CHR$(${a.code}))`;
+      b.addEventListener('click', () => {
+        if (state.tool === 'brush' || state.tool === 'rect' || state.tool === 'fill') {
+          state.stampByte = a.code; updateStampUI();
+        } else {
+          insertByteAtCursor(a.code);
+        }
+      });
+      ag.appendChild(b);
+    }
+
+    // 5. Mosaic quick stamps
+    const mg = $('mosaicGrid');
+    mg.innerHTML = '';
+    for (const m of MOSAIC_STAMPS) {
+      const b = document.createElement('button');
+      b.className = 'glyph-btn';
+      b.textContent = m.label;
+      b.title = m.title;
+      b.addEventListener('click', () => {
+        state.stampByte = m.code;
+        updateStampUI();
+        if (state.tool === 'text') insertByteAtCursor(m.code);
+      });
+      mg.appendChild(b);
+    }
+
+    rebuildSpecialGlyphs();
+  }
+
+  function rebuildSpecialGlyphs() {
+    const sg = $('specialGlyphGrid');
+    sg.innerHTML = '';
+    const list = state.charset === 1 ? T.SPECIAL_ES : T.SPECIAL_UK;
+    for (const item of list) {
+      const b = document.createElement('button');
+      b.className = 'glyph-btn';
+      b.textContent = item.ch;
+      b.title = `${item.ch} (&${item.code.toString(16).toUpperCase()} / ${item.code})`;
+      b.addEventListener('click', () => {
+        if (state.tool === 'brush' || state.tool === 'rect' || state.tool === 'fill') {
+          state.stampByte = item.code; updateStampUI();
+        } else {
+          insertByteAtCursor(item.code);
+        }
+      });
+      sg.appendChild(b);
+    }
+  }
+
+  function selectTool(id) {
+    state.tool = id;
+    document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === id));
+    const obj = TOOLS.find(t => t.id === id);
+    $('toolHint').textContent = obj ? obj.hint : '';
+    renderOverlay();
+  }
+
+  function updateStampUI() {
+    const b7 = state.stampByte & 0x7F;
+    const info = b7 < 0x20 ? T.CTRL_INFO[b7]?.name : (b7 === 0x20 ? 'Espacio' : `'${String.fromCharCode(b7)}'`);
+    $('stampLbl').textContent = `&${state.stampByte.toString(16).toUpperCase().padStart(2, '0')} (${info || 'Mosaico'})`;
+  }
+
+  function updateInspector() {
+    const raw = state.buf[state.curY * T.COLS + state.curX];
+    const b7 = raw & 0x7F;
+    const ctrl = b7 < 0x20 ? T.CTRL_INFO[b7] : null;
+    const dec = ctrl ? `${ctrl.name} (${ctrl.type === 'at' ? 'SET-AT' : 'SET-AFTER'})`
+      : (b7 === 0x20 ? 'Espacio' : `Char '${String.fromCharCode(b7)}'`);
+    const cell = state.lastResolved && state.lastResolved[state.curY] ? state.lastResolved[state.curY][state.curX] : null;
+    const flags = cell ? [
+      cell.stateGraph ? 'GFX' : 'ALPHA',
+      `FG=${cell.stateFg}`,
+      `BG=${cell.stateBg}`,
+      cell.stateDh ? (cell.isBot ? 'DH-BOT' : 'DH-TOP') : 'NH',
+      cell.stateFlash ? 'FLASH' : '',
+      cell.stateConceal ? 'CONCEAL' : '',
+      cell.stateHold ? 'HOLD' : '',
+      cell.stateSep ? 'SEP' : '',
+    ].filter(Boolean).join(' · ') : '';
+
+    $('inspCell').innerHTML = `Celda <strong>(${state.curX},${state.curY})</strong> | Byte: <strong>&amp;${raw.toString(16).toUpperCase().padStart(2, '0')}</strong> (${raw}) · ${dec}`;
+    $('inspState').textContent = flags;
+    $('rawByteInp').value = raw;
+  }
+
+  // ==========================================================================
+  // Right Panel: Stats & Live BBC BASIC Exporter
+  // ==========================================================================
+  function refreshExport() {
+    const res = T.generateBasic(state, state.exportOpts);
+    $('codeArea').value = res.text;
+
+    let ctrlCnt = 0, flashCnt = 0;
+    for (let i = 0; i < 1000; i++) {
+      const b7 = state.buf[i] & 0x7F;
+      if (b7 < 0x20) ctrlCnt++;
+      if (b7 === 0x08) flashCnt++;
+    }
+
+    $('statMode').innerHTML = `Modo: <strong>${state.mode === 1 ? '&amp;88' : '&amp;87'}</strong>`;
+    $('statCharset').innerHTML = `Set: <strong>${state.charset === 1 ? 'ES' : 'UK'}</strong>`;
+    $('statCtrl').innerHTML = `Ctrl: <strong>${ctrlCnt}</strong>`;
+    $('statSize').innerHTML = `Bin: <strong>1000</strong>B`;
+    $('codeStats').textContent = `${res.lineCount} lineas | ${flashCnt} flash`;
+  }
+
+  function syncAfterEdit() {
+    renderScreen();
+    refreshExport();
+    updateHistoryBtns();
+  }
+
+  function syncAll() {
+    $('modeSel').value = String(state.mode);
+    $('charsetSel').value = String(state.charset);
+    $('chkReveal').checked = state.reveal;
+    $('chkCtrlCodes').checked = state.showCtrlCodes;
+    rebuildSpecialGlyphs();
+    applyCanvasZoom();
+    updateStampUI();
+    syncAfterEdit();
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+  }
+
+  // ==========================================================================
+  // Controls & Keyboard Binding
+  // ==========================================================================
+  function bindControls() {
+    // Topbar
+    $('modeSel').addEventListener('change', (e) => { state.mode = Number(e.target.value); syncAfterEdit(); });
+    $('charsetSel').addEventListener('change', (e) => {
+      state.charset = Number(e.target.value);
+      rebuildSpecialGlyphs();
+      syncAfterEdit();
+    });
+    $('flashModeSel').addEventListener('change', (e) => {
+      state.flashMode = e.target.value;
+      state.flashTick = 0;
+      if (state.flashMode === 'off') { state.flashOff = false; renderScreen(); }
+    });
+    $('chkReveal').addEventListener('change', (e) => { state.reveal = e.target.checked; renderScreen(); });
+    $('btnUndo').addEventListener('click', undo);
+    $('btnRedo').addEventListener('click', redo);
+
+    $('btnDemoES').addEventListener('click', () => {
+      pushHistory();
+      const d = T.createDemoPageMSX();
+      state.mode = d.mode; state.charset = d.charset; state.buf = d.buf;
+      syncAll();
+    });
+    $('btnDemoUK').addEventListener('click', () => {
+      pushHistory();
+      const d = T.createDemoPageUK();
+      state.mode = d.mode; state.charset = d.charset; state.buf = d.buf;
+      syncAll();
+    });
+    $('btnClearAll').addEventListener('click', () => {
+      if (!window.confirm('Limpiar toda la pagina 40x25?')) return;
+      pushHistory();
+      state.buf = T.createEmptyBuffer();
+      state.curX = 0; state.curY = 0;
+      syncAfterEdit();
+    });
+
+    // Project JSON Save/Load + Binary .TTX/.M7 Import
+    $('btnSaveJson').addEventListener('click', () => {
+      const payload = JSON.stringify({
+        version: 1,
+        mode: state.mode,
+        charset: state.charset,
+        buf: Array.from(state.buf),
+      });
+      downloadBlob(new Blob([payload], { type: 'application/json' }), 'teletexto-msx2.json');
+    });
+    $('openFile').addEventListener('change', (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      if (f.name.toLowerCase().endsWith('.json')) {
+        const rd = new FileReader();
+        rd.onload = () => {
+          try {
+            const obj = JSON.parse(rd.result);
+            pushHistory();
+            state.mode = obj.mode ?? 1;
+            state.charset = obj.charset ?? 1;
+            state.buf = new Uint8Array(1000).fill(0x20);
+            for (let i = 0; i < Math.min(1000, (obj.buf || []).length); i++) state.buf[i] = obj.buf[i] & 0xFF;
+            syncAll();
+          } catch (err) { window.alert('JSON invalido: ' + err.message); }
+        };
+        rd.readAsText(f);
+      } else {
+        // Binary .TTX / .M7 import (supports 960, 1000, or 1024 byte files)
+        const rd = new FileReader();
+        rd.onload = () => {
+          const bytes = new Uint8Array(rd.result);
+          pushHistory();
+          state.buf = T.createEmptyBuffer();
+          const skip = bytes.length === 1024 ? 0 : 0;
+          const n = Math.min(1000, bytes.length - skip);
+          for (let i = 0; i < n; i++) state.buf[i] = bytes[skip + i];
+          syncAll();
+        };
+        rd.readAsArrayBuffer(f);
+      }
+      e.target.value = '';
+    });
+
+    // Stage toolbar
+    $('zoomSel').addEventListener('change', (e) => { state.zoom = Number(e.target.value); applyCanvasZoom(); renderOverlay(); });
+    $('chkGrid').addEventListener('change', (e) => { state.showGrid = e.target.checked; renderOverlay(); });
+    $('chkSixelGrid').addEventListener('change', (e) => { state.showSixelGrid = e.target.checked; renderOverlay(); });
+    $('chkCtrlCodes').addEventListener('change', (e) => { state.showCtrlCodes = e.target.checked; renderOverlay(); });
+    $('chkAutoGfx').addEventListener('change', (e) => { state.autoGfxCode = e.target.checked; });
+    $('chkInsert').addEventListener('change', (e) => { state.insertMode = e.target.checked; });
+
+    // Raw byte inspector apply
+    $('btnApplyRaw').addEventListener('click', () => {
+      const v = Math.max(0, Math.min(255, Number($('rawByteInp').value) || 32));
+      pushHistory();
+      state.buf[state.curY * T.COLS + state.curX] = v;
+      syncAfterEdit();
+    });
+
+    // Row utilities
+    $('btnRowClear').addEventListener('click', () => {
+      pushHistory();
+      state.buf.fill(0x20, state.curY * T.COLS, (state.curY + 1) * T.COLS);
+      syncAfterEdit();
+    });
+    $('btnRowIns').addEventListener('click', () => {
+      pushHistory();
+      for (let r = T.ROWS - 1; r > state.curY; r--) {
+        state.buf.copyWithin(r * T.COLS, (r - 1) * T.COLS, r * T.COLS);
+      }
+      state.buf.fill(0x20, state.curY * T.COLS, (state.curY + 1) * T.COLS);
+      syncAfterEdit();
+    });
+    $('btnRowDel').addEventListener('click', () => {
+      pushHistory();
+      for (let r = state.curY; r < T.ROWS - 1; r++) {
+        state.buf.copyWithin(r * T.COLS, (r + 1) * T.COLS, (r + 2) * T.COLS);
+      }
+      state.buf.fill(0x20, (T.ROWS - 1) * T.COLS, T.ROWS * T.COLS);
+      syncAfterEdit();
+    });
+    $('btnRowShR').addEventListener('click', () => {
+      pushHistory();
+      const off = state.curY * T.COLS;
+      for (let c = T.COLS - 1; c > 0; c--) state.buf[off + c] = state.buf[off + c - 1];
+      state.buf[off] = 0x20;
+      syncAfterEdit();
+    });
+    $('btnRowShL').addEventListener('click', () => {
+      pushHistory();
+      const off = state.curY * T.COLS;
+      for (let c = 0; c < T.COLS - 1; c++) state.buf[off + c] = state.buf[off + c + 1];
+      state.buf[off + T.COLS - 1] = 0x20;
+      syncAfterEdit();
+    });
+    $('btnRowFill').addEventListener('click', () => {
+      pushHistory();
+      state.buf.fill(state.stampByte, state.curY * T.COLS + state.curX, (state.curY + 1) * T.COLS);
+      syncAfterEdit();
+    });
+    $('btnRowDup').addEventListener('click', () => {
+      if (state.curY >= T.ROWS - 1) return;
+      pushHistory();
+      state.buf.copyWithin((state.curY + 1) * T.COLS, state.curY * T.COLS, (state.curY + 1) * T.COLS);
+      state.curY++;
+      syncAfterEdit();
+    });
+    $('btnRowCenter').addEventListener('click', () => {
+      const off = state.curY * T.COLS;
+      let first = 0; while (first < T.COLS && state.buf[off + first] === 0x20) first++;
+      let last = T.COLS - 1; while (last >= 0 && state.buf[off + last] === 0x20) last--;
+      if (first > last) return;
+      const len = last - first + 1;
+      const pad = Math.floor((T.COLS - len) / 2);
+      const slice = state.buf.slice(off + first, off + last + 1);
+      pushHistory();
+      state.buf.fill(0x20, off, off + T.COLS);
+      state.buf.set(slice, off + pad);
+      syncAfterEdit();
+    });
+
+    // Export options
+    $('expTarget').addEventListener('change', (e) => { state.exportOpts.target = e.target.value; refreshExport(); });
+    $('expInitStyle').addEventListener('change', (e) => { state.exportOpts.initStyle = e.target.value; refreshExport(); });
+    $('expStartLine').addEventListener('change', (e) => { state.exportOpts.startLine = Number(e.target.value) || 10; refreshExport(); });
+    $('expStep').addEventListener('change', (e) => { state.exportOpts.step = Number(e.target.value) || 10; refreshExport(); });
+    $('expProcName').addEventListener('change', (e) => { state.exportOpts.procName = e.target.value || 'PROC_teletexto'; refreshExport(); });
+    $('expFileName').addEventListener('change', (e) => { state.exportOpts.fileName = e.target.value || 'PAGINA.TTX'; refreshExport(); });
+    $('expWrapProc').addEventListener('change', (e) => { state.exportOpts.wrapProc = e.target.checked; refreshExport(); });
+    $('expFlashLoop').addEventListener('change', (e) => { state.exportOpts.addFlashLoop = e.target.checked; refreshExport(); });
+
+    // Export downloads
+    $('btnCopyCode').addEventListener('click', () => {
+      const txt = $('codeArea').value;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(txt).then(() => {
+          $('btnCopyCode').textContent = 'Copiado!';
+          setTimeout(() => { $('btnCopyCode').textContent = 'Copiar'; }, 1200);
+        });
+      } else { $('codeArea').select(); document.execCommand('copy'); }
+    });
+    $('btnDlTxt').addEventListener('click', () => {
+      const res = T.generateBasic(state, state.exportOpts);
+      downloadBlob(new Blob([res.text + '\r\n'], { type: 'text/plain' }), 'TELETEXT.TXT');
+    });
+    $('btnDlTtx').addEventListener('click', () => {
+      downloadBlob(new Blob([state.buf], { type: 'application/octet-stream' }), state.exportOpts.fileName || 'PAGINA.TTX');
+    });
+    $('btnDlM7').addEventListener('click', () => {
+      downloadBlob(new Blob([state.buf], { type: 'application/octet-stream' }), 'PAGINA.M7');
+    });
+    $('btnDlVdt').addEventListener('click', () => {
+      const vdt = T.buildViewdataStream(state.buf);
+      downloadBlob(new Blob([vdt], { type: 'application/octet-stream' }), 'PAGINA.VDT');
+    });
+
+    // Keyboard editing on 40x25 Teletext screen
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+
+      // F1..F6 tool switches
+      const tFound = TOOLS.find(t => t.key === e.key);
+      if (tFound) { e.preventDefault(); selectTool(tFound.id); return; }
+
+      if (e.key === 'ArrowRight') { e.preventDefault(); state.curX = (state.curX + 1) % T.COLS; renderOverlay(); updateInspector(); return; }
+      if (e.key === 'ArrowLeft')  { e.preventDefault(); state.curX = (state.curX + T.COLS - 1) % T.COLS; renderOverlay(); updateInspector(); return; }
+      if (e.key === 'ArrowDown')  { e.preventDefault(); state.curY = (state.curY + 1) % T.ROWS; renderOverlay(); updateInspector(); return; }
+      if (e.key === 'ArrowUp')    { e.preventDefault(); state.curY = (state.curY + T.ROWS - 1) % T.ROWS; renderOverlay(); updateInspector(); return; }
+      if (e.key === 'Home')       { e.preventDefault(); state.curX = 0; renderOverlay(); updateInspector(); return; }
+      if (e.key === 'End')        { e.preventDefault(); state.curX = T.COLS - 1; renderOverlay(); updateInspector(); return; }
+      if (e.key === 'Enter')      { e.preventDefault(); state.curX = 0; if (state.curY < T.ROWS - 1) state.curY++; renderOverlay(); updateInspector(); return; }
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        pushHistory();
+        if (state.curX > 0) state.curX--;
+        else if (state.curY > 0) { state.curY--; state.curX = T.COLS - 1; }
+        state.buf[state.curY * T.COLS + state.curX] = 0x20;
+        syncAfterEdit();
+        return;
+      }
+      if (e.key === 'Delete') {
+        e.preventDefault();
+        pushHistory();
+        const off = state.curY * T.COLS;
+        for (let c = state.curX; c < T.COLS - 1; c++) state.buf[off + c] = state.buf[off + c + 1];
+        state.buf[off + T.COLS - 1] = 0x20;
+        syncAfterEdit();
+        return;
+      }
+
+      // Direct text typing in Text tool
+      if (state.tool === 'text' && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+        e.preventDefault();
+        if (state.charset === 1 && T.ES_KEY_MAP[e.key] !== undefined) {
+          insertByteAtCursor(T.ES_KEY_MAP[e.key]);
+          return;
+        }
+        if (state.charset === 0 && e.key === '£') {
+          insertByteAtCursor(0x23);
+          return;
+        }
+        const code = e.key.charCodeAt(0);
+        if (code >= 0x20 && code <= 0x7E) {
+          insertByteAtCursor(code);
+        }
+      }
+    });
+  }
+
+  function init() {
+    buildLeftPanels();
+    bindCanvasEvents();
+    bindControls();
+    selectTool('text');
+
+    const demo = T.createDemoPageMSX();
+    state.mode = demo.mode;
+    state.charset = demo.charset;
+    state.buf = demo.buf;
+
+    syncAll();
+    startFlashTimer();
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
+
+</script>
+</body>
+</html>
