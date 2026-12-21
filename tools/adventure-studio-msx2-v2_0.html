@@ -1,0 +1,3809 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MSX2 Adventure Studio v2.0 — Multilingue (BBC BASIC V5)</title>
+  <style>
+/* MSX2 BBC BASIC Adventure Studio v2.0 (Multilingual) */
+:root {
+  --bg: #0d1117;
+  --panel: #151b25;
+  --panel-alt: #1d2534;
+  --border: #2a364a;
+  --text: #e6edf7;
+  --muted: #8b9db8;
+  --accent: #4aa3ff;
+  --accent-hi: #73bdff;
+  --room: #4fd1c5;
+  --obj: #f6ad55;
+  --npc: #b794f4;
+  --rule: #68d391;
+  --ok: #38c172;
+  --warn: #f6ad55;
+  --danger: #e55353;
+  --mono: "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  overflow: hidden;
+}
+
+/* Header */
+.topbar {
+  height: 44px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  gap: 8px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.brand .badge {
+  background: #233452;
+  color: var(--accent-hi);
+  border: 1px solid #35588c;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: var(--mono);
+}
+
+.topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+/* Language switcher bar in topbar */
+.lang-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #101622;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 5px;
+}
+.lang-bar-lbl {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-family: var(--mono);
+  margin-right: 2px;
+}
+.lang-pill {
+  padding: 2px 7px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 3px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.lang-pill.active {
+  background: #1d4e38;
+  border-color: var(--ok);
+  color: #e6fff0;
+}
+.lang-tag {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: #1b362a;
+  color: #7ee2b8;
+  border: 1px solid #2b634a;
+  margin-left: 4px;
+}
+
+button, select, input[type="number"], input[type="text"], textarea {
+  background: var(--panel-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 7px;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+button {
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+  white-space: nowrap;
+}
+button:hover { background: #263144; border-color: #415270; }
+button.primary { background: #20528a; border-color: #3676bd; color: #fff; }
+button.primary:hover { background: #2763a6; }
+button.play-btn { background: #1c5c3a; border-color: #2d8a57; color: #fff; }
+button.play-btn:hover { background: #237349; }
+button.danger { background: #4a2025; border-color: #7c323a; color: #ffd5d5; }
+button.danger:hover { background: #642830; }
+button.active {
+  background: #244b7a;
+  border-color: var(--accent);
+  color: #fff;
+}
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Main 3-column workspace */
+.workspace {
+  height: calc(100vh - 44px - 26px);
+  display: grid;
+  grid-template-columns: 342px 1fr 405px;
+  overflow: hidden;
+}
+
+.sidebar-left, .sidebar-right {
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sidebar-left { border-right: 1px solid var(--border); }
+.sidebar-right { border-left: 1px solid var(--border); }
+
+.tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: #121721;
+}
+.tab-btn {
+  flex: 1;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 7px 4px;
+  background: transparent;
+  font-weight: 600;
+  font-size: 11px;
+  color: var(--muted);
+}
+.tab-btn.active {
+  color: #fff;
+  border-bottom-color: var(--accent);
+  background: var(--panel);
+}
+.tab-pane {
+  display: none;
+  flex: 1;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.tab-pane.active { display: flex; }
+
+.section {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 10px;
+}
+.section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  margin: 0 0 6px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.sub-row label {
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+}
+.field > span {
+  font-size: 10.5px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.field textarea {
+  resize: vertical;
+  min-height: 48px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.field-grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* Lists in left panel */
+.entity-list {
+  max-height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.entity-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  background: var(--panel-alt);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 11.5px;
+}
+.entity-item:hover { border-color: #3a4b68; }
+.entity-item.selected { background: #1e314d; border-color: var(--accent); }
+.entity-item .id-pill {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #10151f;
+  color: var(--accent-hi);
+}
+.entity-item .id-pill.npc { color: var(--npc); }
+.entity-item .id-pill.room { color: var(--room); }
+.entity-item .id-pill.rule { color: var(--rule); }
+.entity-item .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entity-item .meta {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+/* Affordances checkboxes grid */
+.aff-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px 6px;
+  margin-top: 4px;
+}
+.aff-chk {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text);
+  background: #111621;
+  border: 1px solid #222d40;
+  border-radius: 3px;
+  padding: 2px 5px;
+  cursor: pointer;
+}
+.aff-chk .bit {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--muted);
+}
+
+/* Exits list */
+.exit-row {
+  display: grid;
+  grid-template-columns: 78px 1fr auto;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 5px;
+  background: #111621;
+  border: 1px solid #222d40;
+  border-radius: 4px;
+  margin-top: 4px;
+  font-size: 11px;
+}
+.exit-lock {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin-top: 2px;
+}
+
+/* Center Stage: Map / Live MSX2 Preview */
+.center-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #0a0d12;
+}
+.stage-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #131924;
+  border-bottom: 1px solid var(--border);
+  padding: 0 8px;
+}
+.stage-tab-group { display: flex; }
+.stage-tab-btn {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 8px 12px;
+  background: transparent;
+  font-weight: 600;
+  color: var(--muted);
+}
+.stage-tab-btn.active {
+  color: #fff;
+  border-bottom-color: var(--accent);
+}
+.stage-pane {
+  display: none;
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+}
+.stage-pane.active {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Interactive Node Map */
+.map-wrap {
+  flex: 1;
+  position: relative;
+  background: #0a0d12;
+  background-image: radial-gradient(#1b2436 1px, transparent 1px);
+  background-size: 20px 20px;
+  overflow: hidden;
+}
+#mapCanvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+#mapCanvas:active { cursor: grabbing; }
+.map-legend {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  background: rgba(15, 20, 29, 0.88);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+/* Live MSX2 Split-Screen Playtester */
+.msx-preview-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  overflow: auto;
+  background: #070a0f;
+}
+.msx-bezel {
+  width: 532px;
+  background: #000;
+  border: 2px solid #354764;
+  border-radius: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+#scenePreviewCanvas {
+  width: 512px;
+  height: 256px;
+  margin: 8px auto 0 auto;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  background: #0a1026;
+  border: 1px solid #2a3b59;
+  display: block;
+}
+.msx-term {
+  margin: 6px 10px 8px 10px;
+  height: 172px;
+  background: #12246a;
+  color: #f0f6ff;
+  border: 1px solid #3c5ab8;
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.38;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+.msx-term .sfx-tag { color: #f6ad55; }
+.msx-term .sys-tag { color: #68d391; }
+.msx-term .err-tag { color: #ff9c9c; }
+.msx-input-row {
+  display: flex;
+  gap: 6px;
+  padding: 0 10px 10px 10px;
+}
+.msx-input-row input {
+  flex: 1;
+  background: #0b1645;
+  border: 1px solid #4465cc;
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* Mini scene preview inside room editor */
+#miniSceneCanvas {
+  width: 100%;
+  height: 112px;
+  image-rendering: pixelated;
+  background: #090d14;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  display: block;
+  margin-top: 5px;
+}
+
+/* Right Sidebar: Code & Stats */
+.stats-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: #111620;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.stat-chip {
+  background: #182030;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 3px 4px;
+  text-align: center;
+  color: var(--muted);
+}
+.stat-chip strong { color: var(--ok); }
+.stat-chip.warn strong { color: var(--warn); }
+
+.code-controls {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.code-area {
+  flex: 1;
+  width: 100%;
+  background: #090d14;
+  color: #b7e4c7;
+  border: none;
+  padding: 9px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.44;
+  resize: none;
+  outline: none;
+  white-space: pre;
+  overflow: auto;
+}
+.code-footer {
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: #121721;
+}
+.stat-pill { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+
+/* Statusbar */
+.statusbar {
+  height: 26px;
+  background: #111620;
+  border-top: 1px solid var(--border);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.statusbar strong { color: var(--text); }
+.hint-text { color: var(--accent-hi); }
+
+.flag-row {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  gap: 5px;
+  align-items: center;
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.ui-str-row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 5px;
+  align-items: center;
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+</style>
+</head>
+<body>
+
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <span>MSX2 Adventure Studio</span>
+      <span class="badge">v2.0 MULTILINGUE · TRIGRAM + WORLD + LANG_XX + PARSER</span>
+    </div>
+
+    <div id="langBar" class="lang-bar"></div>
+
+    <div class="topbar-group">
+      <button id="btnDemo" title="Cargar aventura demo bilingue (ES/EN)">Demo ES/EN</button>
+      <button id="btnNewProj" class="danger" title="Nueva aventura vacia">Nuevo</button>
+      <button id="btnSaveJson" title="Guardar proyecto multilingue (.json)">Guardar JSON</button>
+      <label style="cursor:pointer;" title="Abrir proyecto .json (compatible con v1.x y v2.0)">
+        <span style="display:inline-block;background:var(--panel-alt);border:1px solid var(--border);border-radius:4px;padding:4px 7px;font-size:12px;">Abrir JSON</span>
+        <input id="openJsonFile" type="file" accept=".json" style="display:none;" />
+      </label>
+    </div>
+  </header>
+
+  <!-- MAIN 3-COLUMN WORKSPACE -->
+  <main class="workspace">
+
+    <!-- LEFT SIDEBAR -->
+    <aside class="sidebar-left">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="rooms">Salas</button>
+        <button class="tab-btn" data-tab="objects">Objetos/PNJ</button>
+        <button class="tab-btn" data-tab="rules">Reglas</button>
+        <button class="tab-btn" data-tab="project">Idiomas/SFX</button>
+      </div>
+
+      <!-- TAB 1: ROOMS -->
+      <div id="tab-rooms" class="tab-pane active">
+        <div class="section">
+          <div class="section-title">
+            <span>Salas del Mapa</span>
+            <div class="topbar-group">
+              <button id="btnAddRoom" class="primary">+ Sala</button>
+              <button id="btnDelRoom" class="danger">-</button>
+            </div>
+          </div>
+          <div id="roomList" class="entity-list"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">
+            <span>Propiedades de Sala <span class="lang-tag js-lang-tag">ES</span></span>
+            <label style="font-size:11px;color:var(--ok);display:flex;align-items:center;gap:4px;">
+              <input id="roomStartChk" type="checkbox" /> Sala inicial
+            </label>
+          </div>
+          <div class="field">
+            <span>Titulo <span class="lang-tag js-lang-tag">ES</span></span>
+            <input id="roomTitleInp" type="text" />
+          </div>
+          <div class="field">
+            <span>Descripcion <span class="lang-tag js-lang-tag">ES</span></span>
+            <textarea id="roomDescInp" rows="3"></textarea>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">
+            <span>Salidas y Puertas</span>
+            <button id="btnAddExit">+ Salida</button>
+          </div>
+          <div id="roomExitsList"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">
+            <span>Grafico (grx.lib v2.6) &amp; Musica (SOUND.LIB)</span>
+            <label style="cursor:pointer;" title="Importar proyecto .json exportado por MSX2 VDU Studio">
+              <span style="display:inline-block;background:#20528a;border:1px solid #3676bd;color:#fff;border-radius:3px;padding:2px 6px;font-size:10.5px;">+ VDU JSON</span>
+              <input id="importVduJson" type="file" accept=".json" style="display:none;" />
+            </label>
+          </div>
+          <canvas id="miniSceneCanvas" width="256" height="128"></canvas>
+          <div class="field-grid2">
+            <div class="field">
+              <span>Modo Grafico</span>
+              <select id="roomGfxMode">
+                <option value="inline">VDU Inline (PROC_gfx)</option>
+                <option value="vdufile">Fichero .VDU (disco)</option>
+                <option value="stub">Stub (rellenar luego)</option>
+                <option value="none">Sin grafico</option>
+              </select>
+            </div>
+            <div class="field">
+              <span>Fichero .VDU</span>
+              <input id="roomGfxFile" type="text" value="SALA1.VDU" />
+            </div>
+          </div>
+          <div class="field">
+            <span>Codigo VDU inline (opcional, sobreescribe VDU JSON)</span>
+            <textarea id="roomGfxCode" rows="2" placeholder="VDU 24,... / GCOL / MOVE / PLOT ..."></textarea>
+          </div>
+          <div class="field-grid2">
+            <div class="field">
+              <span>Musica (SOUND.LIB)</span>
+              <select id="roomBgmMode">
+                <option value="none">Sin musica</option>
+                <option value="stub">Stub (PROC_bgm)</option>
+                <option value="inline">Inline SOUND/ENVELOPE</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <span>Codigo BGM inline (de MSX2 Sound Studio)</span>
+            <textarea id="roomBgmCode" rows="2" placeholder="ENVELOPE ... / SOUND ..."></textarea>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: OBJECTS & NPCS -->
+      <div id="tab-objects" class="tab-pane">
+        <div class="section">
+          <div class="section-title">
+            <span>Objetos, Contenedores y PNJs (max 48)</span>
+            <div class="topbar-group">
+              <button id="btnAddObj" class="primary">+ Objeto</button>
+              <button id="btnDelObj" class="danger">-</button>
+            </div>
+          </div>
+          <div id="objList" class="entity-list"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title"><span>Datos del Objeto / PNJ <span class="lang-tag js-lang-tag">ES</span></span></div>
+          <div class="field">
+            <span>Nombre visible <span class="lang-tag js-lang-tag">ES</span></span>
+            <input id="objNameInp" type="text" />
+          </div>
+          <div class="field">
+            <span>Alias (separados por |, sin tildes) <span class="lang-tag js-lang-tag">ES</span></span>
+            <input id="objAliasInp" type="text" />
+          </div>
+          <div class="field-grid2">
+            <div class="field">
+              <span>Ubicacion inicial</span>
+              <select id="objLocType">
+                <option value="room">En Sala</option>
+                <option value="inside">Dentro de Contenedor/PNJ</option>
+                <option value="inventory">Inventario (-1)</option>
+                <option value="hidden">Oculto (0)</option>
+              </select>
+            </div>
+            <div class="field">
+              <span>Sala / Contenedor</span>
+              <select id="objLocVal"></select>
+            </div>
+          </div>
+          <div class="field">
+            <span>Fuerza / Resistencia (0..255, usada en FORZAR)</span>
+            <input id="objStrInp" type="number" min="0" max="255" value="1" />
+          </div>
+          <div class="field">
+            <span>Texto al EXAMINAR <span class="lang-tag js-lang-tag">ES</span></span>
+            <textarea id="objExamInp" rows="2"></textarea>
+          </div>
+          <div id="objTalkWrap" class="field">
+            <span>Dialogo al HABLAR con PNJ <span class="lang-tag js-lang-tag">ES</span></span>
+            <textarea id="objTalkInp" rows="2"></textarea>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title"><span>Propiedades Fisicas (Affordances WORLD.BBC)</span></div>
+          <div id="affGrid" class="aff-grid"></div>
+        </div>
+      </div>
+
+      <!-- TAB 3: PUZZLE RULES -->
+      <div id="tab-rules" class="tab-pane">
+        <div class="section">
+          <div class="section-title">
+            <span>Reglas y Puzles (FN_reglas)</span>
+            <div class="topbar-group">
+              <button id="btnAddRule" class="primary">+ Regla</button>
+              <button id="btnDelRule" class="danger">-</button>
+            </div>
+          </div>
+          <div id="ruleList" class="entity-list"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title"><span>Condicion (SI...)</span></div>
+          <div class="field">
+            <span>Nombre de la regla (comentario REM)</span>
+            <input id="ruleNameInp" type="text" />
+          </div>
+          <div class="field-grid2">
+            <div class="field"><span>Intencion (0..15)</span><select id="ruleIntentSel"></select></div>
+            <div class="field"><span>Ejecutor</span><select id="ruleNpcSel"></select></div>
+          </div>
+          <div class="field-grid2">
+            <div class="field"><span>Objeto 1 (O1)</span><select id="ruleO1Sel"></select></div>
+            <div class="field"><span>Objeto 2 (O2)</span><select id="ruleO2Sel"></select></div>
+          </div>
+          <div class="field-grid2">
+            <div class="field"><span>En Sala</span><select id="ruleRoomSel"></select></div>
+            <div class="field"><span>Requiere Flag ON</span><select id="ruleReqFlagSel"></select></div>
+          </div>
+          <div class="field">
+            <span>Requiere Flag OFF (evitar repetir)</span>
+            <select id="ruleForbidFlagSel"></select>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title"><span>Consecuencias (ENTONCES...)</span></div>
+          <div class="field">
+            <span>Mensaje narrativo <span class="lang-tag js-lang-tag">ES</span></span>
+            <textarea id="ruleMsgInp" rows="3"></textarea>
+          </div>
+          <div class="field-grid2">
+            <div class="field"><span>Activar Flag</span><select id="ruleSetFlagSel"></select></div>
+            <div class="field"><span>Limpiar Flag</span><select id="ruleClrFlagSel"></select></div>
+          </div>
+          <div class="field-grid2">
+            <div class="field"><span>Mover Objeto</span><select id="ruleMoveObjSel"></select></div>
+            <div class="field"><span>Destino</span><select id="ruleMoveToType"></select></div>
+          </div>
+          <div class="field-grid2">
+            <div class="field"><span>ID Sala / Cont. destino</span><input id="ruleMoveToVal" type="number" value="1" /></div>
+            <div class="field"><span>Efecto SFX (SOUND.LIB)</span><select id="ruleSfxSel"></select></div>
+          </div>
+          <div class="field">
+            <span>Teletransportar Jugador</span>
+            <select id="ruleTeleSel"></select>
+          </div>
+          <div class="sub-row">
+            <label><input id="ruleConsumeChk" type="checkbox" checked /> Reemplaza accion estandar</label>
+            <label><input id="ruleEndChk" type="checkbox" /> Terminar juego (Victoria/Fin)</label>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: LANGUAGES, UI STRINGS, FLAGS & SFX -->
+      <div id="tab-project" class="tab-pane">
+        <div class="section">
+          <div class="section-title"><span>Proyecto <span class="lang-tag js-lang-tag">ES</span></span></div>
+          <div class="field"><span>Titulo <span class="lang-tag js-lang-tag">ES</span></span><input id="projTitleInp" type="text" /></div>
+          <div class="field"><span>Autor</span><input id="projAuthorInp" type="text" /></div>
+          <div class="field"><span>Introduccion <span class="lang-tag js-lang-tag">ES</span></span><textarea id="projIntroInp" rows="3"></textarea></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title"><span>Textos de Interfaz (TXT_<span class="js-lang-tag">ES</span>.DAT)</span></div>
+          <div id="uiStringsList"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title"><span>Flags Globales (G_FLAGS%, 16 bits)</span></div>
+          <div id="flagsList"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">
+            <span>Biblioteca SFX (SOUND.LIB v2)</span>
+            <button id="btnAddSfx" class="primary">+ SFX</button>
+          </div>
+          <div id="sfxList" class="entity-list" style="max-height:105px;"></div>
+          <div class="field-grid2">
+            <div class="field"><span>ID (PROC_sfx_...)</span><input id="sfxIdInp" type="text" /></div>
+            <div class="field"><span>Descripcion</span><input id="sfxDescInp" type="text" /></div>
+          </div>
+          <div class="field">
+            <span>Codigo SOUND/ENVELOPE</span>
+            <textarea id="sfxCodeInp" rows="3"></textarea>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER STAGE: INTERACTIVE MAP & LIVE SPLIT-SCREEN PLAYTESTER -->
+    <section class="center-stage">
+      <div class="stage-tabs">
+        <div class="stage-tab-group">
+          <button class="stage-tab-btn active" data-stage="map">Mapa de Salas (Visual)</button>
+          <button class="stage-tab-btn" data-stage="play">Probar en MSX2 (Split-Screen)</button>
+        </div>
+        <span style="font-family:var(--mono);font-size:10.5px;color:var(--muted);">
+          Arrastra salas para ordenar · Cambia idioma arriba para probar en ES/EN
+        </span>
+      </div>
+
+      <!-- STAGE 1: MAP -->
+      <div id="stage-map" class="stage-pane active">
+        <div id="mapWrap" class="map-wrap">
+          <canvas id="mapCanvas"></canvas>
+          <div class="map-legend">
+            Azul: Salida libre · Naranja discontinua (*): Bloqueada · Borde verde: Sala inicial
+          </div>
+        </div>
+      </div>
+
+      <!-- STAGE 2: LIVE MSX2 SPLIT-SCREEN PLAYTESTER -->
+      <div id="stage-play" class="stage-pane">
+        <div class="msx-preview-wrap">
+          <div class="msx-bezel">
+            <canvas id="scenePreviewCanvas" width="256" height="128"></canvas>
+            <div id="msxTerm" class="msx-term"></div>
+            <div class="msx-input-row">
+              <input id="msxCmdInp" type="text" placeholder="ES: floyd empuja la estatua  |  EN: tell floyd to push the statue" />
+              <button id="btnSendCmd" class="play-btn">Enviar</button>
+              <button id="btnResetPlay" title="Reiniciar partida de prueba">Reiniciar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT SIDEBAR: EXPORT AVENTURA.TXT + TXT_XX.DAT -->
+    <aside class="sidebar-right">
+      <div class="section" style="padding:7px 10px;">
+        <div class="section-title" style="margin-bottom:0;">
+          <span>Exportador Multilingue BBC BASIC V5</span>
+        </div>
+      </div>
+
+      <div class="stats-bar">
+        <div id="statRooms" class="stat-chip">Salas: <strong>0</strong></div>
+        <div id="statObjs" class="stat-chip">Obj: <strong>0</strong>/48</div>
+        <div id="statLangs" class="stat-chip">Idiomas: <strong>ES,EN</strong></div>
+        <div id="statSize" class="stat-chip">TXT: <strong>0</strong>L</div>
+      </div>
+
+      <div class="code-controls">
+        <div class="sub-row" style="margin-top:0;">
+          <label style="flex:1;">Vista:
+            <select id="expOutputView" style="flex:1;"></select>
+          </label>
+        </div>
+        <div class="sub-row" style="margin-top:0;">
+          <label>Arranque:
+            <select id="expLangMode">
+              <option value="fixed" selected>Fijo (1 linea INSTALL)</option>
+              <option value="prompt">Selector al iniciar (INPUT)</option>
+            </select>
+          </label>
+          <label>Defecto:
+            <select id="expDefaultLang"></select>
+          </label>
+        </div>
+        <div class="sub-row" style="margin-top:0;">
+          <label><input id="expGfxChk" type="checkbox" checked /> grx.lib</label>
+          <select id="expGfxStrat">
+            <option value="auto" selected>Segun sala</option>
+            <option value="vdufiles">Todo .VDU</option>
+            <option value="stubs">Stubs</option>
+          </select>
+          <label><input id="expSfxChk" type="checkbox" checked /> SOUND.LIB</label>
+        </div>
+        <div class="sub-row" style="margin-top:0;">
+          <label>Fila:<input id="expTextRow" type="number" min="8" max="22" value="16" style="width:42px;" /></label>
+          <label>Lin:<input id="expStartLine" type="number" value="10" style="width:46px;" /></label>
+          <label>Paso:<input id="expStep" type="number" value="10" style="width:38px;" /></label>
+        </div>
+      </div>
+
+      <textarea id="codeArea" class="code-area" spellcheck="false" readonly></textarea>
+
+      <div class="code-footer">
+        <span id="codeStats" class="stat-pill">0 lineas</span>
+        <div class="topbar-group">
+          <button id="btnCopyCode" class="primary">Copiar</button>
+          <button id="btnDlTxt" title="Descargar codigo universal AVENTURA.TXT">AVENTURA.TXT</button>
+        </div>
+        <div class="topbar-group" style="width:100%;justify-content:space-between;margin-top:2px;">
+          <button id="btnDlDatOne" title="Descargar fichero TXT_XX.DAT del idioma activo">TXT_ES.DAT</button>
+          <button id="btnDlDatAll" class="play-btn" title="Descargar todos los TXT_*.DAT de todos los idiomas">Descargar todos TXT_*.DAT</button>
+        </div>
+      </div>
+    </aside>
+
+  </main>
+
+  <!-- STATUS BAR -->
+  <footer class="statusbar">
+    <span>Motor MSX2 Multilingue: <strong>TRIGRAM.BBC + WORLD.BBC + LANG_XX.BBC + PARSER.BBC</strong> (INSTALL idempotente via Z%)</span>
+    <span class="hint-text">Exporta 1 AVENTURA.TXT universal + 1 TXT_XX.DAT por idioma</span>
+  </footer>
+
+  <script>
+/* ============================================================================
+ * MSX2 BBC BASIC Graphic Adventure Studio v2.0 — Multilingual Engine & Codegen
+ * Targets the 4-library Multilingual MSX2 BBC BASIC V5 engine:
+ *   TRIGRAM.BBC (v3.1) + WORLD.BBC (v3.0) + LANG_XX.BBC (v1.0) + PARSER.BBC (v5.0)
+ * Externalized game text files: TXT_ES.DAT, TXT_EN.DAT, TXT_<LANG>.DAT
+ * Plus optional grx.lib v2.6 (VDU Studio) & SOUND.LIB v2 (Sound Studio) hooks.
+ * ============================================================================ */
+
+(function (global) {
+  'use strict';
+
+  const AFFORDANCES = [
+    { bit: 1,    key: 'PORTABLE',     label: 'Portable (coger)' },
+    { bit: 2,    key: 'ABRIBLE',      label: 'Abrible' },
+    { bit: 4,    key: 'CERRADO',      label: 'Cerrado c/llave' },
+    { bit: 8,    key: 'CLAVADO',      label: 'Clavado (forzar)' },
+    { bit: 16,   key: 'PALANCA',      label: 'Palanca (fuerza)' },
+    { bit: 32,   key: 'AFILADO',      label: 'Afilado (corta)' },
+    { bit: 64,   key: 'CORTABLE',     label: 'Cortable' },
+    { bit: 128,  key: 'INFLAMABLE',   label: 'Inflamable' },
+    { bit: 256,  key: 'FUEGO',        label: 'Fuego (enciende)' },
+    { bit: 512,  key: 'LLAVE',        label: 'Llave' },
+    { bit: 1024, key: 'CONTENEDOR',   label: 'Contenedor' },
+    { bit: 2048, key: 'ABIERTO',      label: 'Abierto' },
+    { bit: 4096, key: 'TRANSPARENTE', label: 'Transparente' },
+    { bit: 8192, key: 'PNJ',          label: 'PNJ (Personaje)' },
+  ];
+
+  const INTENTS = [
+    { id: 0,  name: 'coger',      en: 'take' },
+    { id: 1,  name: 'soltar',     en: 'drop' },
+    { id: 2,  name: 'examinar',   en: 'examine' },
+    { id: 3,  name: 'abrir',      en: 'open' },
+    { id: 4,  name: 'forzar',     en: 'force' },
+    { id: 5,  name: 'cortar',     en: 'cut' },
+    { id: 6,  name: 'quemar',     en: 'burn' },
+    { id: 7,  name: 'insertar',   en: 'insert' },
+    { id: 8,  name: 'usar',       en: 'use' },
+    { id: 9,  name: 'hablar',     en: 'talk' },
+    { id: 10, name: 'ir',         en: 'go' },
+    { id: 11, name: 'empujar',    en: 'push' },
+    { id: 12, name: 'tirar',      en: 'pull' },
+    { id: 13, name: 'combinar',   en: 'combine' },
+    { id: 14, name: 'dar',        en: 'give' },
+    { id: 15, name: 'inventario', en: 'inventory' },
+  ];
+
+  const DIRECTIONS = [
+    { id: 0,  code: 'N',   name: 'norte',    en: 'north',     opp: 1 },
+    { id: 1,  code: 'S',   name: 'sur',      en: 'south',     opp: 0 },
+    { id: 2,  code: 'E',   name: 'este',     en: 'east',      opp: 3 },
+    { id: 3,  code: 'O',   name: 'oeste',    en: 'west',      opp: 2 },
+    { id: 4,  code: 'NE',  name: 'noreste',  en: 'northeast', opp: 7 },
+    { id: 5,  code: 'NO',  name: 'noroeste', en: 'northwest', opp: 6 },
+    { id: 6,  code: 'SE',  name: 'sureste',  en: 'southeast', opp: 5 },
+    { id: 7,  code: 'SO',  name: 'suroeste', en: 'southwest', opp: 4 },
+    { id: 8,  code: 'ARR', name: 'arriba',   en: 'up',        opp: 9 },
+    { id: 9,  code: 'ABA', name: 'abajo',    en: 'down',      opp: 8 },
+    { id: 10, code: 'ENT', name: 'dentro',   en: 'in',        opp: 11 },
+    { id: 11, code: 'SAL', name: 'fuera',    en: 'out',       opp: 10 },
+  ];
+
+  const UI_KEYS = [
+    { key: 'cmdHelp',       label: 'Ayuda meta' },
+    { key: 'exits',         label: 'Salidas:' },
+    { key: 'seeHere',       label: 'Ves aqui:' },
+    { key: 'inside',        label: 'dentro:' },
+    { key: 'you',           label: 'Jugador' },
+    { key: 'nothing',       label: 'nada.' },
+    { key: 'examine',       label: 'Examinas' },
+    { key: 'insideSee',     label: 'Dentro ves:' },
+    { key: 'openReveal',    label: 'Al abrir:' },
+    { key: 'forceReveal',   label: 'Al forzar:' },
+    { key: 'noExit',        label: 'Sin salida' },
+    { key: 'npcMoves',      label: 'PNJ camina' },
+    { key: 'blockedDef',    label: 'Bloqueado' },
+    { key: 'openFirstDef',  label: 'Abrir antes' },
+    { key: 'npcSilent',     label: 'PNJ calla' },
+    { key: 'carries',       label: 'lleva:' },
+    { key: 'nothingSpec',   label: 'Sin efecto' },
+    { key: 'gameOver',      label: 'Fin juego' },
+    { key: 'withWord',      label: 'Palabra con' },
+    { key: 'givesYou',      label: 'PNJ da' },
+    { key: 'youGive',       label: 'Tu das' },
+    { key: 'toWord',        label: 'Palabra a' },
+    { key: 'defTalk',       label: 'Dialogo def.' },
+  ];
+
+  const DEFAULT_UI = {
+    ES: {
+      cmdHelp: 'Comandos: GUARDAR [nombre], CARGAR [nombre], SALIR',
+      exits: 'Salidas:',
+      seeHere: 'Ves aqui:',
+      inside: 'dentro:',
+      you: 'Tu',
+      nothing: 'nada.',
+      examine: 'Examinas',
+      insideSee: 'Dentro ves:',
+      openReveal: 'Al abrir aparece:',
+      forceReveal: 'Dentro aparece:',
+      noExit: 'No hay salida hacia',
+      npcMoves: 'se marcha hacia',
+      blockedDef: 'El paso esta bloqueado.',
+      openFirstDef: 'Tendras que abrir el paso antes.',
+      npcSilent: 'asiente en silencio.',
+      carries: 'lleva:',
+      nothingSpec: 'No ocurre nada especial.',
+      gameOver: '*** FIN DE LA AVENTURA ***',
+      withWord: 'con',
+      givesYou: 'te entrega',
+      youGive: 'Le das',
+      toWord: 'a',
+      defTalk: 'Listo para recibir ordenes.',
+    },
+    EN: {
+      cmdHelp: 'Commands: SAVE [name], LOAD [name], QUIT',
+      exits: 'Exits:',
+      seeHere: 'You see here:',
+      inside: 'inside:',
+      you: 'You',
+      nothing: 'nothing.',
+      examine: 'You examine',
+      insideSee: 'Inside you see:',
+      openReveal: 'Opening reveals:',
+      forceReveal: 'Inside you find:',
+      noExit: 'There is no exit to the',
+      npcMoves: 'heads',
+      blockedDef: 'The way is blocked.',
+      openFirstDef: 'You will have to open the way first.',
+      npcSilent: 'nods silently.',
+      carries: 'carries:',
+      nothingSpec: 'Nothing special happens.',
+      gameOver: '*** END OF THE ADVENTURE ***',
+      withWord: 'with',
+      givesYou: 'hands you',
+      youGive: 'You give',
+      toWord: 'to',
+      defTalk: 'Ready to receive orders.',
+    },
+  };
+
+  const DEFAULT_MSX2_PALETTE = [
+    [0,0,0], [0,0,0], [1,6,1], [3,7,3], [1,1,7], [2,3,7], [5,1,1], [2,6,7],
+    [7,1,1], [7,3,3], [6,6,1], [6,6,4], [1,4,1], [6,2,5], [5,5,5], [7,7,7],
+  ];
+
+  function toAscii7(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/[áàäâ]/g, 'a').replace(/[ÁÀÄÂ]/g, 'A')
+      .replace(/[éèëê]/g, 'e').replace(/[ÉÈËÊ]/g, 'E')
+      .replace(/[íìïî]/g, 'i').replace(/[ÍÌÏÎ]/g, 'I')
+      .replace(/[óòöô]/g, 'o').replace(/[ÓÒÖÔ]/g, 'O')
+      .replace(/[úùüû]/g, 'u').replace(/[ÚÙÜÛ]/g, 'U')
+      .replace(/ñ/g, 'n').replace(/Ñ/g, 'N')
+      .replace(/ç/g, 'c').replace(/Ç/g, 'C')
+      .replace(/[¡¿]/g, '')
+      .replace(/["]/g, "'")
+      .replace(/[^\x20-\x7E\r\n]/g, ' ');
+  }
+
+  function toAscii7Line(str) {
+    return toAscii7(str).replace(/[\r\n]+/g, ' ').trim();
+  }
+
+  function safeIdent(s, fallback) {
+    const clean = toAscii7(s || '').toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^_+/, '');
+    return clean || fallback || 'item';
+  }
+
+  function affToExpr(aff) {
+    if (!aff) return '0';
+    const parts = [];
+    for (const a of AFFORDANCES) {
+      if ((aff & a.bit) !== 0) parts.push(String(a.bit));
+    }
+    return parts.join('+') || '0';
+  }
+
+  // ==========================================================================
+  // Multilingual Field Helpers + Auto-Migration from v1.x Projects
+  // ==========================================================================
+  function tGet(field, lang, fallbackLang) {
+    if (field === null || field === undefined) return '';
+    if (typeof field === 'string') return field;
+    if (field[lang] !== undefined) return field[lang];
+    if (fallbackLang && field[fallbackLang] !== undefined) return field[fallbackLang];
+    const keys = Object.keys(field);
+    return keys.length ? (field[keys[0]] || '') : '';
+  }
+
+  function tSet(obj, prop, lang, val) {
+    if (!obj[prop] || typeof obj[prop] !== 'object') {
+      const prev = typeof obj[prop] === 'string' ? obj[prop] : '';
+      obj[prop] = {};
+      if (prev) obj[prop][lang] = prev;
+    }
+    obj[prop][lang] = val;
+  }
+
+  function wrapLang(val, lang) {
+    if (val && typeof val === 'object' && !Array.isArray(val)) return val;
+    const o = {};
+    o[lang] = typeof val === 'string' ? val : '';
+    return o;
+  }
+
+  function ensureUiForLang(proj, lang) {
+    if (!proj.uiStrings) proj.uiStrings = {};
+    if (!proj.uiStrings[lang]) {
+      const base = DEFAULT_UI[lang] || DEFAULT_UI[proj.languages[0]] || DEFAULT_UI.ES;
+      proj.uiStrings[lang] = Object.assign({}, base);
+    } else {
+      const base = DEFAULT_UI[lang] || DEFAULT_UI.ES;
+      for (const k of UI_KEYS) {
+        if (proj.uiStrings[lang][k.key] === undefined) {
+          proj.uiStrings[lang][k.key] = base[k.key] || '';
+        }
+      }
+    }
+  }
+
+  function migrateProject(raw) {
+    const p = JSON.parse(JSON.stringify(raw));
+    if (!Array.isArray(p.languages) || p.languages.length === 0) {
+      p.languages = ['ES'];
+    }
+    const baseLang = p.languages[0];
+    p.version = 2;
+    p.title = wrapLang(p.title || 'Mi Aventura MSX2', baseLang);
+    p.introText = wrapLang(p.introText || '', baseLang);
+    if (!p.uiStrings) p.uiStrings = {};
+    for (const lg of p.languages) ensureUiForLang(p, lg);
+
+    for (const r of (p.rooms || [])) {
+      r.title = wrapLang(r.title || 'Sala', baseLang);
+      r.desc = wrapLang(r.desc || '', baseLang);
+      for (const ex of (r.exits || [])) {
+        ex.lockMsg = wrapLang(ex.lockMsg || '', baseLang);
+      }
+    }
+    for (const o of (p.objects || [])) {
+      o.name = wrapLang(o.name || 'objeto', baseLang);
+      o.aliases = wrapLang(o.aliases || 'objeto', baseLang);
+      o.examineText = wrapLang(o.examineText || '', baseLang);
+      o.talkText = wrapLang(o.talkText || '', baseLang);
+    }
+    for (const rl of (p.rules || [])) {
+      rl.msg = wrapLang(rl.msg || '', baseLang);
+    }
+    return p;
+  }
+
+  function addLanguageToProject(proj, newCode, cloneFrom) {
+    const code = toAscii7(newCode).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 2);
+    if (!code || proj.languages.includes(code)) return null;
+    const src = cloneFrom || proj.languages[0] || 'ES';
+    proj.languages.push(code);
+
+    const copyField = (obj, prop) => {
+      const v = tGet(obj[prop], src, proj.languages[0]);
+      tSet(obj, prop, code, v);
+    };
+
+    copyField(proj, 'title');
+    copyField(proj, 'introText');
+    proj.uiStrings[code] = Object.assign({}, DEFAULT_UI[code] || proj.uiStrings[src] || DEFAULT_UI.ES);
+    for (const r of proj.rooms) {
+      copyField(r, 'title');
+      copyField(r, 'desc');
+      for (const ex of r.exits) copyField(ex, 'lockMsg');
+    }
+    for (const o of proj.objects) {
+      copyField(o, 'name');
+      copyField(o, 'aliases');
+      copyField(o, 'examineText');
+      copyField(o, 'talkText');
+    }
+    for (const rl of proj.rules) {
+      copyField(rl, 'msg');
+    }
+    return code;
+  }
+
+  function removeLanguageFromProject(proj, code) {
+    if (proj.languages.length <= 1) return false;
+    proj.languages = proj.languages.filter(x => x !== code);
+    delete proj.uiStrings[code];
+    const delKey = (obj, prop) => { if (obj[prop] && typeof obj[prop] === 'object') delete obj[prop][code]; };
+    delKey(proj, 'title'); delKey(proj, 'introText');
+    for (const r of proj.rooms) {
+      delKey(r, 'title'); delKey(r, 'desc');
+      for (const ex of r.exits) delKey(ex, 'lockMsg');
+    }
+    for (const o of proj.objects) {
+      delKey(o, 'name'); delKey(o, 'aliases'); delKey(o, 'examineText'); delKey(o, 'talkText');
+    }
+    for (const rl of proj.rules) delKey(rl, 'msg');
+    return true;
+  }
+
+  // ==========================================================================
+  // Mini MSX2 VDU Preview Renderer (for Room Scene Cards & Split-Screen Test)
+  // ==========================================================================
+  function rgb3Css(c) {
+    const r = Math.round(((c[0] || 0) & 7) * 255 / 7);
+    const g = Math.round(((c[1] || 0) & 7) * 255 / 7);
+    const b = Math.round(((c[2] || 0) & 7) * 255 / 7);
+    return `rgb(${r},${g},${b})`;
+  }
+  function bbcToPxX(xb) { return Math.floor((xb * 256) / 1280); }
+  function bbcToPxY(yb) { return 211 - Math.floor((yb * 212) / 1060); }
+
+  function parseVduTextToScene(txt) {
+    const palette = DEFAULT_MSX2_PALETTE.map(c => c.slice());
+    let bgColor = 0, fgColor = 15;
+    let p0 = { x: 0, y: 211 }, p1 = { x: 0, y: 211 };
+    const primitives = [];
+    const parseN = (s) => {
+      s = s.trim().replace(/;$/, '');
+      return s.startsWith('&') ? parseInt(s.slice(1), 16) : parseInt(s, 10);
+    };
+    for (const raw of (txt || '').split(/\r?\n/)) {
+      const line = raw.trim().replace(/^\d+\s*/, '');
+      if (!line || /^REM\b/i.test(line)) continue;
+      const stmts = [];
+      let cur = '', inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') inQ = !inQ;
+        if (ch === ':' && !inQ) { stmts.push(cur.trim()); cur = ''; } else cur += ch;
+      }
+      if (cur.trim()) stmts.push(cur.trim());
+      for (const st of stmts) {
+        let m;
+        if ((m = st.match(/^VDU\s+19\s*,\s*([^,]+)\s*,\s*255\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)/i))) {
+          palette[parseN(m[1]) & 15] = [parseN(m[2]) & 7, parseN(m[3]) & 7, parseN(m[4]) & 7];
+        } else if ((m = st.match(/^(?:GCOL|VDU\s+18\s*,)\s*[^,]+\s*,\s*(.+)/i))) {
+          const c = parseN(m[1]);
+          if (c >= 128) bgColor = (c - 128) & 15; else fgColor = c & 15;
+        } else if (/^(CLG|VDU\s+16)\b/i.test(st)) {
+          primitives.push({ type: 'clg', bgColor });
+        } else if ((m = st.match(/^VDU\s+24\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)/i))) {
+          primitives.push({ type: 'viewport', x0: bbcToPxX(parseN(m[1])), y0: bbcToPxY(parseN(m[4])), x1: bbcToPxX(parseN(m[3])), y1: bbcToPxY(parseN(m[2])) });
+        } else if ((m = st.match(/^MOVE\s+([^,]+)\s*,\s*(.+)/i))) {
+          p0 = p1; p1 = { x: bbcToPxX(parseN(m[1])), y: bbcToPxY(parseN(m[2])) };
+        } else if ((m = st.match(/^DRAW\s+([^,]+)\s*,\s*(.+)/i))) {
+          const p2 = { x: bbcToPxX(parseN(m[1])), y: bbcToPxY(parseN(m[2])) };
+          primitives.push({ type: 'line', x0: p1.x, y0: p1.y, x1: p2.x, y1: p2.y, color: fgColor });
+          p0 = p1; p1 = p2;
+        } else if ((m = st.match(/^(?:PLOT|VDU\s+25\s*,)\s*([^,]+)\s*,\s*([^,]+)\s*,\s*(.+)/i))) {
+          const k = parseN(m[1]), p2 = { x: bbcToPxX(parseN(m[2])), y: bbcToPxY(parseN(m[3])) };
+          const g = k >> 3;
+          if ((k & 3) === 0) { /* move */ }
+          else if (g <= 7) primitives.push({ type: 'line', x0: p1.x, y0: p1.y, x1: p2.x, y1: p2.y, color: fgColor });
+          else if (g === 8) primitives.push({ type: 'point', x0: p2.x, y0: p2.y, color: fgColor });
+          else if (g === 10 || g === 26) primitives.push({ type: 'triangle', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, filled: g === 10, color: fgColor });
+          else if (g === 12 || g === 27) primitives.push({ type: 'rect', x0: p1.x, y0: p1.y, x1: p2.x, y1: p2.y, filled: g === 12, color: fgColor });
+          else if (g === 14) primitives.push({ type: 'parallelogram', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, color: fgColor });
+          else if (g === 18 || g === 19) primitives.push({ type: 'circle', x0: p1.x, y0: p1.y, x1: p2.x, y1: p2.y, filled: g === 19, color: fgColor });
+          else if (g === 20 || g === 22) primitives.push({ type: g === 20 ? 'arc' : 'sector', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, color: fgColor });
+          else if (g === 24 || g === 25) primitives.push({ type: 'ellipse', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, filled: g === 25, color: fgColor });
+          p0 = p1; p1 = p2;
+        } else if ((m = st.match(/^PRINT\s+"([^"]*)"/i))) {
+          primitives.push({ type: 'text', x0: p1.x, y0: p1.y, text: m[1], color: fgColor });
+        }
+      }
+    }
+    return { palette, bgColor, primitives };
+  }
+
+  function renderRoomScene(canvas, room, lang) {
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    let scene = null;
+    if (room && room.gfxJson && room.gfxJson.primitives && room.gfxJson.primitives.length > 0) {
+      scene = room.gfxJson;
+    } else if (room && room.gfxMode === 'inline' && room.gfxCode && room.gfxCode.trim()) {
+      scene = parseVduTextToScene(room.gfxCode);
+    }
+
+    if (!scene || !scene.primitives || scene.primitives.length === 0) {
+      ctx.fillStyle = '#0c1324';
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = '#2d446e';
+      ctx.strokeRect(4.5, 4.5, W - 9, H - 9);
+      ctx.strokeStyle = '#1b2b48';
+      ctx.beginPath();
+      ctx.moveTo(4, 4); ctx.lineTo(44, 22); ctx.lineTo(212, 22); ctx.lineTo(252, 4);
+      ctx.moveTo(4, 124); ctx.lineTo(44, 92); ctx.lineTo(212, 92); ctx.lineTo(252, 124);
+      ctx.moveTo(44, 22); ctx.lineTo(44, 92);
+      ctx.moveTo(212, 22); ctx.lineTo(212, 92);
+      ctx.stroke();
+
+      ctx.fillStyle = '#73bdff';
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'center';
+      const title = room ? toAscii7Line(tGet(room.title, lang)).toUpperCase() : 'NO ROOM';
+      ctx.fillText(title, W / 2, 54);
+      ctx.fillStyle = '#8b9db8';
+      ctx.font = '9px monospace';
+      const hookInfo = !room ? '' :
+        room.gfxMode === 'vdufile' ? `File: ${room.gfxFile || ('SALA' + room.id + '.VDU')}` :
+        room.gfxMode === 'stub' ? `Stub: DEF PROC_gfx_sala${room.id}` :
+        room.gfxMode === 'none' ? 'No graphic' : 'Custom VDU code';
+      ctx.fillText(hookInfo, W / 2, 70);
+      ctx.fillText('(Import VDU Studio JSON or paste VDU code)', W / 2, 84);
+      ctx.textAlign = 'left';
+      return;
+    }
+
+    const pal = scene.palette || DEFAULT_MSX2_PALETTE;
+    const css = (idx) => rgb3Css(pal[(idx || 0) & 15]);
+    ctx.fillStyle = css(scene.bgColor || 0);
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    for (const p of scene.primitives) {
+      if (p.hidden) continue;
+      const col = css(p.color !== undefined ? p.color : 15);
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+      ctx.lineWidth = 1;
+      switch (p.type) {
+        case 'viewport': {
+          ctx.restore(); ctx.save(); ctx.beginPath();
+          const x0 = Math.min(p.x0, p.x1), y0 = Math.min(p.y0, p.y1);
+          ctx.rect(x0, y0, Math.abs(p.x1 - p.x0) + 1, Math.abs(p.y1 - p.y0) + 1);
+          ctx.clip();
+          break;
+        }
+        case 'reset_viewport': ctx.restore(); ctx.save(); break;
+        case 'clg': ctx.fillStyle = css(p.bgColor || 0); ctx.fillRect(0, 0, W, H); break;
+        case 'point': ctx.fillRect(p.x0, p.y0, 1, 1); break;
+        case 'line':
+        case 'dotline':
+          ctx.beginPath();
+          if (p.type === 'dotline') ctx.setLineDash([2, 2]);
+          ctx.moveTo(p.x0 + 0.5, p.y0 + 0.5); ctx.lineTo(p.x1 + 0.5, p.y1 + 0.5);
+          ctx.stroke(); ctx.setLineDash([]);
+          break;
+        case 'rect': {
+          const x = Math.min(p.x0, p.x1), y = Math.min(p.y0, p.y1);
+          const rw = Math.abs(p.x1 - p.x0) + 1, rh = Math.abs(p.y1 - p.y0) + 1;
+          if (p.filled) ctx.fillRect(x, y, rw, rh);
+          else ctx.strokeRect(x + 0.5, y + 0.5, rw - 1, rh - 1);
+          break;
+        }
+        case 'triangle':
+          ctx.beginPath(); ctx.moveTo(p.x0, p.y0); ctx.lineTo(p.x1, p.y1); ctx.lineTo(p.x2, p.y2); ctx.closePath();
+          if (p.filled) ctx.fill(); else ctx.stroke();
+          break;
+        case 'parallelogram': {
+          const x3 = p.x0 + p.x2 - p.x1, y3 = p.y0 + p.y2 - p.y1;
+          ctx.beginPath(); ctx.moveTo(p.x0, p.y0); ctx.lineTo(p.x1, p.y1); ctx.lineTo(p.x2, p.y2); ctx.lineTo(x3, y3); ctx.closePath();
+          ctx.fill();
+          break;
+        }
+        case 'circle': {
+          const r = Math.hypot(p.x1 - p.x0, p.y1 - p.y0);
+          ctx.beginPath(); ctx.arc(p.x0, p.y0, r, 0, Math.PI * 2);
+          if (p.filled) ctx.fill(); else ctx.stroke();
+          break;
+        }
+        case 'ellipse': {
+          const rx = Math.max(1, Math.abs(p.x1 - p.x0)), ry = Math.max(1, Math.abs(p.y2 - p.y0));
+          ctx.beginPath(); ctx.ellipse(p.x0, p.y0, rx, ry, 0, 0, Math.PI * 2);
+          if (p.filled) ctx.fill(); else ctx.stroke();
+          break;
+        }
+        case 'arc':
+        case 'sector':
+        case 'segment': {
+          const r = Math.hypot(p.x1 - p.x0, p.y1 - p.y0);
+          const a1 = Math.atan2(p.y1 - p.y0, p.x1 - p.x0);
+          const a2 = Math.atan2(p.y2 - p.y0, p.x2 - p.x0);
+          ctx.beginPath();
+          if (p.type === 'sector') ctx.moveTo(p.x0, p.y0);
+          ctx.arc(p.x0, p.y0, r, a1, a2, true);
+          if (p.type !== 'arc') { ctx.closePath(); ctx.fill(); } else ctx.stroke();
+          break;
+        }
+        case 'text':
+          ctx.font = 'bold 8px monospace';
+          ctx.fillText(p.text || '', p.x0, p.y0 + 7);
+          break;
+      }
+    }
+    ctx.restore();
+  }
+
+  function vduJsonToBasicLines(vduJson) {
+    const lines = [];
+    const pal = vduJson.palette || DEFAULT_MSX2_PALETTE;
+    for (let i = 0; i < 16; i++) {
+      const a = pal[i], b = DEFAULT_MSX2_PALETTE[i];
+      if (a[0] !== b[0] || a[1] !== b[1] || a[2] !== b[2]) {
+        lines.push(`VDU 19,${i},255,${a[0]},${a[1]},${a[2]}`);
+      }
+    }
+    const X = (px) => px * 5;
+    const Y = (py) => (211 - py) * 5;
+    let curFg = -1, curBg = -1;
+    const fg = (c) => { if (c !== curFg) { lines.push(`GCOL 0,${c & 15}`); curFg = c; } };
+    const bg = (c) => { if (c !== curBg) { lines.push(`GCOL 0,${128 + (c & 15)}`); curBg = c; } };
+    for (const p of (vduJson.primitives || [])) {
+      if (p.hidden) continue;
+      if (p.type === 'viewport') {
+        const x1 = X(Math.min(p.x0, p.x1)), x2 = X(Math.max(p.x0, p.x1)) + 4;
+        const y1 = Y(Math.max(p.y0, p.y1)), y2 = Y(Math.min(p.y0, p.y1)) + 4;
+        lines.push(`VDU 24,${x1};${y1};${x2};${y2};`);
+      } else if (p.type === 'clg') { bg(p.bgColor || 0); lines.push('CLG'); }
+      else if (p.type === 'line') { fg(p.color); lines.push(`MOVE ${X(p.x0)},${Y(p.y0)} : DRAW ${X(p.x1)},${Y(p.y1)}`); }
+      else if (p.type === 'dotpattern') { lines.push(`VDU 23,6,${p.bytes.map(v => '&' + (v & 255).toString(16).toUpperCase().padStart(2, '0')).join(',')}`); }
+      else if (p.type === 'dotline') { fg(p.color); lines.push(`MOVE ${X(p.x0)},${Y(p.y0)} : PLOT ${p.cont ? 53 : 21},${X(p.x1)},${Y(p.y1)}`); }
+      else if (p.type === 'rect') { fg(p.color); lines.push(`MOVE ${X(p.x0)},${Y(p.y0)} : PLOT ${p.filled ? 101 : 221},${X(p.x1)},${Y(p.y1)}`); }
+      else if (p.type === 'triangle') { fg(p.color); lines.push(`MOVE ${X(p.x0)},${Y(p.y0)} : MOVE ${X(p.x1)},${Y(p.y1)} : PLOT ${p.filled ? 85 : 213},${X(p.x2)},${Y(p.y2)}`); }
+      else if (p.type === 'parallelogram') { fg(p.color); lines.push(`MOVE ${X(p.x0)},${Y(p.y0)} : MOVE ${X(p.x1)},${Y(p.y1)} : PLOT 117,${X(p.x2)},${Y(p.y2)}`); }
+      else if (p.type === 'circle') { fg(p.color); lines.push(`MOVE ${X(p.x0)},${Y(p.y0)} : PLOT ${p.filled ? 157 : 149},${X(p.x1)},${Y(p.y1)}`); }
+      else if (p.type === 'ellipse') { fg(p.color); lines.push(`MOVE ${X(p.x0)},${Y(p.y0)} : MOVE ${X(p.x1)},${Y(p.y0)} : PLOT ${p.filled ? 205 : 197},${X(p.x0)},${Y(p.y2)}`); }
+      else if (p.type === 'arc' || p.type === 'sector' || p.type === 'segment') {
+        const k = p.type === 'arc' ? 165 : (p.type === 'segment' ? 173 : 181);
+        fg(p.color); lines.push(`MOVE ${X(p.x0)},${Y(p.y0)} : MOVE ${X(p.x1)},${Y(p.y1)} : PLOT ${k},${X(p.x2)},${Y(p.y2)}`);
+      } else if (p.type === 'text' && p.text) {
+        fg(p.color); lines.push(`MOVE ${X(p.x0)},${Y(p.y0)} : VDU 5 : PRINT "${toAscii7Line(p.text)}"; : VDU 4`);
+      }
+    }
+    return lines;
+  }
+
+  // ==========================================================================
+  // Deterministic Multilingual String Table Builder (TXT_XX.DAT)
+  // Every language gets the EXACT SAME line count & slot index alignment!
+  // ==========================================================================
+  function splitLinesClean(str) {
+    if (!str || !String(str).trim()) return [];
+    return String(str).split(/\r?\n/).map(s => toAscii7Line(s)).filter(Boolean);
+  }
+
+  function buildTextTable(proj) {
+    const langs = proj.languages || ['ES'];
+    const baseLang = langs[0];
+    const tables = {};
+    for (const lg of langs) tables[lg] = [];
+    const slots = {
+      ui: {},
+      title: -1,
+      intro: [],
+      rooms: {},   // roomId -> { title, desc: [idxs], exitLock: { dir -> idx } }
+      objects: {}, // objId  -> { name, aliases, examine: [idxs], talk }
+      rules: {},   // ruleId -> { msg: [idxs] }
+    };
+
+    const allocSingle = (fnByLang) => {
+      const idx = tables[baseLang].length;
+      for (const lg of langs) {
+        tables[lg].push(toAscii7Line(fnByLang(lg) || ''));
+      }
+      return idx;
+    };
+
+    const allocMulti = (fieldObj) => {
+      let maxN = 0;
+      const perLang = {};
+      for (const lg of langs) {
+        const arr = splitLinesClean(tGet(fieldObj, lg, baseLang));
+        perLang[lg] = arr;
+        if (arr.length > maxN) maxN = arr.length;
+      }
+      const idxs = [];
+      for (let k = 0; k < maxN; k++) {
+        const idx = tables[baseLang].length;
+        for (const lg of langs) {
+          tables[lg].push(perLang[lg][k] || '');
+        }
+        idxs.push(idx);
+      }
+      return idxs;
+    };
+
+    // 1. UI Strings
+    for (const uk of UI_KEYS) {
+      slots.ui[uk.key] = allocSingle((lg) => {
+        ensureUiForLang(proj, lg);
+        return proj.uiStrings[lg][uk.key];
+      });
+    }
+
+    // 2. Project Title & Intro
+    slots.title = allocSingle((lg) => tGet(proj.title, lg, baseLang).toUpperCase());
+    slots.intro = allocMulti(proj.introText);
+
+    // 3. Rooms & Locked Exit Messages
+    for (const r of proj.rooms) {
+      const rSlot = {
+        title: allocSingle((lg) => tGet(r.title, lg, baseLang).toUpperCase()),
+        desc: allocMulti(r.desc),
+        exitLock: {},
+      };
+      for (const ex of r.exits) {
+        if (ex.lockType !== 'none') {
+          const hasAny = langs.some(lg => tGet(ex.lockMsg, lg, '').trim() !== '');
+          if (hasAny) {
+            rSlot.exitLock[ex.dir] = allocSingle((lg) => tGet(ex.lockMsg, lg, baseLang));
+          } else {
+            rSlot.exitLock[ex.dir] = ex.lockType === 'obj_open' ? slots.ui.openFirstDef : slots.ui.blockedDef;
+          }
+        }
+      }
+      slots.rooms[r.id] = rSlot;
+    }
+
+    // 4. Objects & NPCs
+    for (const o of proj.objects) {
+      const oSlot = {
+        name: allocSingle((lg) => tGet(o.name, lg, baseLang)),
+        aliases: allocSingle((lg) => toAscii7Line(tGet(o.aliases, lg, baseLang)).toLowerCase()),
+        examine: [],
+        talk: -1,
+      };
+      if (langs.some(lg => tGet(o.examineText, lg, '').trim() !== '')) {
+        oSlot.examine = allocMulti(o.examineText);
+      }
+      if ((o.aff & 8192) !== 0 && langs.some(lg => tGet(o.talkText, lg, '').trim() !== '')) {
+        oSlot.talk = allocSingle((lg) => tGet(o.talkText, lg, baseLang));
+      }
+      slots.objects[o.id] = oSlot;
+    }
+
+    // 5. Puzzle Rules
+    for (const rl of proj.rules) {
+      slots.rules[rl.id] = { msg: allocMulti(rl.msg) };
+    }
+
+    const datFiles = {};
+    for (const lg of langs) {
+      datFiles[lg] = tables[lg].join('\r\n') + '\r\n';
+    }
+
+    return {
+      count: tables[baseLang].length,
+      tables,
+      datFiles,
+      slots,
+    };
+  }
+
+  // ==========================================================================
+  // Universal Multilingual BBC BASIC V5 Code Generator
+  // Uses TRIGRAM v3.1 + WORLD v3.0 + LANG_XX v1.0 + PARSER v5.0 + TXT_XX.DAT
+  // ==========================================================================
+  function generateAdventureBasic(proj, opts) {
+    const startLine = Number(opts.startLine) || 10;
+    const step = Number(opts.step) || 10;
+    const enableGfx = opts.enableGfx !== false;
+    const gfxModeType = opts.gfxStrategy || 'auto';
+    const enableSfx = opts.enableSfx !== false;
+    const textTopRow = Math.max(8, Math.min(22, Number(opts.textTopRow) || 16));
+    const langMode = opts.langMode || 'fixed'; // 'fixed' or 'prompt'
+    const defaultLang = (opts.defaultLang && proj.languages.includes(opts.defaultLang))
+      ? opts.defaultLang : (proj.languages[0] || 'ES');
+
+    const tt = buildTextTable(proj);
+    const S = tt.slots;
+    const UI = S.ui;
+    const langsList = proj.languages.join('/');
+
+    const lines = [];
+    let ln = startLine;
+    const emit = (s) => { lines.push(`${ln} ${toAscii7Line(s)}`); ln += step; };
+
+    const titleBase = toAscii7Line(tGet(proj.title, defaultLang, proj.languages[0]) || 'MSX2 ADVENTURE');
+    const author = toAscii7Line(proj.author || 'MSX2 Adventure Studio');
+    const maxObj = proj.objects.length > 0 ? Math.max(...proj.objects.map(o => o.id)) : 0;
+
+    emit('REM =============================================================');
+    emit(`REM ${titleBase} - Motor Multilingue (${langsList})`);
+    emit(`REM Autor: ${author} | Salas: ${proj.rooms.length} | Objetos: ${proj.objects.length} | Textos: ${tt.count}`);
+    emit('REM Librerias: TRIGRAM.BBC, WORLD.BBC, LANG_XX.BBC, PARSER.BBC');
+    emit('REM Usa variable estatica Z% para INSTALL idempotente entre RUNs');
+    emit('REM =============================================================');
+    if (enableGfx) {
+      emit('REM Modo grafico MSX2 (requiere LD GRX.LIB en MSX-DOS 2)');
+      emit('MODE 5');
+      emit(`VDU 28, 0, 25, 31, ${textTopRow}`);
+    }
+    emit('CLS');
+    emit('IF (Z% AND 1) = 0 THEN INSTALL "TRIGRAM"');
+    emit('IF (Z% AND 2) = 0 THEN INSTALL "WORLD"');
+    if (langMode === 'prompt' && proj.languages.length > 1) {
+      emit('IF (Z% AND 4) = 0 THEN');
+      emit(`  INPUT "Idioma / Language (${langsList}) [${defaultLang}]: ", L$`);
+      emit(`  IF L$ = "" THEN L$ = "${defaultLang}"`);
+      emit('  L$ = FN_up$(L$)');
+      emit('  INSTALL "LANG_" + L$');
+      emit('ENDIF');
+    } else {
+      emit(`REM Cambia SOLO esta linea entre ${proj.languages.map(l => '"LANG_' + l + '"').join(' y ')}:`);
+      emit(`IF (Z% AND 4) = 0 THEN INSTALL "LANG_${defaultLang}"`);
+    }
+    emit('IF (Z% AND 8) = 0 THEN INSTALL "PARSER"');
+    emit('Z% = Z% OR 15');
+    emit('PRINT "Loading "; FNlng_weights$; "..."');
+    emit('IF FNtri_load(FNlng_weights$) = FALSE THEN');
+    emit('  PRINT "ERROR: " + FNlng_weights$');
+    emit('  END');
+    emit('ENDIF');
+    emit(`G_NTXT% = ${tt.count}`);
+    emit(`DIM G_TXT$(${Math.max(1, tt.count)})`);
+    emit('PROC_load_texts("TXT_" + FNlng_code$ + ".DAT")');
+
+    // Flags doc
+    const namedFlags = (proj.flags || []).filter(f => f && f.trim());
+    if (namedFlags.length > 0) {
+      emit('REM --- Mapa de bits G_FLAGS% (persistente en SAVE/LOAD) ---');
+      proj.flags.forEach((f, bit) => {
+        if (f && f.trim()) emit(`REM Bit ${bit} (${1 << bit}): ${f}`);
+      });
+    }
+
+    // Object initialization (names & aliases come straight from G_TXT$!)
+    emit('REM --- Inicializar objetos, contenedores y PNJs desde TXT_XX.DAT ---');
+    emit(`G_MAXO% = ${maxObj}`);
+    emit('PROCwld_reset : PROCpar_clear');
+    for (const o of proj.objects) {
+      const os = S.objects[o.id];
+      let locExpr = String(o.roomId || 1);
+      if (o.locType === 'inventory') locExpr = '-1';
+      else if (o.locType === 'hidden') locExpr = '0';
+      else if (o.locType === 'inside') locExpr = `FNwld_in(${o.containerId})`;
+      emit(`PROCwld_addobj(${o.id}, G_TXT$(${os.name}), G_TXT$(${os.aliases}), ${locExpr}, ${affToExpr(o.aff)}, ${o.strength})`);
+    }
+    emit(`G_SALA% = ${proj.startRoom || 1} : G_FLAGS% = 0 : G_FIN% = FALSE`);
+    emit('CLS');
+    emit(`PRINT "=== " + G_TXT$(${S.title}) + " ==="`);
+    for (const idx of S.intro) {
+      emit(`IF G_TXT$(${idx}) <> "" THEN PRINT G_TXT$(${idx})`);
+    }
+    emit(`PRINT G_TXT$(${UI.cmdHelp})`);
+    emit('PROC_describir');
+
+    // Main parser loop (100% language-agnostic via LANG_XX!)
+    emit('REM --- Bucle principal del juego ---');
+    emit('REPEAT');
+    emit('  PRINT');
+    emit('  INPUT "> ", cmd$');
+    emit('  IF NOT FN_meta(cmd$) THEN');
+    emit('    st% = FNpar_parse(cmd$, G_SALA%)');
+    emit('    REPEAT');
+    emit('      IF st% = 2 THEN');
+    emit('        PRINT FNpar_msg$');
+    emit('        INPUT "? ", r$');
+    emit('        IF FNlng_yes(r$) THEN');
+    emit('          st% = FNpar_confirm(G_SALA%)');
+    emit('        ELSE');
+    emit('          PRINT FNlng_msg$(33, "", "") : PROCpar_clearq : st% = -2');
+    emit('        ENDIF');
+    emit('      ENDIF');
+    emit('      IF st% = 0 OR st% = 4 THEN');
+    emit('        PRINT FNpar_msg$ : PROCpar_clearq');
+    emit('      ELSE');
+    emit('        IF st% >= 0 THEN');
+    emit('          REPEAT');
+    emit('            IF FNpar_count > 1 THEN PRINT FNwld_name$(FNpar_o1); ": ";');
+    emit('            IF st% = 3 THEN');
+    emit('              PRINT FNpar_msg$');
+    if (enableSfx && proj.defaultSfx && proj.defaultSfx.error) {
+      emit(`              PROC_sfx_${safeIdent(proj.defaultSfx.error, 'error')}`);
+    }
+    emit('              IF FNpar_count <= 1 THEN PROCpar_clearq');
+    emit('            ENDIF');
+    emit('            IF st% = 1 THEN PROC_ejecutar(FNpar_intent, FNpar_o1, FNpar_o2, FNpar_dir, FNpar_npc)');
+    emit('            st% = FNpar_next(G_SALA%)');
+    emit('          UNTIL st% < 0 OR G_FIN%');
+    emit('        ENDIF');
+    emit('      ENDIF');
+    emit('      IF G_FIN% THEN');
+    emit('        st% = -1');
+    emit('      ELSE');
+    emit('        st% = FNpar_nextcmd(G_SALA%)');
+    emit('      ENDIF');
+    emit('    UNTIL st% < 0');
+    emit('  ENDIF');
+    emit('UNTIL G_FIN%');
+    emit('END');
+
+    // Externalized text loader
+    emit('REM --- Cargador de textos externos TXT_XX.DAT ---');
+    emit('DEF PROC_load_texts(f$)');
+    emit('LOCAL ch%, i%, b%, s$');
+    emit('ch% = OPENIN(f$)');
+    emit('IF ch% = 0 THEN PRINT "ERROR: " + f$ : END');
+    emit('i% = 0 : s$ = ""');
+    emit('WHILE NOT EOF#ch% AND i% < G_NTXT%');
+    emit('  b% = BGET#ch%');
+    emit('  IF b% = 10 THEN');
+    emit('    G_TXT$(i%) = s$ : i% = i% + 1 : s$ = ""');
+    emit('  ELSE');
+    emit('    IF b% <> 13 THEN s$ = s$ + CHR$(b%)');
+    emit('  ENDIF');
+    emit('ENDWHILE');
+    emit('IF s$ <> "" AND i% < G_NTXT% THEN G_TXT$(i%) = s$');
+    emit('CLOSE#ch%');
+    emit('ENDPROC');
+
+    // Room description + graphic + music trigger
+    emit('REM --- Descripcion de salas (texto + grafico + musica) ---');
+    emit('DEF PROC_describir');
+    emit('LOCAL i%, c$, sal$');
+    if (enableGfx) emit('PROC_dibujar_sala(G_SALA%)');
+    if (enableSfx) emit('PROC_musica_sala(G_SALA%)');
+    emit('sal$ = ""');
+    emit('CASE G_SALA% OF');
+    for (const r of proj.rooms) {
+      const rs = S.rooms[r.id];
+      emit(`  WHEN ${r.id}:`);
+      emit(`    PRINT "=== " + G_TXT$(${rs.title}) + " ==="`);
+      for (const idx of rs.desc) {
+        emit(`    IF G_TXT$(${idx}) <> "" THEN PRINT G_TXT$(${idx})`);
+      }
+      for (const ex of r.exits) {
+        if (ex.lockType === 'flag' && ex.lockFlag >= 0) {
+          emit(`    IF (G_FLAGS% AND ${1 << ex.lockFlag}) <> 0 THEN sal$ = sal$ + " " + FN_up$(FNpar_dirname$(${ex.dir}))`);
+        } else if (ex.lockType === 'obj_open' && ex.lockObj >= 0) {
+          emit(`    IF (FNwld_getaff(${ex.lockObj}) AND 2048) <> 0 THEN sal$ = sal$ + " " + FN_up$(FNpar_dirname$(${ex.dir}))`);
+        } else {
+          emit(`    sal$ = sal$ + " " + FN_up$(FNpar_dirname$(${ex.dir}))`);
+        }
+      }
+    }
+    emit('ENDCASE');
+    emit(`IF sal$ <> "" THEN PRINT G_TXT$(${UI.exits}) + sal$`);
+    emit(`PRINT G_TXT$(${UI.seeHere});`);
+    emit('FOR i% = 0 TO G_MAXO%');
+    emit('  IF FNwld_getloc(i%) = G_SALA% THEN');
+    emit('    PRINT " [" + FNwld_name$(i%) + "]";');
+    emit('    IF (FNwld_getaff(i%) AND 2048) <> 0 THEN');
+    emit('      c$ = FNwld_contents$(i%)');
+    emit(`      IF c$ <> "" THEN PRINT " (" + G_TXT$(${UI.inside}) + c$ + ")";`);
+    emit('    ENDIF');
+    emit('  ENDIF');
+    emit('NEXT i%');
+    emit('PRINT');
+    emit('ENDPROC');
+
+    // Movement & locked exits
+    emit('REM --- Mapa de salidas y puertas bloqueadas ---');
+    emit('DEF PROC_mover(dir%, npc%)');
+    emit('LOCAL dst%, cur%, blk%');
+    emit('IF npc% < 0 THEN');
+    emit('  cur% = G_SALA%');
+    emit('ELSE');
+    emit('  cur% = FNwld_getloc(npc%)');
+    emit('ENDIF');
+    emit('dst% = -1 : blk% = -1');
+    for (const r of proj.rooms) {
+      const rs = S.rooms[r.id];
+      for (const ex of r.exits) {
+        const condBase = `cur% = ${r.id} AND dir% = ${ex.dir}`;
+        if (ex.lockType === 'flag' && ex.lockFlag >= 0) {
+          emit(`IF ${condBase} THEN`);
+          emit(`  IF (G_FLAGS% AND ${1 << ex.lockFlag}) <> 0 THEN`);
+          emit(`    dst% = ${ex.to}`);
+          emit('  ELSE');
+          emit(`    blk% = ${rs.exitLock[ex.dir]}`);
+          emit('  ENDIF');
+          emit('ENDIF');
+        } else if (ex.lockType === 'obj_open' && ex.lockObj >= 0) {
+          emit(`IF ${condBase} THEN`);
+          emit(`  IF (FNwld_getaff(${ex.lockObj}) AND 2048) <> 0 THEN`);
+          emit(`    dst% = ${ex.to}`);
+          emit('  ELSE');
+          emit(`    blk% = ${rs.exitLock[ex.dir]}`);
+          emit('  ENDIF');
+          emit('ENDIF');
+        } else {
+          emit(`IF ${condBase} THEN dst% = ${ex.to}`);
+        }
+      }
+    }
+    emit('IF dst% < 0 THEN');
+    emit('  IF blk% >= 0 THEN');
+    emit('    PRINT G_TXT$(blk%)');
+    emit('  ELSE');
+    emit(`    PRINT G_TXT$(${UI.noExit}) + " " + FNpar_dirname$(dir%) + "."`);
+    emit('  ENDIF');
+    if (enableSfx && proj.defaultSfx && proj.defaultSfx.error) {
+      emit(`  PROC_sfx_${safeIdent(proj.defaultSfx.error, 'error')}`);
+    }
+    emit('ELSE');
+    emit('  IF npc% < 0 THEN');
+    emit('    G_SALA% = dst% : PROC_describir');
+    emit('  ELSE');
+    emit('    PROCwld_setloc(npc%, dst%)');
+    emit(`    PRINT FNwld_name$(npc%) + " " + G_TXT$(${UI.npcMoves}) + " " + FNpar_dirname$(dir%) + "."`);
+    emit('  ENDIF');
+    emit('ENDIF');
+    emit('ENDPROC');
+
+    // Custom Puzzle / Event Rules Evaluator
+    emit('REM --- Reglas personalizadas de puzles (devuelve TRUE si consume accion) ---');
+    emit('DEF FN_reglas(act%, o1%, o2%, dir%, npc%)');
+    emit('LOCAL hit%');
+    emit('hit% = FALSE');
+    for (const rl of proj.rules) {
+      const rls = S.rules[rl.id];
+      const conds = [`act% = ${rl.intent}`];
+      if (rl.o1 >= 0) conds.push(`o1% = ${rl.o1}`);
+      if (rl.o2 >= 0) conds.push(`o2% = ${rl.o2}`);
+      if (rl.roomId > 0) conds.push(`G_SALA% = ${rl.roomId}`);
+      if (rl.reqNpc === 'player') conds.push('npc% < 0');
+      else if (rl.reqNpc === 'any_npc') conds.push('npc% >= 0');
+      else if (typeof rl.reqNpc === 'number' && rl.reqNpc >= 0) conds.push(`npc% = ${rl.reqNpc}`);
+      if (rl.reqFlag >= 0) conds.push(`(G_FLAGS% AND ${1 << rl.reqFlag}) <> 0`);
+      if (rl.forbidFlag >= 0) conds.push(`(G_FLAGS% AND ${1 << rl.forbidFlag}) = 0`);
+
+      emit(`REM Regla: ${rl.name || 'Puzle'}`);
+      emit(`IF NOT hit% AND ${conds.join(' AND ')} THEN`);
+      for (const idx of rls.msg) {
+        emit(`  IF G_TXT$(${idx}) <> "" THEN PRINT G_TXT$(${idx})`);
+      }
+      if (rl.setFlag >= 0) emit(`  G_FLAGS% = G_FLAGS% OR ${1 << rl.setFlag}`);
+      if (rl.clearFlag >= 0) emit(`  G_FLAGS% = G_FLAGS% AND NOT ${1 << rl.clearFlag}`);
+      if (rl.moveObj >= 0) {
+        let dstExpr = String(rl.moveToVal || 1);
+        if (rl.moveToType === 'inventory') dstExpr = '-1';
+        else if (rl.moveToType === 'hidden') dstExpr = '0';
+        else if (rl.moveToType === 'current_room') dstExpr = 'G_SALA%';
+        else if (rl.moveToType === 'inside') dstExpr = `FNwld_in(${rl.moveToVal || 0})`;
+        emit(`  PROCwld_setloc(${rl.moveObj}, ${dstExpr})`);
+      }
+      if (enableSfx && rl.sfx) emit(`  PROC_sfx_${safeIdent(rl.sfx, 'efecto')}`);
+      if (rl.teleportRoom > 0) emit(`  G_SALA% = ${rl.teleportRoom} : PROC_describir`);
+      if (rl.endGame) {
+        emit(`  PRINT G_TXT$(${UI.gameOver})`);
+        emit('  G_FIN% = TRUE');
+      }
+      if (rl.consume !== false) emit('  hit% = TRUE');
+      emit('ENDIF');
+    }
+    emit('= hit%');
+
+    // Standard Action Dispatcher (uses G_TXT$ + FNlng_iname$!)
+    emit('REM --- Ejecucion de acciones validadas por PARSER/WORLD ---');
+    emit('DEF PROC_ejecutar(act%, o1%, o2%, dir%, npc%)');
+    emit('LOCAL i%, n%, aloc%, suj$');
+    emit('IF FN_reglas(act%, o1%, o2%, dir%, npc%) THEN');
+    emit('  i% = 0');
+    emit('ELSE');
+    emit('  IF npc% < 0 THEN');
+    emit(`    aloc% = -1 : suj$ = G_TXT$(${UI.you})`);
+    emit('  ELSE');
+    emit('    aloc% = FNwld_in(npc%) : suj$ = FNwld_name$(npc%)');
+    emit('  ENDIF');
+    emit('  CASE act% OF');
+    emit('    WHEN 0:');
+    emit('      PROCwld_setloc(o1%, aloc%)');
+    emit('      PRINT suj$ + ": " + FNlng_iname$(0) + " " + FNwld_name$(o1%) + "."');
+    if (enableSfx && proj.defaultSfx && proj.defaultSfx.take) {
+      emit(`      PROC_sfx_${safeIdent(proj.defaultSfx.take, 'coger')}`);
+    }
+    emit('    WHEN 1:');
+    emit('      PROCwld_setloc(o1%, G_SALA%)');
+    emit('      PRINT suj$ + ": " + FNlng_iname$(1) + " " + FNwld_name$(o1%) + "."');
+    emit('    WHEN 2:');
+    emit('      IF o1% < 0 THEN');
+    emit('        PROC_describir');
+    emit('      ELSE');
+    const customExams = proj.objects.filter(o => S.objects[o.id].examine.length > 0);
+    if (customExams.length > 0) {
+      emit('        CASE o1% OF');
+      for (const o of customExams) {
+        const exIdxs = S.objects[o.id].examine;
+        emit(`          WHEN ${o.id}:`);
+        for (const ix of exIdxs) emit(`            IF G_TXT$(${ix}) <> "" THEN PRINT G_TXT$(${ix})`);
+      }
+      emit(`          OTHERWISE: PRINT G_TXT$(${UI.examine}) + " " + FNwld_name$(o1%) + "."`);
+      emit('        ENDCASE');
+    } else {
+      emit(`        PRINT G_TXT$(${UI.examine}) + " " + FNwld_name$(o1%) + "."`);
+    }
+    emit('        IF (FNwld_getaff(o1%) AND (2048 + 4096)) <> 0 THEN');
+    emit(`          IF FNwld_contents$(o1%) <> "" THEN PRINT G_TXT$(${UI.insideSee}) + FNwld_contents$(o1%)`);
+    emit('        ENDIF');
+    emit('      ENDIF');
+    emit('    WHEN 3:');
+    emit('      PROCwld_setaff(o1%, (FNwld_getaff(o1%) AND NOT 4) OR 2048)');
+    emit('      PRINT suj$ + ": " + FNlng_iname$(3) + " " + FNwld_name$(o1%) + "."');
+    if (enableSfx && proj.defaultSfx && proj.defaultSfx.open) {
+      emit(`      PROC_sfx_${safeIdent(proj.defaultSfx.open, 'abrir')}`);
+    }
+    emit(`      IF FNwld_contents$(o1%) <> "" THEN PRINT G_TXT$(${UI.openReveal}) + FNwld_contents$(o1%)`);
+    emit('    WHEN 4:');
+    emit('      PROCwld_setaff(o1%, (FNwld_getaff(o1%) AND NOT 12) OR 2048)');
+    emit(`      PRINT suj$ + ": " + FNlng_iname$(4) + " " + FNwld_name$(o1%) + " " + G_TXT$(${UI.withWord}) + " " + FNwld_name$(o2%) + "!"`);
+    if (enableSfx && proj.defaultSfx && proj.defaultSfx.force) {
+      emit(`      PROC_sfx_${safeIdent(proj.defaultSfx.force, 'forzar')}`);
+    }
+    emit(`      IF FNwld_contents$(o1%) <> "" THEN PRINT G_TXT$(${UI.forceReveal}) + FNwld_contents$(o1%)`);
+    emit('    WHEN 5:');
+    emit(`      PRINT suj$ + ": " + FNlng_iname$(5) + " " + FNwld_name$(o1%) + " " + G_TXT$(${UI.withWord}) + " " + FNwld_name$(o2%) + "."`);
+    emit('    WHEN 6:');
+    emit(`      PRINT suj$ + ": " + FNlng_iname$(6) + " " + FNwld_name$(o1%) + " " + G_TXT$(${UI.withWord}) + " " + FNwld_name$(o2%) + "."`);
+    emit('    WHEN 7:');
+    emit('      IF (FNwld_getaff(o1%) AND 512) <> 0 AND (FNwld_getaff(o2%) AND 4) <> 0 THEN');
+    emit('        PROCwld_setaff(o2%, (FNwld_getaff(o2%) AND NOT 4) OR 2048)');
+    emit(`        PRINT suj$ + ": " + FNlng_iname$(3) + " " + FNwld_name$(o2%) + " " + G_TXT$(${UI.withWord}) + " " + FNwld_name$(o1%) + "."`);
+    if (enableSfx && proj.defaultSfx && proj.defaultSfx.open) {
+      emit(`        PROC_sfx_${safeIdent(proj.defaultSfx.open, 'abrir')}`);
+    }
+    emit('      ELSE');
+    emit('        PROCwld_setloc(o1%, FNwld_in(o2%))');
+    emit('        PRINT suj$ + ": " + FNlng_iname$(7) + " " + FNwld_name$(o1%) + " -> " + FNwld_name$(o2%) + "."');
+    emit('      ENDIF');
+    emit('    WHEN 9:');
+    const talkNpcs = proj.objects.filter(o => S.objects[o.id].talk >= 0);
+    if (talkNpcs.length > 0) {
+      emit('      CASE o1% OF');
+      for (const n of talkNpcs) {
+        emit(`        WHEN ${n.id}: PRINT FNwld_name$(${n.id}) + ": '" + G_TXT$(${S.objects[n.id].talk}) + "'"`);
+      }
+      emit(`        OTHERWISE: PRINT FNwld_name$(o1%) + " " + G_TXT$(${UI.npcSilent})`);
+      emit('      ENDCASE');
+    } else {
+      emit(`      PRINT FNwld_name$(o1%) + " " + G_TXT$(${UI.npcSilent})`);
+    }
+    emit('    WHEN 10:');
+    emit('      PROC_mover(dir%, npc%)');
+    emit('    WHEN 14:');
+    emit('      IF npc% >= 0 THEN');
+    emit('        PROCwld_setloc(o1%, -1)');
+    emit(`        PRINT suj$ + " " + G_TXT$(${UI.givesYou}) + " " + FNwld_name$(o1%) + "."`);
+    emit('      ELSE');
+    emit('        PROCwld_setloc(o1%, FNwld_in(o2%))');
+    emit(`        PRINT G_TXT$(${UI.youGive}) + " " + FNwld_name$(o1%) + " " + G_TXT$(${UI.toWord}) + " " + FNwld_name$(o2%) + "."`);
+    emit('      ENDIF');
+    emit('    WHEN 15:');
+    emit(`      PRINT suj$ + " " + G_TXT$(${UI.carries}); : n% = 0`);
+    emit('      FOR i% = 0 TO G_MAXO%');
+    emit('        IF FNwld_getloc(i%) = aloc% THEN PRINT " [" + FNwld_name$(i%) + "]"; : n% = n% + 1');
+    emit('      NEXT i%');
+    emit(`      IF n% = 0 THEN PRINT " " + G_TXT$(${UI.nothing});`);
+    emit('      PRINT');
+    emit('    OTHERWISE:');
+    emit(`      PRINT G_TXT$(${UI.nothingSpec})`);
+    emit('  ENDCASE');
+    emit('ENDIF');
+    emit('ENDPROC');
+
+    // Graphics Subsystem (grx.lib v2.6)
+    if (enableGfx) {
+      emit('REM =============================================================');
+      emit('REM GRAFICOS DE ESCENA (grx.lib v2.6 / MSX2 VDU Studio)');
+      emit('REM =============================================================');
+      const usesVduFile = gfxModeType === 'vdufiles' || (gfxModeType === 'auto' && proj.rooms.some(r => r.gfxMode === 'vdufile'));
+      if (usesVduFile) {
+        emit('DEF PROC_load_vdu(f$)');
+        emit('LOCAL ch%, n%, i%');
+        emit('ch% = OPENIN(f$)');
+        emit('IF ch% <> 0 THEN');
+        emit('  n% = EXT#ch%');
+        emit('  FOR i% = 1 TO n% : VDU BGET#ch% : NEXT i%');
+        emit('  CLOSE#ch%');
+        emit('ENDIF');
+        emit('ENDPROC');
+      }
+
+      emit('DEF PROC_dibujar_sala(s%)');
+      emit('VDU 26');
+      emit('CASE s% OF');
+      for (const r of proj.rooms) {
+        const effMode = gfxModeType === 'auto' ? r.gfxMode : (gfxModeType === 'vdufiles' ? 'vdufile' : 'stub');
+        if (effMode === 'none') continue;
+        if (effMode === 'vdufile') {
+          const fn = toAscii7Line(r.gfxFile || `SALA${r.id}.VDU`).toUpperCase();
+          emit(`  WHEN ${r.id}: PROC_load_vdu("${fn}")`);
+        } else {
+          emit(`  WHEN ${r.id}: PROC_gfx_sala${r.id}`);
+        }
+      }
+      emit('ENDCASE');
+      emit(`VDU 28, 0, 25, 31, ${textTopRow}`);
+      emit('CLS');
+      emit('ENDPROC');
+
+      for (const r of proj.rooms) {
+        const effMode = gfxModeType === 'auto' ? r.gfxMode : (gfxModeType === 'vdufiles' ? 'vdufile' : 'stub');
+        if (effMode === 'none' || effMode === 'vdufile') continue;
+        emit(`DEF PROC_gfx_sala${r.id}`);
+        emit(`REM Escena: ${tGet(r.title, defaultLang, proj.languages[0])}`);
+        let bodyLines = [];
+        if (effMode === 'inline') {
+          if (r.gfxCode && r.gfxCode.trim()) {
+            bodyLines = r.gfxCode.split(/\r?\n/)
+              .map(s => s.trim().replace(/^\d+\s*/, ''))
+              .filter(s => s && !/^DEF\s+PROC/i.test(s) && !/^ENDPROC$/i.test(s) && !/^MODE\s+/i.test(s) && !/^VDU\s+22\b/i.test(s));
+          } else if (r.gfxJson && r.gfxJson.primitives && r.gfxJson.primitives.length > 0) {
+            bodyLines = vduJsonToBasicLines(r.gfxJson);
+          }
+        }
+        if (bodyLines.length > 0) {
+          for (const bl of bodyLines) emit(bl);
+        } else {
+          emit('REM TODO: Pegar aqui sentencias VDU 19 / VDU 24 / GCOL / MOVE / DRAW / PLOT');
+        }
+        emit('ENDPROC');
+      }
+    }
+
+    // Sound & Music Subsystem (SOUND.LIB v2)
+    if (enableSfx) {
+      emit('REM =============================================================');
+      emit('REM SONIDO Y MUSICA (SOUND.LIB v2 / MSX2 Sound Studio)');
+      emit('REM =============================================================');
+      emit('DEF PROC_musica_sala(s%)');
+      const bgmRooms = proj.rooms.filter(r => r.bgmMode && r.bgmMode !== 'none');
+      if (bgmRooms.length > 0) {
+        emit('CASE s% OF');
+        for (const r of bgmRooms) emit(`  WHEN ${r.id}: PROC_bgm_sala${r.id}`);
+        emit('ENDCASE');
+      } else {
+        emit('REM Sin musica por sala configurada');
+      }
+      emit('ENDPROC');
+
+      for (const r of bgmRooms) {
+        emit(`DEF PROC_bgm_sala${r.id}`);
+        emit(`REM Musica: ${tGet(r.title, defaultLang, proj.languages[0])}`);
+        if (r.bgmMode === 'inline' && r.bgmCode && r.bgmCode.trim()) {
+          const bLines = r.bgmCode.split(/\r?\n/)
+            .map(s => s.trim().replace(/^\d+\s*/, ''))
+            .filter(s => s && !/^DEF\s+PROC/i.test(s) && !/^ENDPROC$/i.test(s));
+          for (const bl of bLines) emit(bl);
+        } else {
+          emit('REM TODO: Pegar aqui ENVELOPE / SOUND de MSX2 Sound Studio');
+        }
+        emit('ENDPROC');
+      }
+
+      const sfxMap = new Map();
+      for (const s of (proj.sfxList || [])) sfxMap.set(safeIdent(s.id, 'efecto'), s);
+      const ensureSfx = (id) => {
+        if (!id) return;
+        const k = safeIdent(id, 'efecto');
+        if (!sfxMap.has(k)) sfxMap.set(k, { id: k, desc: 'SFX ' + k, code: '' });
+      };
+      if (proj.defaultSfx) Object.values(proj.defaultSfx).forEach(ensureSfx);
+      for (const rl of proj.rules) ensureSfx(rl.sfx);
+
+      for (const [k, s] of sfxMap.entries()) {
+        emit(`DEF PROC_sfx_${k}`);
+        emit(`REM ${s.desc || ('SFX ' + k)}`);
+        if (s.code && s.code.trim()) {
+          const sLines = s.code.split(/\r?\n/)
+            .map(x => x.trim().replace(/^\d+\s*/, ''))
+            .filter(x => x && !/^DEF\s+PROC/i.test(x) && !/^ENDPROC$/i.test(x));
+          for (const sl of sLines) emit(sl);
+        } else {
+          emit('REM TODO: ENVELOPE ... : SOUND &11, ...');
+        }
+        emit('ENDPROC');
+      }
+    }
+
+    // Uppercase helper + Multilingual Metacomands (uses FNlng_meta + FNlng_msg$!)
+    emit('REM --- Utilidades y Metacomandos Multilingues (SAVE / LOAD / QUIT) ---');
+    emit('DEF FN_up$(s$)');
+    emit('LOCAL i%, c%, o$');
+    emit('o$ = ""');
+    emit('IF LEN(s$) > 0 THEN');
+    emit('  FOR i% = 1 TO LEN(s$)');
+    emit('    c% = ASC(MID$(s$, i%, 1))');
+    emit('    IF c% >= 97 AND c% <= 122 THEN c% = c% - 32');
+    emit('    o$ = o$ + CHR$(c%)');
+    emit('  NEXT i%');
+    emit('ENDIF');
+    emit('= o$');
+
+    emit('DEF FN_savname$(a$)');
+    emit('LOCAL i%, c%, o$, dot%');
+    emit('o$ = "" : dot% = FALSE');
+    emit('IF LEN(a$) > 0 THEN');
+    emit('  FOR i% = 1 TO LEN(a$)');
+    emit('    c% = ASC(MID$(a$, i%, 1))');
+    emit('    IF c% >= 97 AND c% <= 122 THEN c% = c% - 32');
+    emit('    IF c% = 47 THEN c% = 92');
+    emit('    IF (c% >= 65 AND c% <= 90) OR (c% >= 48 AND c% <= 57) OR c% = 95 OR c% = 46 OR c% = 58 OR c% = 92 THEN');
+    emit('      o$ = o$ + CHR$(c%)');
+    emit('      IF c% = 46 THEN dot% = TRUE');
+    emit('      IF c% = 92 OR c% = 58 THEN dot% = FALSE');
+    emit('    ENDIF');
+    emit('  NEXT i%');
+    emit('ENDIF');
+    emit('IF o$ = "" THEN o$ = "SAVEGAME"');
+    emit('IF NOT dot% THEN');
+    emit('  IF LEN(o$) > 8 AND INSTR(o$, "\\") = 0 AND INSTR(o$, ":") = 0 THEN o$ = LEFT$(o$, 8)');
+    emit('  o$ = o$ + ".SAV"');
+    emit('ENDIF');
+    emit('= o$');
+
+    emit('DEF FN_meta(lin$)');
+    emit('LOCAL s$, p%, w$, arg$, f$, m%, ok%, r%');
+    emit('r% = FALSE : s$ = FNlng_preproc$(lin$)');
+    emit('p% = INSTR(s$, " ")');
+    emit('IF p% = 0 THEN');
+    emit('  w$ = s$ : arg$ = ""');
+    emit('ELSE');
+    emit('  w$ = LEFT$(s$, p% - 1) : arg$ = MID$(s$, p% + 1)');
+    emit('ENDIF');
+    emit('m% = FNlng_meta(w$)');
+    emit('IF m% = 3 THEN G_FIN% = TRUE : r% = TRUE');
+    emit('IF m% = 1 THEN');
+    emit('  f$ = FN_savname$(arg$)');
+    emit('  ok% = FNwld_save(f$, G_SALA%, G_FLAGS%)');
+    emit('  PRINT FNlng_msg$(FNwld_err, FNwld_ma$, "") : r% = TRUE');
+    emit('ENDIF');
+    emit('IF m% = 2 THEN');
+    emit('  f$ = FN_savname$(arg$)');
+    emit('  IF FNwld_load(f$) THEN');
+    emit('    PROCpar_clear : G_SALA% = FNwld_sala : G_FLAGS% = FNwld_flags');
+    emit('    PRINT FNlng_msg$(FNwld_err, FNwld_ma$, "") : PROC_describir');
+    emit('  ELSE');
+    emit('    PRINT FNlng_msg$(FNwld_err, FNwld_ma$, "")');
+    emit('  ENDIF');
+    emit('  r% = TRUE');
+    emit('ENDIF');
+    emit('= r%');
+
+    const text = lines.join('\r\n');
+    return {
+      text,
+      lineCount: lines.length,
+      byteCount: text.length + 2,
+      textTable: tt,
+    };
+  }
+
+  // ==========================================================================
+  // Multilingual In-Browser Playtester (supports ES + EN + phrasal verbs!)
+  // ==========================================================================
+  const VERB_SYNONYMS = {
+    0:  ['coge', 'coger', 'toma', 'tomar', 'agarra', 'recoge', 'pilla', 'take', 'get', 'grab', 'pick', 'collect'],
+    1:  ['deja', 'dejar', 'suelta', 'soltar', 'deposita', 'drop', 'leave', 'discard', 'release'],
+    2:  ['mira', 'mirar', 'examina', 'examinar', 'inspecciona', 'observa', 'lee', 'leer', 'm', 'l', 'x', 'examine', 'look', 'inspect', 'read', 'check'],
+    3:  ['abre', 'abrir', 'destapa', 'desbloquea', 'open', 'unlock', 'unseal'],
+    4:  ['fuerza', 'forzar', 'fuerce', 'apalanca', 'revienta', 'rompe', 'romper', 'descerraja', 'deseraja', 'force', 'pry', 'prise', 'break', 'smash', 'lever'],
+    5:  ['corta', 'cortar', 'rasga', 'raja', 'cut', 'slice', 'slash', 'sever'],
+    6:  ['quema', 'quemar', 'enciende', 'encender', 'calienta', 'calentar', 'prende', 'burn', 'light', 'ignite', 'heat', 'warm'],
+    7:  ['mete', 'meter', 'introduce', 'inserta', 'pon', 'poner', 'coloca', 'insert', 'put', 'place', 'fit', 'slot'],
+    8:  ['usa', 'usar', 'utiliza', 'pulsa', 'acciona', 'activa', 'toca', 'use', 'apply', 'operate', 'activate', 'touch'],
+    9:  ['habla', 'hablar', 'pregunta', 'saluda', 'di', 'dile', 'talk', 'speak', 'chat', 'ask', 'greet', 'tell'],
+    10: ['ve', 'ir', 'camina', 'anda', 'entra', 'sal', 'sube', 'baja', 'go', 'walk', 'head', 'enter', 'exit', 'climb'],
+    11: ['empuja', 'empujar', 'empuje', 'mueve', 'mover', 'mueva', 'aparta', 'presiona', 'push', 'shove', 'press', 'slide', 'shift', 'move'],
+    12: ['tira', 'tirar', 'jala', 'arrastra', 'pull', 'yank', 'tug', 'drag'],
+    13: ['combina', 'combinar', 'junta', 'une', 'ata', 'combine', 'join', 'tie', 'attach'],
+    14: ['da', 'dar', 'dame', 'entrega', 'pasa', 'give', 'hand', 'offer', 'pass'],
+    15: ['i', 'inv', 'inventario', 'equipo', 'mochila', 'inventory', 'items', 'gear'],
+  };
+
+  const DIR_WORDS = {
+    n:0, norte:0, north:0, s:1, sur:1, south:1, e:2, este:2, east:2, o:3, oeste:3, w:3, west:3,
+    ne:4, noreste:4, northeast:4, no:5, noroeste:5, nw:5, northwest:5,
+    se:6, sureste:6, southeast:6, so:7, suroeste:7, sw:7, southwest:7,
+    arriba:8, arr:8, u:8, up:8, sube:8, abajo:9, aba:9, d:9, down:9, baja:9,
+    dentro:10, entra:10, in:10, inside:10, enter:10, fuera:11, sal:11, out:11, outside:11,
+  };
+
+  class AdvPlaytester {
+    constructor(proj, lang) {
+      this.reset(proj, lang);
+    }
+
+    reset(proj, lang) {
+      this.proj = JSON.parse(JSON.stringify(proj));
+      this.lang = lang || (this.proj.languages && this.proj.languages[0]) || 'ES';
+      this.baseLang = (this.proj.languages && this.proj.languages[0]) || 'ES';
+      ensureUiForLang(this.proj, this.lang);
+      this.ui = this.proj.uiStrings[this.lang];
+      this.isEn = this.lang === 'EN';
+      this.sala = this.proj.startRoom || 1;
+      this.flags = 0;
+      this.fin = false;
+      this.lastObj = -1;
+      this.objs = this.proj.objects.map(o => {
+        const nm = tGet(o.name, this.lang, this.baseLang);
+        const al = tGet(o.aliases, this.lang, this.baseLang);
+        return {
+          ...o,
+          dispName: nm,
+          dispExam: tGet(o.examineText, this.lang, this.baseLang),
+          dispTalk: tGet(o.talkText, this.lang, this.baseLang),
+          loc: o.locType === 'inventory' ? -1 : o.locType === 'hidden' ? 0 : o.locType === 'inside' ? -(o.containerId + 100) : (o.roomId || 1),
+          normAliases: ('|' + toAscii7Line(nm).toLowerCase() + '|' + toAscii7Line(al).toLowerCase() + '|'),
+        };
+      });
+    }
+
+    getObj(id) { return this.objs.find(o => o.id === id) || null; }
+    getRoom(id) { return this.proj.rooms.find(r => r.id === id) || null; }
+    dirName(d) {
+      const x = DIRECTIONS[d];
+      return x ? (this.isEn ? x.en : x.name) : '?';
+    }
+    intentName(a) {
+      const x = INTENTS[a];
+      return x ? (this.isEn ? x.en : x.name) : '?';
+    }
+
+    reach(obj, actorId) {
+      if (!obj) return 0;
+      let cur = obj, blocked = false;
+      for (let h = 0; h < 4; h++) {
+        if (cur.loc === this.sala || cur.loc === -1) return blocked ? 2 : 1;
+        if (cur.loc > -100) return 0;
+        const p = this.getObj(-cur.loc - 100);
+        if (!p) return 0;
+        if ((p.aff & 8192) !== 0) { if (actorId !== p.id) blocked = true; }
+        else if ((p.aff & 2048) === 0) {
+          if ((p.aff & 4096) !== 0) blocked = true;
+          else return 0;
+        }
+        cur = p;
+      }
+      return 0;
+    }
+
+    findObj(term, actorId) {
+      if (!term) return null;
+      const t = toAscii7Line(term).toLowerCase();
+      if (['it', 'them', 'him', 'her', 'lo', 'la', 'eso'].includes(t) && this.lastObj >= 0) {
+        return this.getObj(this.lastObj);
+      }
+      const w = t.split(' ')[0];
+      const k = w.slice(0, 5);
+      for (const o of this.objs) {
+        if (this.reach(o, actorId) > 0) {
+          if (o.normAliases.includes('|' + t + '|') || o.normAliases.includes('|' + w + '|') || (k.length >= 4 && o.normAliases.includes('|' + k))) {
+            return o;
+          }
+        }
+      }
+      return null;
+    }
+
+    findNpc(term) {
+      const t = toAscii7Line(term).toLowerCase();
+      for (const o of this.objs) {
+        if ((o.aff & 8192) !== 0 && o.loc === this.sala) {
+          if (o.normAliases.includes('|' + t + '|') || (t.length >= 4 && o.normAliases.includes('|' + t.slice(0, 5)))) return o;
+        }
+      }
+      return null;
+    }
+
+    describe() {
+      const r = this.getRoom(this.sala);
+      if (!r) return [{ cls: 'err-tag', text: 'Room not found.' }];
+      const out = [];
+      if (r.bgmMode && r.bgmMode !== 'none') out.push({ cls: 'sfx-tag', text: `[BGM: PROC_bgm_sala${r.id}]` });
+      out.push({ cls: 'sys-tag', text: `=== ${tGet(r.title, this.lang, this.baseLang).toUpperCase()} ===` });
+      const desc = tGet(r.desc, this.lang, this.baseLang);
+      if (desc) out.push({ text: desc });
+      const exits = [];
+      for (const ex of r.exits) {
+        const ok = ex.lockType === 'flag' ? ((this.flags & (1 << ex.lockFlag)) !== 0)
+          : ex.lockType === 'obj_open' ? ((this.getObj(ex.lockObj)?.aff || 0) & 2048) !== 0 : true;
+        if (ok) exits.push(this.dirName(ex.dir).toUpperCase());
+      }
+      if (exits.length) out.push({ text: `${this.ui.exits} ${exits.join(', ')}` });
+      const vis = this.objs.filter(o => o.loc === this.sala).map(o => {
+        let s = `[${o.dispName}]`;
+        if ((o.aff & 2048) !== 0) {
+          const ins = this.objs.filter(x => x.loc === -(o.id + 100)).map(x => `[${x.dispName}]`).join(' ');
+          if (ins) s += ` (${this.ui.inside} ${ins})`;
+        }
+        return s;
+      });
+      out.push({ text: `${this.ui.seeHere} ${vis.join(' ') || this.ui.nothing}` });
+      return out;
+    }
+
+    runCommand(raw) {
+      if (this.fin) return [{ cls: 'sys-tag', text: this.ui.gameOver }];
+      let clean = toAscii7Line(raw).toLowerCase().replace(/[.,;!?]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!clean) return [{ cls: 'err-tag', text: this.isEn ? 'Enter a command.' : 'Escribe una orden.' }];
+
+      // Fold English phrasal verbs identically to LANG_EN.BBC
+      clean = (' ' + clean + ' ')
+        .replace(/ pick up /g, ' take ')
+        .replace(/ put down /g, ' drop ')
+        .replace(/ look at /g, ' examine ')
+        .replace(/ turn on /g, ' light ')
+        .replace(/ talk to /g, ' talk ')
+        .replace(/ pry open /g, ' force ')
+        .replace(/ break open /g, ' force ')
+        .trim();
+
+      let toks = clean.split(' ');
+      let npc = null;
+      if (['di', 'dile', 'pide', 'ordena'].includes(toks[0]) && toks.includes('que')) {
+        const qi = toks.indexOf('que');
+        const who = toks.slice(1, qi).filter(w => !['a', 'al', 'el', 'la'].includes(w)).join(' ');
+        npc = this.findNpc(who);
+        if (!npc) return [{ cls: 'err-tag', text: `No veo a '${who}'.` }];
+        toks = toks.slice(qi + 1);
+      } else if (['tell', 'ask', 'order', 'command'].includes(toks[0]) && toks.includes('to')) {
+        const qi = toks.indexOf('to');
+        const who = toks.slice(1, qi).filter(w => !['the', 'a'].includes(w)).join(' ');
+        npc = this.findNpc(who);
+        if (!npc) return [{ cls: 'err-tag', text: `I do not see '${who}' here.` }];
+        toks = toks.slice(qi + 1);
+      } else if (toks.length >= 2) {
+        const maybe = this.findNpc(toks[0]);
+        if (maybe) { npc = maybe; toks = toks.slice(1); }
+      }
+
+      const actorId = npc ? npc.id : -1;
+      const aloc = npc ? -(npc.id + 100) : -1;
+      const suj = npc ? npc.dispName : this.ui.you;
+
+      if (toks.length === 1 && DIR_WORDS[toks[0]] !== undefined) {
+        return this._move(DIR_WORDS[toks[0]], npc);
+      }
+
+      const verb = toks[0];
+      let act = -1;
+      for (const [idStr, list] of Object.entries(VERB_SYNONYMS)) {
+        if (list.includes(verb)) { act = Number(idStr); break; }
+      }
+      if (act < 0) {
+        return [{ cls: 'err-tag', text: this.isEn ? `I do not understand '${verb}'.` : `No entiendo el verbo '${verb}'.` }];
+      }
+
+      const preps = new Set(['con', 'en', 'sobre', 'dentro', 'hacia', 'a', 'al', 'with', 'in', 'into', 'inside', 'on', 'onto', 'to', 'using', 'at', 'from']);
+      const arts = new Set(['el', 'la', 'los', 'las', 'un', 'una', 'de', 'del', 'mi', 'tu', 'the', 'a', 'an', 'of', 'my', 'your', 'me']);
+      let o1Parts = [], o2Parts = [], inP = false;
+      for (let i = 1; i < toks.length; i++) {
+        if (!inP && preps.has(toks[i])) { inP = true; continue; }
+        if (arts.has(toks[i])) continue;
+        if (!inP) o1Parts.push(toks[i]); else o2Parts.push(toks[i]);
+      }
+      const o1s = o1Parts.join(' '), o2s = o2Parts.join(' ');
+      let dir = DIR_WORDS[o1s] ?? DIR_WORDS[o2s] ?? DIR_WORDS[verb] ?? -1;
+      if (act === 10) {
+        if (dir < 0) return [{ cls: 'err-tag', text: this.isEn ? 'Which direction?' : 'Hacia donde quieres ir?' }];
+        return this._move(dir, npc);
+      }
+
+      let o1 = this.findObj(o1s, actorId);
+      let o2 = this.findObj(o2s, actorId);
+      if (act === 9 && !o1 && o2) { o1 = o2; o2 = null; }
+      if (o1s && !o1) return [{ cls: 'err-tag', text: this.isEn ? `I do not see any '${o1s}' here.` : `No veo ningun '${o1s}' por aqui.` }];
+      if (o2s && !o2) return [{ cls: 'err-tag', text: this.isEn ? `I do not see any '${o2s}' here.` : `No veo ningun '${o2s}' por aqui.` }];
+      if (o1) this.lastObj = o1.id;
+
+      const findTool = (bit) => this.objs.filter(o => o.loc === aloc && (o.aff & bit) !== 0).sort((a, b) => b.strength - a.strength)[0] || null;
+      if (act === 4 && !o2) o2 = findTool(16);
+      if (act === 5 && !o2) o2 = findTool(32);
+      if (act === 6 && !o2) o2 = findTool(256);
+
+      // Custom rules
+      const out = [];
+      for (const rl of this.proj.rules) {
+        if (rl.intent !== act) continue;
+        if (rl.o1 >= 0 && (!o1 || o1.id !== rl.o1)) continue;
+        if (rl.o2 >= 0 && (!o2 || o2.id !== rl.o2)) continue;
+        if (rl.roomId > 0 && this.sala !== rl.roomId) continue;
+        if (rl.reqNpc === 'player' && npc) continue;
+        if (rl.reqNpc === 'any_npc' && !npc) continue;
+        if (typeof rl.reqNpc === 'number' && rl.reqNpc >= 0 && (!npc || npc.id !== rl.reqNpc)) continue;
+        if (rl.reqFlag >= 0 && (this.flags & (1 << rl.reqFlag)) === 0) continue;
+        if (rl.forbidFlag >= 0 && (this.flags & (1 << rl.forbidFlag)) !== 0) continue;
+
+        const rmsg = tGet(rl.msg, this.lang, this.baseLang);
+        if (rmsg) out.push({ cls: 'sys-tag', text: rmsg });
+        if (rl.setFlag >= 0) this.flags |= (1 << rl.setFlag);
+        if (rl.clearFlag >= 0) this.flags &= ~(1 << rl.clearFlag);
+        if (rl.moveObj >= 0) {
+          const mo = this.getObj(rl.moveObj);
+          if (mo) {
+            if (rl.moveToType === 'inventory') mo.loc = -1;
+            else if (rl.moveToType === 'hidden') mo.loc = 0;
+            else if (rl.moveToType === 'current_room') mo.loc = this.sala;
+            else if (rl.moveToType === 'inside') mo.loc = -(Number(rl.moveToVal || 0) + 100);
+            else mo.loc = Number(rl.moveToVal || 1);
+          }
+        }
+        if (rl.sfx) out.push({ cls: 'sfx-tag', text: `[SFX: PROC_sfx_${safeIdent(rl.sfx)}]` });
+        if (rl.teleportRoom > 0) { this.sala = rl.teleportRoom; out.push(...this.describe()); }
+        if (rl.endGame) { this.fin = true; out.push({ cls: 'sys-tag', text: this.ui.gameOver }); }
+        if (rl.consume !== false) return out;
+      }
+
+      if (o1 && act !== 2 && act !== 9 && this.reach(o1, actorId) === 2) {
+        const p = this.getObj(-o1.loc - 100);
+        if (p && (p.aff & 8192)) return [{ cls: 'err-tag', text: this.isEn ? `${p.dispName} will not let you take ${o1.dispName}.` : `${p.dispName} no dejara que le quites ${o1.dispName}.` }];
+        return [{ cls: 'err-tag', text: this.isEn ? `You will have to open ${p ? p.dispName : 'it'} first.` : `Tendras que abrir ${p ? p.dispName : 'eso'} antes.` }];
+      }
+
+      if (act === 0) {
+        if (!o1) return [{ cls: 'err-tag', text: this.isEn ? 'Take what?' : 'Que quieres coger?' }];
+        if (o1.loc === aloc) return [{ cls: 'err-tag', text: this.isEn ? `Already carrying ${o1.dispName}.` : `Ya lleva ${o1.dispName}.` }];
+        if (!(o1.aff & 1)) return [{ cls: 'err-tag', text: this.isEn ? `You cannot carry ${o1.dispName}.` : `No se puede cargar con ${o1.dispName}.` }];
+        o1.loc = aloc;
+        out.push({ text: `${suj}: ${this.intentName(0)} ${o1.dispName}.` });
+        if (this.proj.defaultSfx?.take) out.push({ cls: 'sfx-tag', text: `[SFX: PROC_sfx_${safeIdent(this.proj.defaultSfx.take)}]` });
+      } else if (act === 1) {
+        if (!o1 || o1.loc !== aloc) return [{ cls: 'err-tag', text: this.isEn ? 'Not carrying that.' : 'No lleva eso.' }];
+        o1.loc = this.sala;
+        out.push({ text: `${suj}: ${this.intentName(1)} ${o1.dispName}.` });
+      } else if (act === 2) {
+        if (!o1) return this.describe();
+        out.push({ text: o1.dispExam || `${this.ui.examine} ${o1.dispName}.` });
+        if (o1.aff & (2048 | 4096)) {
+          const ins = this.objs.filter(x => x.loc === -(o1.id + 100)).map(x => `[${x.dispName}]`).join(' ');
+          if (ins) out.push({ text: `${this.ui.insideSee} ${ins}` });
+        }
+      } else if (act === 3) {
+        if (!o1) return [{ cls: 'err-tag', text: this.isEn ? 'Open what?' : 'Que quieres abrir?' }];
+        if (!(o1.aff & 2)) return [{ cls: 'err-tag', text: this.isEn ? `${o1.dispName} cannot be opened.` : `${o1.dispName} no se puede abrir.` }];
+        if (o1.aff & 2048) return [{ cls: 'err-tag', text: this.isEn ? `${o1.dispName} is already open.` : `${o1.dispName} ya esta abierto.` }];
+        if (o1.aff & 8) return [{ cls: 'err-tag', text: this.isEn ? `${o1.dispName} is nailed shut; you must force it.` : `${o1.dispName} esta clavado; habra que forzarlo.` }];
+        if (o1.aff & 4) {
+          if (!o2) o2 = findTool(512);
+          if (!(o2 && (o2.aff & 512) && o2.loc === aloc)) return [{ cls: 'err-tag', text: this.isEn ? `${o1.dispName} is locked.` : `${o1.dispName} esta cerrado con llave.` }];
+        }
+        o1.aff = (o1.aff & ~4) | 2048;
+        out.push({ text: `${suj}: ${this.intentName(3)} ${o1.dispName}.` });
+        const ins = this.objs.filter(x => x.loc === -(o1.id + 100)).map(x => `[${x.dispName}]`).join(' ');
+        if (ins) out.push({ text: `${this.ui.openReveal} ${ins}` });
+      } else if (act === 4) {
+        if (!o1 || !(o1.aff & 12)) return [{ cls: 'err-tag', text: this.isEn ? 'No need to force that.' : 'No hace falta forzar eso.' }];
+        if (!o2) return [{ cls: 'err-tag', text: this.isEn ? 'You need a lever.' : 'Sin herramienta no puedes forzarlo.' }];
+        if (o2.strength < o1.strength) return [{ cls: 'err-tag', text: this.isEn ? `${o2.dispName} is too weak.` : `${o2.dispName} es demasiado fragil.` }];
+        o1.aff = (o1.aff & ~12) | 2048;
+        out.push({ text: `${suj}: ${this.intentName(4)} ${o1.dispName} ${this.ui.withWord} ${o2.dispName}!` });
+        const ins = this.objs.filter(x => x.loc === -(o1.id + 100)).map(x => `[${x.dispName}]`).join(' ');
+        if (ins) out.push({ text: `${this.ui.forceReveal} ${ins}` });
+      } else if (act === 6) {
+        if (!o1 || !(o1.aff & 128)) return [{ cls: 'err-tag', text: this.isEn ? 'Not flammable.' : 'No parece que vaya a arder.' }];
+        if (!o2) return [{ cls: 'err-tag', text: this.isEn ? 'No fire source.' : 'No tienes fuego.' }];
+        out.push({ text: `${suj}: ${this.intentName(6)} ${o1.dispName} ${this.ui.withWord} ${o2.dispName}.` });
+      } else if (act === 7) {
+        if (!o1 || o1.loc !== aloc) return [{ cls: 'err-tag', text: this.isEn ? 'Not carrying that.' : 'No lleva eso.' }];
+        if (o2 && (o1.aff & 512) && (o2.aff & 4)) {
+          o2.aff = (o2.aff & ~4) | 2048;
+          out.push({ text: `${suj}: ${this.intentName(3)} ${o2.dispName} ${this.ui.withWord} ${o1.dispName}.` });
+        } else if (o2 && (o2.aff & 1024) && (o2.aff & 2048)) {
+          o1.loc = -(o2.id + 100);
+          out.push({ text: `${suj}: ${this.intentName(7)} ${o1.dispName} -> ${o2.dispName}.` });
+        } else {
+          return [{ cls: 'err-tag', text: this.isEn ? 'Cannot put it there.' : 'No puedes meter nada ahi.' }];
+        }
+      } else if (act === 9) {
+        if (!o1 || !(o1.aff & 8192)) return [{ cls: 'err-tag', text: this.isEn ? 'No response.' : 'No responde.' }];
+        out.push({ text: `${o1.dispName}: '${o1.dispTalk || this.ui.defTalk}'` });
+      } else if (act === 14) {
+        if (!o1 || o1.loc !== aloc) return [{ cls: 'err-tag', text: this.isEn ? 'Not carrying that.' : 'No lleva eso.' }];
+        if (npc) { o1.loc = -1; out.push({ text: `${npc.dispName} ${this.ui.givesYou} ${o1.dispName}.` }); }
+        else if (o2 && (o2.aff & 8192)) { o1.loc = -(o2.id + 100); out.push({ text: `${this.ui.youGive} ${o1.dispName} ${this.ui.toWord} ${o2.dispName}.` }); }
+      } else if (act === 15) {
+        const inv = this.objs.filter(x => x.loc === aloc).map(x => `[${x.dispName}]`).join(' ');
+        out.push({ text: `${suj} ${this.ui.carries} ${inv || this.ui.nothing}` });
+      } else {
+        out.push({ text: this.ui.nothingSpec });
+      }
+      return out;
+    }
+
+    _move(dir, npc) {
+      const curRoomId = npc ? npc.loc : this.sala;
+      const r = this.getRoom(curRoomId);
+      const ex = r ? r.exits.find(e => e.dir === dir) : null;
+      if (!ex) return [{ cls: 'err-tag', text: `${this.ui.noExit} ${this.dirName(dir)}.` }];
+      if (ex.lockType === 'flag' && (this.flags & (1 << ex.lockFlag)) === 0) {
+        return [{ cls: 'err-tag', text: tGet(ex.lockMsg, this.lang, this.baseLang) || this.ui.blockedDef }];
+      }
+      if (ex.lockType === 'obj_open' && ((this.getObj(ex.lockObj)?.aff || 0) & 2048) === 0) {
+        return [{ cls: 'err-tag', text: tGet(ex.lockMsg, this.lang, this.baseLang) || this.ui.openFirstDef }];
+      }
+      if (npc) {
+        npc.loc = ex.to;
+        return [{ text: `${npc.dispName} ${this.ui.npcMoves} ${this.dirName(dir)}.` }];
+      }
+      this.sala = ex.to;
+      return this.describe();
+    }
+  }
+
+  // ==========================================================================
+  // Bilingual Built-in Demo Project ("La Cripta del Rubi" / "The Ruby Crypt")
+  // ==========================================================================
+  function createDemoProject() {
+    const palDungeon = [
+      [0,0,0],[1,1,1],[2,2,3],[3,3,4],[4,4,5],[5,5,6],[2,1,0],[4,2,1],
+      [5,3,1],[7,4,1],[7,6,2],[7,7,5],[1,3,2],[2,5,3],[6,1,1],[7,7,7],
+    ];
+    const palGallery = [
+      [0,0,0],[0,1,2],[1,2,3],[2,3,5],[3,4,6],[5,6,7],[0,3,4],[1,5,6],
+      [4,7,7],[6,1,1],[7,3,2],[7,6,2],[7,7,5],[4,2,1],[5,5,5],[7,7,7],
+    ];
+    const palVault = [
+      [0,0,0],[1,0,1],[2,1,2],[3,1,3],[4,2,3],[5,3,1],[7,5,1],[7,7,3],
+      [2,4,2],[3,6,3],[1,2,5],[2,4,7],[6,1,1],[7,3,3],[5,5,5],[7,7,7],
+    ];
+
+    const flags = Array.from({ length: 16 }, () => '');
+    flags[0] = 'Muro secreto abierto / Secret wall open';
+    flags[1] = 'Pergamino revelado / Scroll revealed';
+    flags[2] = 'Victoria / Victory';
+
+    return {
+      version: 2,
+      languages: ['ES', 'EN'],
+      title: { ES: 'La Cripta del Rubi', EN: 'The Ruby Crypt' },
+      author: 'MSX2 Adventure Studio',
+      startRoom: 1,
+      introText: {
+        ES: 'Despiertas en el sotano de una antigua fortaleza.\nEncuentra el rubi y descubre el secreto de la camara oculta.',
+        EN: 'You awaken in the cellar of an ancient fortress.\nFind the ruby and uncover the secret of the hidden chamber.',
+      },
+      uiStrings: {
+        ES: Object.assign({}, DEFAULT_UI.ES),
+        EN: Object.assign({}, DEFAULT_UI.EN),
+      },
+      flags,
+      defaultSfx: { take: 'coger', open: 'abrir', force: 'forzar', error: 'error' },
+      sfxList: [
+        { id: 'coger',    desc: 'Coger objeto / Pick up ping',     code: 'ENVELOPE 10,130,24,0,0,2,0,0,126,-8,-2,-10,126,96\nSOUND &11, 10, 185, 4' },
+        { id: 'abrir',    desc: 'Abrir puerta / Open door',        code: '' },
+        { id: 'forzar',   desc: 'Forzar caja / Pry crate (Ch0)',   code: 'ENVELOPE 6,129,1,0,0,6,0,0,126,-22,-10,-24,126,28\nSOUND &10, 6, 12, 8' },
+        { id: 'secreto',  desc: 'Mecanismo secreto / Secret open', code: '' },
+        { id: 'error',    desc: 'Bloqueo / Error beep',            code: '' },
+        { id: 'victoria', desc: 'Fanfarria victoria / Victory',    code: '' },
+      ],
+      rooms: [
+        {
+          id: 1, x: 180, y: 260,
+          title: { ES: 'Sotano Humedo', EN: 'Damp Cellar' },
+          desc: {
+            ES: 'Un sotano de piedra humeda iluminado por una antorcha. Al norte hay un arco oscuro.',
+            EN: 'A damp stone cellar lit by a flickering torch. A dark archway leads north.',
+          },
+          exits: [
+            { dir: 0, to: 2, lockType: 'none', lockFlag: -1, lockObj: -1, lockMsg: { ES: '', EN: '' } },
+            {
+              dir: 2, to: 3, lockType: 'flag', lockFlag: 0, lockObj: -1,
+              lockMsg: { ES: 'Solo hay un muro de piedra macizo al este.', EN: 'There is only a solid stone wall to the east.' },
+            },
+          ],
+          gfxMode: 'inline', gfxFile: 'SOTANO.VDU', gfxCode: '',
+          gfxJson: {
+            mode: 5, bgColor: 0, palette: palDungeon,
+            primitives: [
+              { type: 'viewport', x0: 4, y0: 4, x1: 251, y1: 123 },
+              { type: 'clg', bgColor: 1 },
+              { type: 'rect', x0: 42, y0: 14, x1: 214, y1: 92, filled: true, color: 2 },
+              { type: 'parallelogram', x0: 4, y0: 4, x1: 42, y1: 14, x2: 42, y2: 92, color: 3 },
+              { type: 'parallelogram', x0: 251, y0: 4, x1: 214, y1: 14, x2: 214, y2: 92, color: 3 },
+              { type: 'triangle', x0: 42, y0: 92, x1: 4, y1: 123, x2: 214, y2: 92, filled: true, color: 6 },
+              { type: 'triangle', x0: 214, y0: 92, x1: 4, y1: 123, x2: 251, y2: 123, filled: true, color: 6 },
+              { type: 'rect', x0: 106, y0: 44, x1: 150, y1: 92, filled: true, color: 0 },
+              { type: 'sector', x0: 128, y0: 44, x1: 150, y1: 44, x2: 106, y2: 44, color: 0 },
+              { type: 'arc', x0: 128, y0: 44, x1: 150, y1: 44, x2: 106, y2: 44, color: 5 },
+              { type: 'circle', x0: 72, y0: 44, x1: 84, y1: 44, filled: true, color: 7 },
+              { type: 'triangle', x0: 69, y0: 44, x1: 75, y1: 44, x2: 72, y2: 35, filled: true, color: 10 },
+              { type: 'rect', x0: 46, y0: 76, x1: 84, y1: 106, filled: true, color: 7 },
+              { type: 'rect', x0: 46, y0: 76, x1: 84, y1: 106, filled: false, color: 8 },
+              { type: 'rect', x0: 176, y0: 88, x1: 204, y1: 108, filled: true, color: 4 },
+              { type: 'circle', x0: 190, y0: 64, x1: 196, y1: 64, filled: true, color: 15 },
+              { type: 'rect', x0: 4, y0: 4, x1: 251, y1: 123, filled: false, color: 5 },
+            ],
+          },
+          bgmMode: 'stub', bgmCode: '',
+        },
+        {
+          id: 2, x: 180, y: 90,
+          title: { ES: 'Galeria Norte', EN: 'North Gallery' },
+          desc: {
+            ES: 'Una galeria silenciosa con una vitrina de cristal blindado en el centro.',
+            EN: 'A quiet gallery with a reinforced glass display case in the center.',
+          },
+          exits: [
+            { dir: 1, to: 1, lockType: 'none', lockFlag: -1, lockObj: -1, lockMsg: { ES: '', EN: '' } },
+          ],
+          gfxMode: 'inline', gfxFile: 'GALERIA.VDU', gfxCode: '',
+          gfxJson: {
+            mode: 5, bgColor: 0, palette: palGallery,
+            primitives: [
+              { type: 'viewport', x0: 4, y0: 4, x1: 251, y1: 123 },
+              { type: 'clg', bgColor: 1 },
+              { type: 'rect', x0: 30, y0: 16, x1: 226, y1: 92, filled: true, color: 2 },
+              { type: 'rect', x0: 4, y0: 92, x1: 251, y1: 123, filled: true, color: 3 },
+              { type: 'rect', x0: 102, y0: 44, x1: 154, y1: 98, filled: true, color: 6 },
+              { type: 'rect', x0: 102, y0: 44, x1: 154, y1: 98, filled: false, color: 8 },
+              { type: 'rect', x0: 110, y0: 82, x1: 146, y1: 98, filled: true, color: 4 },
+              { type: 'triangle', x0: 128, y0: 62, x1: 120, y1: 72, x2: 136, y2: 72, filled: true, color: 9 },
+              { type: 'triangle', x0: 128, y0: 80, x1: 120, y1: 72, x2: 136, y2: 72, filled: true, color: 10 },
+              { type: 'rect', x0: 4, y0: 4, x1: 251, y1: 123, filled: false, color: 5 },
+            ],
+          },
+          bgmMode: 'none', bgmCode: '',
+        },
+        {
+          id: 3, x: 420, y: 260,
+          title: { ES: 'Camara Secreta', EN: 'Secret Chamber' },
+          desc: {
+            ES: 'Una camara oculta tras la estatua. Un pedestal dorado preside la estancia.',
+            EN: 'A hidden chamber behind the statue. A golden pedestal stands at its center.',
+          },
+          exits: [
+            { dir: 3, to: 1, lockType: 'none', lockFlag: -1, lockObj: -1, lockMsg: { ES: '', EN: '' } },
+          ],
+          gfxMode: 'stub', gfxFile: 'CAMARA.VDU', gfxCode: '',
+          gfxJson: {
+            mode: 5, bgColor: 0, palette: palVault,
+            primitives: [
+              { type: 'viewport', x0: 4, y0: 4, x1: 251, y1: 123 },
+              { type: 'clg', bgColor: 1 },
+              { type: 'rect', x0: 36, y0: 18, x1: 220, y1: 92, filled: true, color: 2 },
+              { type: 'rect', x0: 4, y0: 92, x1: 251, y1: 123, filled: true, color: 3 },
+              { type: 'rect', x0: 112, y0: 64, x1: 144, y1: 102, filled: true, color: 6 },
+              { type: 'rect', x0: 112, y0: 64, x1: 144, y1: 102, filled: false, color: 7 },
+              { type: 'circle', x0: 128, y0: 46, x1: 142, y1: 46, filled: false, color: 7 },
+              { type: 'rect', x0: 4, y0: 4, x1: 251, y1: 123, filled: false, color: 6 },
+            ],
+          },
+          bgmMode: 'stub', bgmCode: '',
+        },
+      ],
+      objects: [
+        {
+          id: 0, locType: 'room', roomId: 1, containerId: 0, aff: 2+8+1024, strength: 5,
+          name: { ES: 'la caja', EN: 'the crate' },
+          aliases: { ES: 'caja|cajon|cofre|arcon', EN: 'crate|box|chest' },
+          examineText: { ES: 'Una caja de madera robusta con la tapa clavada.', EN: 'A sturdy wooden crate with its lid nailed shut.' },
+          talkText: { ES: '', EN: '' },
+        },
+        {
+          id: 1, locType: 'room', roomId: 1, containerId: 0, aff: 1+16, strength: 8,
+          name: { ES: 'la barra de hierro', EN: 'the iron bar' },
+          aliases: { ES: 'barra|palanca|hierro', EN: 'bar|iron|crowbar|lever' },
+          examineText: { ES: 'Una barra pesada de hierro, perfecta para hacer palanca.', EN: 'A heavy iron bar, ideal for prying things open.' },
+          talkText: { ES: '', EN: '' },
+        },
+        {
+          id: 2, locType: 'inside', roomId: 1, containerId: 0, aff: 1+512, strength: 1,
+          name: { ES: 'la llave de laton', EN: 'the brass key' },
+          aliases: { ES: 'llave|llavin|laton', EN: 'key|brass' },
+          examineText: { ES: 'Una pequena llave de laton con la inscripcion GALERIA.', EN: 'A small brass key engraved with the word GALLERY.' },
+          talkText: { ES: '', EN: '' },
+        },
+        {
+          id: 3, locType: 'room', roomId: 2, containerId: 0, aff: 2+4+1024+4096, strength: 9,
+          name: { ES: 'la vitrina', EN: 'the glass case' },
+          aliases: { ES: 'vitrina|urna|cristal', EN: 'case|glass|cabinet|display' },
+          examineText: { ES: 'Una vitrina de cristal grueso cerrada con cerradura de laton.', EN: 'A thick glass display case with a brass keyhole.' },
+          talkText: { ES: '', EN: '' },
+        },
+        {
+          id: 4, locType: 'inside', roomId: 2, containerId: 3, aff: 1, strength: 1,
+          name: { ES: 'el rubi', EN: 'the ruby' },
+          aliases: { ES: 'rubi|gema|joya', EN: 'ruby|gem|jewel' },
+          examineText: { ES: 'Un rubi carmesi que pulsa con luz interior.', EN: 'A crimson ruby pulsing with inner light.' },
+          talkText: { ES: '', EN: '' },
+        },
+        {
+          id: 5, locType: 'room', roomId: 1, containerId: 0, aff: 8192, strength: 9,
+          name: { ES: 'Floyd', EN: 'Floyd' },
+          aliases: { ES: 'floyd|robot|androide', EN: 'floyd|robot|android' },
+          examineText: { ES: 'Un robot auxiliar de chapa abollada pero brazos potentes.', EN: 'A dented utility robot with powerful hydraulic arms.' },
+          talkText: {
+            ES: 'Listo para ayudarte! Puedo mover objetos pesados si me lo pides.',
+            EN: 'Ready to help! I can push heavy objects if you ask me.',
+          },
+        },
+        {
+          id: 6, locType: 'room', roomId: 1, containerId: 0, aff: 0, strength: 10,
+          name: { ES: 'la estatua', EN: 'the statue' },
+          aliases: { ES: 'estatua|piedra|busto', EN: 'statue|stone|bust' },
+          examineText: { ES: 'Una estatua de piedra. En el suelo hay marcas de arrastre hacia un lado.', EN: 'A heavy stone statue. Scrape marks on the floor show it can slide.' },
+          talkText: { ES: '', EN: '' },
+        },
+        {
+          id: 7, locType: 'room', roomId: 3, containerId: 0, aff: 1+128, strength: 1,
+          name: { ES: 'el pergamino', EN: 'the scroll' },
+          aliases: { ES: 'pergamino|papel|nota', EN: 'scroll|paper|parchment|note' },
+          examineText: { ES: 'Parece en blanco, pero huele a zumo de limon (tinta invisible).', EN: 'It looks blank, but smells faintly of lemon juice (invisible ink).' },
+          talkText: { ES: '', EN: '' },
+        },
+        {
+          id: 8, locType: 'room', roomId: 1, containerId: 0, aff: 1+256, strength: 1,
+          name: { ES: 'el mechero', EN: 'the lighter' },
+          aliases: { ES: 'mechero|encendedor|llama', EN: 'lighter|flame|match' },
+          examineText: { ES: 'Un viejo mechero de gasolina que aun da buena llama.', EN: 'An old petrol lighter that still produces a steady flame.' },
+          talkText: { ES: '', EN: '' },
+        },
+        {
+          id: 9, locType: 'room', roomId: 3, containerId: 0, aff: 1024+2048, strength: 10,
+          name: { ES: 'el pedestal', EN: 'the pedestal' },
+          aliases: { ES: 'pedestal|altar|hueco', EN: 'pedestal|altar|socket' },
+          examineText: { ES: 'Un pedestal dorado con un engaste exactamente del tamano de un rubi.', EN: 'A golden pedestal with a socket shaped exactly like a ruby.' },
+          talkText: { ES: '', EN: '' },
+        },
+      ],
+      rules: [
+        {
+          id: 1, name: 'Jugador empuja estatua / Player pushes statue',
+          intent: 11, o1: 6, o2: -1, roomId: 1, reqNpc: 'player', reqFlag: -1, forbidFlag: 0,
+          msg: {
+            ES: 'Pesa demasiado para ti solo. Quizas Floyd pueda empujarla.',
+            EN: 'It is far too heavy for you alone. Maybe Floyd can push it.',
+          },
+          setFlag: -1, clearFlag: -1, moveObj: -1, moveToType: 'room', moveToVal: 1,
+          sfx: 'error', teleportRoom: 0, endGame: false, consume: true,
+        },
+        {
+          id: 2, name: 'Floyd empuja estatua -> pasaje este',
+          intent: 11, o1: 6, o2: -1, roomId: 1, reqNpc: 5, reqFlag: -1, forbidFlag: 0,
+          msg: {
+            ES: 'Floyd empuja la estatua con un zumbido hidraulico!\nUn muro se desliza abriendo un pasaje hacia el ESTE.',
+            EN: 'Floyd shoves the statue aside with a hydraulic whirr!\nA secret wall slides open revealing a passage to the EAST.',
+          },
+          setFlag: 0, clearFlag: -1, moveObj: -1, moveToType: 'room', moveToVal: 1,
+          sfx: 'secreto', teleportRoom: 0, endGame: false, consume: true,
+        },
+        {
+          id: 3, name: 'Calentar pergamino / Heat scroll',
+          intent: 6, o1: 7, o2: -1, roomId: 0, reqNpc: 'any', reqFlag: -1, forbidFlag: 1,
+          msg: {
+            ES: 'Al acercar el calor aparecen letras doradas:\n"Coloca el rubi en el pedestal de la camara para escapar."',
+            EN: 'Under the warmth, golden letters emerge:\n"Place the ruby into the chamber pedestal to escape."',
+          },
+          setFlag: 1, clearFlag: -1, moveObj: -1, moveToType: 'room', moveToVal: 1,
+          sfx: 'secreto', teleportRoom: 0, endGame: false, consume: true,
+        },
+        {
+          id: 4, name: 'Rubi en pedestal -> VICTORIA',
+          intent: 7, o1: 4, o2: 9, roomId: 3, reqNpc: 'any', reqFlag: -1, forbidFlag: 2,
+          msg: {
+            ES: 'Encajas el rubi en el pedestal dorado!\nUna compuerta secreta se abre hacia la libertad. Has vencido!',
+            EN: 'You fit the ruby into the golden pedestal!\nA hidden hatch swings open to freedom. You have won!',
+          },
+          setFlag: 2, clearFlag: -1, moveObj: 4, moveToType: 'inside', moveToVal: 9,
+          sfx: 'victoria', teleportRoom: 0, endGame: true, consume: true,
+        },
+      ],
+    };
+  }
+
+  global.MsxAdv = {
+    AFFORDANCES,
+    INTENTS,
+    DIRECTIONS,
+    UI_KEYS,
+    DEFAULT_UI,
+    toAscii7,
+    toAscii7Line,
+    safeIdent,
+    affToExpr,
+    tGet,
+    tSet,
+    ensureUiForLang,
+    migrateProject,
+    addLanguageToProject,
+    removeLanguageFromProject,
+    renderRoomScene,
+    parseVduTextToScene,
+    buildTextTable,
+    generateAdventureBasic,
+    AdvPlaytester,
+    createDemoProject,
+  };
+})(window);
+
+</script>
+  <script>
+/* ============================================================================
+ * MSX2 Adventure Studio v2.0 (Multilingual) — Interactive App Controller
+ * ============================================================================ */
+(function () {
+  'use strict';
+
+  const A = window.MsxAdv;
+  const $ = (id) => document.getElementById(id);
+
+  const state = {
+    proj: A.createDemoProject(),
+    activeLang: 'ES',
+    selRoomId: 1,
+    selObjId: 0,
+    selRuleId: 1,
+    selSfxIdx: 0,
+    leftTab: 'rooms',
+    stageTab: 'map',
+    outputView: 'basic', // 'basic' or 'dat:<LANG>'
+
+    // Map interaction
+    panX: 30,
+    panY: 20,
+    dragRoomId: null,
+    dragOffX: 0,
+    dragOffY: 0,
+    panning: false,
+    panStartX: 0,
+    panStartY: 0,
+
+    // Playtester instance
+    tester: null,
+
+    // Export options
+    exportOpts: {
+      startLine: 10,
+      step: 10,
+      enableGfx: true,
+      gfxStrategy: 'auto',
+      enableSfx: true,
+      textTopRow: 16,
+      langMode: 'fixed', // 'fixed' or 'prompt'
+      defaultLang: 'ES',
+    },
+    lastExport: null,
+  };
+
+  function L() { return state.activeLang; }
+  function baseL() { return state.proj.languages[0] || 'ES'; }
+  function getField(field) { return A.tGet(field, L(), baseL()); }
+
+  function curRoom() { return state.proj.rooms.find(r => r.id === state.selRoomId) || state.proj.rooms[0] || null; }
+  function curObj()  { return state.proj.objects.find(o => o.id === state.selObjId) || state.proj.objects[0] || null; }
+  function curRule() { return state.proj.rules.find(r => r.id === state.selRuleId) || state.proj.rules[0] || null; }
+
+  // ==========================================================================
+  // Language Bar & Output View Sync
+  // ==========================================================================
+  function renderLangBar() {
+    const bar = $('langBar');
+    bar.innerHTML = '<span class="lang-bar-lbl">Idioma:</span>';
+    for (const lg of state.proj.languages) {
+      const b = document.createElement('button');
+      b.className = 'lang-pill' + (lg === state.activeLang ? ' active' : '');
+      b.textContent = lg;
+      b.title = `Editar y probar en idioma ${lg} (LANG_${lg}.BBC + TXT_${lg}.DAT)`;
+      b.addEventListener('click', () => {
+        state.activeLang = lg;
+        if (state.outputView.startsWith('dat:')) state.outputView = 'dat:' + lg;
+        syncAll();
+        if (state.stageTab === 'play') resetPlaytester();
+      });
+      bar.appendChild(b);
+    }
+    const addBtn = document.createElement('button');
+    addBtn.className = 'lang-pill';
+    addBtn.textContent = '+';
+    addBtn.title = 'Anadir nuevo idioma (ej. CA, FR, DE, IT, PT)';
+    addBtn.addEventListener('click', () => {
+      const code = window.prompt('Codigo de idioma de 2 letras (ej. CA, FR, DE, IT, PT):', 'CA');
+      if (!code) return;
+      const added = A.addLanguageToProject(state.proj, code, state.activeLang);
+      if (!added) { window.alert('Codigo invalido o idioma ya existente.'); return; }
+      state.activeLang = added;
+      syncAll();
+    });
+    bar.appendChild(addBtn);
+
+    if (state.proj.languages.length > 1) {
+      const delBtn = document.createElement('button');
+      delBtn.className = 'lang-pill';
+      delBtn.textContent = '-';
+      delBtn.title = `Eliminar idioma activo (${state.activeLang})`;
+      delBtn.addEventListener('click', () => {
+        if (!window.confirm(`Eliminar el idioma ${state.activeLang} del proyecto?`)) return;
+        const removed = state.activeLang;
+        A.removeLanguageFromProject(state.proj, removed);
+        state.activeLang = state.proj.languages[0];
+        if (state.exportOpts.defaultLang === removed) state.exportOpts.defaultLang = state.activeLang;
+        if (state.outputView === 'dat:' + removed) state.outputView = 'basic';
+        syncAll();
+      });
+      bar.appendChild(delBtn);
+    }
+
+    // Update language tags across forms
+    document.querySelectorAll('.js-lang-tag').forEach(el => { el.textContent = state.activeLang; });
+
+    // Rebuild defaultLang & outputView selectors
+    const defSel = $('expDefaultLang');
+    if (!state.proj.languages.includes(state.exportOpts.defaultLang)) {
+      state.exportOpts.defaultLang = state.proj.languages[0];
+    }
+    defSel.innerHTML = '';
+    for (const lg of state.proj.languages) {
+      const opt = document.createElement('option');
+      opt.value = lg; opt.textContent = `LANG_${lg}`;
+      if (lg === state.exportOpts.defaultLang) opt.selected = true;
+      defSel.appendChild(opt);
+    }
+
+    const viewSel = $('expOutputView');
+    viewSel.innerHTML = '<option value="basic">AVENTURA.TXT (BBC BASIC universal)</option>';
+    for (const lg of state.proj.languages) {
+      const opt = document.createElement('option');
+      opt.value = 'dat:' + lg;
+      opt.textContent = `TXT_${lg}.DAT (Textos ${lg})`;
+      viewSel.appendChild(opt);
+    }
+    viewSel.value = state.outputView;
+    $('btnDlDatOne').textContent = `TXT_${state.activeLang}.DAT`;
+  }
+
+  // ==========================================================================
+  // Interactive Room Node Map Canvas
+  // ==========================================================================
+  function resizeMapCanvas() {
+    const wrap = $('mapWrap');
+    const c = $('mapCanvas');
+    if (!wrap || !c) return;
+    const r = wrap.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      c.width = Math.floor(r.width);
+      c.height = Math.floor(r.height);
+      renderMap();
+    }
+  }
+
+  function renderMap() {
+    const c = $('mapCanvas');
+    if (!c || !c.width) return;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+
+    const NW = 152, NH = 64;
+    const roomById = new Map(state.proj.rooms.map(r => [r.id, r]));
+
+    // 1. Exit arrows
+    for (const r of state.proj.rooms) {
+      const sx = r.x + state.panX + NW / 2;
+      const sy = r.y + state.panY + NH / 2;
+      for (const ex of r.exits) {
+        const dst = roomById.get(ex.to);
+        if (!dst) continue;
+        const tx = dst.x + state.panX + NW / 2;
+        const ty = dst.y + state.panY + NH / 2;
+        const dx = tx - sx, dy = ty - sy;
+        const len = Math.hypot(dx, dy) || 1;
+        const ux = dx / len, uy = dy / len;
+        const ox = -uy * 6, oy = ux * 6;
+        const x1 = sx + ux * 54 + ox, y1 = sy + uy * 26 + oy;
+        const x2 = tx - ux * 54 + ox, y2 = ty - uy * 26 + oy;
+
+        const locked = ex.lockType !== 'none';
+        ctx.strokeStyle = locked ? '#f6ad55' : '#4aa3ff';
+        ctx.lineWidth = locked ? 2 : 1.5;
+        ctx.setLineDash(locked ? [5, 4] : []);
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        ctx.setLineDash([]);
+
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        ctx.fillStyle = locked ? '#f6ad55' : '#4aa3ff';
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - 8 * Math.cos(ang - 0.4), y2 - 8 * Math.sin(ang - 0.4));
+        ctx.lineTo(x2 - 8 * Math.cos(ang + 0.4), y2 - 8 * Math.sin(ang + 0.4));
+        ctx.closePath(); ctx.fill();
+
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        const dirObj = A.DIRECTIONS[ex.dir] || { code: '?' };
+        const lbl = dirObj.code + (locked ? '*' : '');
+        ctx.fillStyle = '#0d1117';
+        ctx.fillRect(mx - 14, my - 8, 28, 15);
+        ctx.strokeStyle = locked ? '#f6ad55' : '#2a3f66';
+        ctx.strokeRect(mx - 14, my - 8, 28, 15);
+        ctx.fillStyle = locked ? '#ffd599' : '#9ed0ff';
+        ctx.font = 'bold 10px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(lbl, mx, my + 3);
+      }
+    }
+
+    // 2. Room cards
+    for (const r of state.proj.rooms) {
+      const rx = r.x + state.panX, ry = r.y + state.panY;
+      const sel = r.id === state.selRoomId;
+      const isStart = r.id === state.proj.startRoom;
+      const objsHere = state.proj.objects.filter(o => o.locType === 'room' && o.roomId === r.id);
+      const npcsHere = objsHere.filter(o => (o.aff & 8192) !== 0);
+
+      ctx.fillStyle = sel ? '#1d3252' : '#151d2b';
+      ctx.strokeStyle = sel ? '#4aa3ff' : (isStart ? '#38c172' : '#334663');
+      ctx.lineWidth = sel ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(rx, ry, NW, NH, 6) : ctx.rect(rx, ry, NW, NH);
+      ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = sel ? '#25436e' : '#1b2638';
+      ctx.fillRect(rx + 1, ry + 1, NW - 2, 20);
+
+      ctx.textAlign = 'left';
+      ctx.font = 'bold 10px monospace';
+      ctx.fillStyle = isStart ? '#68d391' : '#73bdff';
+      ctx.fillText(`#${r.id}${isStart ? ' START' : ''}`, rx + 7, ry + 14);
+
+      const gfxTag = r.gfxMode === 'inline' ? 'VDU' : r.gfxMode === 'vdufile' ? '.VDU' : r.gfxMode === 'stub' ? 'STUB' : '';
+      const bgmTag = r.bgmMode && r.bgmMode !== 'none' ? 'BGM' : '';
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#8b9db8';
+      ctx.font = '9px monospace';
+      ctx.fillText([gfxTag, bgmTag].filter(Boolean).join(' '), rx + NW - 6, ry + 14);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#eef4ff';
+      ctx.font = 'bold 12px sans-serif';
+      const ttl = getField(r.title) || 'Room';
+      ctx.fillText(ttl.slice(0, 18), rx + 7, ry + 38);
+
+      ctx.fillStyle = '#8b9db8';
+      ctx.font = '10px monospace';
+      ctx.fillText(`Obj:${objsHere.length - npcsHere.length} PNJ:${npcsHere.length} Sal:${r.exits.length}`, rx + 7, ry + 54);
+    }
+    ctx.textAlign = 'left';
+  }
+
+  function bindMapEvents() {
+    const c = $('mapCanvas');
+    const NW = 152, NH = 64;
+    const hitRoom = (mx, my) => {
+      for (let i = state.proj.rooms.length - 1; i >= 0; i--) {
+        const r = state.proj.rooms[i];
+        const rx = r.x + state.panX, ry = r.y + state.panY;
+        if (mx >= rx && mx <= rx + NW && my >= ry && my <= ry + NH) return r;
+      }
+      return null;
+    };
+
+    c.addEventListener('mousedown', (e) => {
+      const rect = c.getBoundingClientRect();
+      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      const r = hitRoom(mx, my);
+      if (r) {
+        state.selRoomId = r.id;
+        state.dragRoomId = r.id;
+        state.dragOffX = mx - (r.x + state.panX);
+        state.dragOffY = my - (r.y + state.panY);
+        switchLeftTab('rooms');
+        renderRoomsPanel();
+        renderMap();
+      } else {
+        state.panning = true;
+        state.panStartX = e.clientX - state.panX;
+        state.panStartY = e.clientY - state.panY;
+      }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (state.dragRoomId !== null) {
+        const rect = c.getBoundingClientRect();
+        const r = state.proj.rooms.find(x => x.id === state.dragRoomId);
+        if (r) {
+          r.x = Math.round((e.clientX - rect.left - state.dragOffX - state.panX) / 10) * 10;
+          r.y = Math.round((e.clientY - rect.top - state.dragOffY - state.panY) / 10) * 10;
+          renderMap();
+        }
+      } else if (state.panning) {
+        state.panX = e.clientX - state.panStartX;
+        state.panY = e.clientY - state.panStartY;
+        renderMap();
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      state.dragRoomId = null;
+      state.panning = false;
+    });
+  }
+
+  // ==========================================================================
+  // Left Sidebar Panels
+  // ==========================================================================
+  function switchLeftTab(tab) {
+    state.leftTab = tab;
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tab));
+  }
+
+  function renderRoomsPanel() {
+    const list = $('roomList');
+    list.innerHTML = '';
+    for (const r of state.proj.rooms) {
+      const div = document.createElement('div');
+      div.className = 'entity-item' + (r.id === state.selRoomId ? ' selected' : '');
+      div.innerHTML = `<span class="id-pill room">S${r.id}</span><span class="name">${getField(r.title)}</span><span class="meta">${r.id === state.proj.startRoom ? 'START' : ''}</span>`;
+      div.addEventListener('click', () => { state.selRoomId = r.id; renderRoomsPanel(); renderMap(); });
+      list.appendChild(div);
+    }
+
+    const r = curRoom();
+    if (!r) return;
+    $('roomTitleInp').value = getField(r.title);
+    $('roomDescInp').value = getField(r.desc);
+    $('roomStartChk').checked = (state.proj.startRoom === r.id);
+    $('roomGfxMode').value = r.gfxMode || 'stub';
+    $('roomGfxFile').value = r.gfxFile || `SALA${r.id}.VDU`;
+    $('roomGfxCode').value = r.gfxCode || '';
+    $('roomBgmMode').value = r.bgmMode || 'none';
+    $('roomBgmCode').value = r.bgmCode || '';
+
+    A.renderRoomScene($('miniSceneCanvas'), r, L());
+
+    // Exits
+    const exWrap = $('roomExitsList');
+    exWrap.innerHTML = '';
+    r.exits.forEach((ex, idx) => {
+      const row = document.createElement('div');
+      row.className = 'exit-row';
+
+      const dirSel = document.createElement('select');
+      for (const d of A.DIRECTIONS) {
+        const opt = document.createElement('option');
+        opt.value = d.id; opt.textContent = `${d.code} (${L() === 'EN' ? d.en : d.name})`;
+        if (d.id === ex.dir) opt.selected = true;
+        dirSel.appendChild(opt);
+      }
+      dirSel.addEventListener('change', () => { ex.dir = Number(dirSel.value); syncAfterEdit(); });
+
+      const toSel = document.createElement('select');
+      for (const rm of state.proj.rooms) {
+        const opt = document.createElement('option');
+        opt.value = rm.id; opt.textContent = `S${rm.id}: ${getField(rm.title)}`;
+        if (rm.id === ex.to) opt.selected = true;
+        toSel.appendChild(opt);
+      }
+      toSel.addEventListener('change', () => { ex.to = Number(toSel.value); syncAfterEdit(); });
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'danger'; delBtn.textContent = '×'; delBtn.title = 'Eliminar salida';
+      delBtn.addEventListener('click', () => { r.exits.splice(idx, 1); syncAfterEdit(); });
+
+      const lockRow = document.createElement('div');
+      lockRow.className = 'exit-lock';
+      const ltSel = document.createElement('select');
+      ltSel.innerHTML = `<option value="none">Libre</option><option value="flag">Bloq. Flag</option><option value="obj_open">Bloq. Objeto</option>`;
+      ltSel.value = ex.lockType || 'none';
+      ltSel.addEventListener('change', () => {
+        ex.lockType = ltSel.value;
+        if (ex.lockType === 'flag' && ex.lockFlag < 0) ex.lockFlag = 0;
+        if (ex.lockType === 'obj_open' && ex.lockObj < 0) ex.lockObj = 0;
+        syncAfterEdit();
+      });
+      lockRow.appendChild(ltSel);
+
+      if (ex.lockType === 'flag') {
+        const fSel = document.createElement('select');
+        for (let b = 0; b < 16; b++) {
+          const opt = document.createElement('option');
+          opt.value = b; opt.textContent = `F${b}${state.proj.flags[b] ? ':' + state.proj.flags[b].slice(0, 12) : ''}`;
+          if (b === ex.lockFlag) opt.selected = true;
+          fSel.appendChild(opt);
+        }
+        fSel.addEventListener('change', () => { ex.lockFlag = Number(fSel.value); syncAfterEdit(); });
+        lockRow.appendChild(fSel);
+      } else if (ex.lockType === 'obj_open') {
+        const oSel = document.createElement('select');
+        for (const o of state.proj.objects) {
+          const opt = document.createElement('option');
+          opt.value = o.id; opt.textContent = `#${o.id}:${getField(o.name)}`;
+          if (o.id === ex.lockObj) opt.selected = true;
+          oSel.appendChild(opt);
+        }
+        oSel.addEventListener('change', () => { ex.lockObj = Number(oSel.value); syncAfterEdit(); });
+        lockRow.appendChild(oSel);
+      }
+
+      if (ex.lockType !== 'none') {
+        const msgInp = document.createElement('input');
+        msgInp.type = 'text'; msgInp.placeholder = `Mensaje bloqueo (${L()})...`;
+        msgInp.value = getField(ex.lockMsg); msgInp.style.flex = '1';
+        msgInp.addEventListener('input', () => { A.tSet(ex, 'lockMsg', L(), msgInp.value); refreshExport(); });
+        lockRow.appendChild(msgInp);
+      }
+
+      row.appendChild(dirSel); row.appendChild(toSel); row.appendChild(delBtn); row.appendChild(lockRow);
+      exWrap.appendChild(row);
+    });
+  }
+
+  function renderObjectsPanel() {
+    const list = $('objList');
+    list.innerHTML = '';
+    for (const o of state.proj.objects) {
+      const isNpc = (o.aff & 8192) !== 0;
+      const locLbl = o.locType === 'inventory' ? 'INV' : o.locType === 'hidden' ? 'OCU' : o.locType === 'inside' ? `IN#${o.containerId}` : `S${o.roomId}`;
+      const div = document.createElement('div');
+      div.className = 'entity-item' + (o.id === state.selObjId ? ' selected' : '');
+      div.innerHTML = `<span class="id-pill ${isNpc ? 'npc' : ''}">#${o.id}</span><span class="name">${getField(o.name)}</span><span class="meta">${locLbl}</span>`;
+      div.addEventListener('click', () => { state.selObjId = o.id; renderObjectsPanel(); });
+      list.appendChild(div);
+    }
+
+    const o = curObj();
+    if (!o) return;
+    $('objNameInp').value = getField(o.name);
+    $('objAliasInp').value = getField(o.aliases);
+    $('objLocType').value = o.locType || 'room';
+    $('objStrInp').value = o.strength ?? 1;
+    $('objExamInp').value = getField(o.examineText);
+    $('objTalkInp').value = getField(o.talkText);
+
+    const locValSel = $('objLocVal');
+    locValSel.innerHTML = '';
+    if (o.locType === 'room') {
+      locValSel.disabled = false;
+      for (const r of state.proj.rooms) {
+        const opt = document.createElement('option');
+        opt.value = r.id; opt.textContent = `S${r.id}: ${getField(r.title)}`;
+        if (r.id === o.roomId) opt.selected = true;
+        locValSel.appendChild(opt);
+      }
+    } else if (o.locType === 'inside') {
+      locValSel.disabled = false;
+      for (const c of state.proj.objects) {
+        if (c.id === o.id) continue;
+        const opt = document.createElement('option');
+        opt.value = c.id; opt.textContent = `#${c.id}: ${getField(c.name)}`;
+        if (c.id === o.containerId) opt.selected = true;
+        locValSel.appendChild(opt);
+      }
+    } else {
+      locValSel.disabled = true;
+      locValSel.innerHTML = '<option>—</option>';
+    }
+
+    const affWrap = $('affGrid');
+    affWrap.innerHTML = '';
+    for (const af of A.AFFORDANCES) {
+      const lbl = document.createElement('label');
+      lbl.className = 'aff-chk';
+      const chk = document.createElement('input');
+      chk.type = 'checkbox'; chk.checked = (o.aff & af.bit) !== 0;
+      chk.addEventListener('change', () => {
+        if (chk.checked) o.aff |= af.bit; else o.aff &= ~af.bit;
+        syncAfterEdit();
+      });
+      lbl.appendChild(chk);
+      lbl.appendChild(document.createTextNode(af.label));
+      const b = document.createElement('span'); b.className = 'bit'; b.textContent = af.bit;
+      lbl.appendChild(b);
+      affWrap.appendChild(lbl);
+    }
+    $('objTalkWrap').style.display = (o.aff & 8192) !== 0 ? 'flex' : 'none';
+  }
+
+  function renderRulesPanel() {
+    const list = $('ruleList');
+    list.innerHTML = '';
+    for (const rl of state.proj.rules) {
+      const iname = A.INTENTS[rl.intent]?.name || '?';
+      const div = document.createElement('div');
+      div.className = 'entity-item' + (rl.id === state.selRuleId ? ' selected' : '');
+      div.innerHTML = `<span class="id-pill rule">R${rl.id}</span><span class="name">${rl.name}</span><span class="meta">${iname}</span>`;
+      div.addEventListener('click', () => { state.selRuleId = rl.id; renderRulesPanel(); });
+      list.appendChild(div);
+    }
+
+    const rl = curRule();
+    if (!rl) return;
+    $('ruleNameInp').value = rl.name || '';
+    $('ruleMsgInp').value = getField(rl.msg);
+    $('ruleEndChk').checked = !!rl.endGame;
+    $('ruleConsumeChk').checked = rl.consume !== false;
+
+    const fillSel = (id, items, val) => {
+      const sel = $(id); sel.innerHTML = '';
+      for (const [v, t] of items) {
+        const opt = document.createElement('option'); opt.value = String(v); opt.textContent = t;
+        if (String(v) === String(val)) opt.selected = true;
+        sel.appendChild(opt);
+      }
+    };
+
+    fillSel('ruleIntentSel', A.INTENTS.map(i => [i.id, `${i.id}: ${i.name} / ${i.en}`]), rl.intent);
+    const objOpts = [[-1, '(Cualquiera)'], ...state.proj.objects.map(o => [o.id, `#${o.id}: ${getField(o.name)}`])];
+    fillSel('ruleO1Sel', objOpts, rl.o1);
+    fillSel('ruleO2Sel', objOpts, rl.o2);
+    fillSel('ruleRoomSel', [[0, '(Cualquier sala)'], ...state.proj.rooms.map(r => [r.id, `S${r.id}: ${getField(r.title)}`])], rl.roomId);
+    const npcOpts = [['any', 'Cualquiera'], ['player', 'Solo Jugador'], ['any_npc', 'Cualquier PNJ'],
+      ...state.proj.objects.filter(o => (o.aff & 8192) !== 0).map(o => [String(o.id), `PNJ #${o.id}: ${getField(o.name)}`])];
+    fillSel('ruleNpcSel', npcOpts, String(rl.reqNpc));
+
+    const flagOpts = [[-1, '(Ninguno)'], ...state.proj.flags.map((f, b) => [b, `F${b}${f ? ': ' + f.slice(0, 14) : ''}`])];
+    fillSel('ruleReqFlagSel', flagOpts, rl.reqFlag);
+    fillSel('ruleForbidFlagSel', flagOpts, rl.forbidFlag);
+    fillSel('ruleSetFlagSel', flagOpts, rl.setFlag);
+    fillSel('ruleClrFlagSel', flagOpts, rl.clearFlag);
+    fillSel('ruleMoveObjSel', [[-1, '(No mover)'], ...state.proj.objects.map(o => [o.id, `#${o.id}: ${getField(o.name)}`])], rl.moveObj);
+    fillSel('ruleMoveToType', [['room', 'A Sala'], ['inventory', 'Al Inventario'], ['current_room', 'A Sala Actual'], ['inside', 'Dentro de Obj'], ['hidden', 'Ocultar (0)']], rl.moveToType || 'room');
+    $('ruleMoveToVal').value = rl.moveToVal ?? 1;
+    fillSel('ruleSfxSel', [['', '(Sin SFX)'], ...(state.proj.sfxList || []).map(s => [s.id, `SFX: ${s.id}`])], rl.sfx || '');
+    fillSel('ruleTeleSel', [[0, '(No teletransportar)'], ...state.proj.rooms.map(r => [r.id, `Ir a S${r.id}: ${getField(r.title)}`])], rl.teleportRoom || 0);
+  }
+
+  function renderProjectPanel() {
+    $('projTitleInp').value = getField(state.proj.title);
+    $('projAuthorInp').value = state.proj.author || '';
+    $('projIntroInp').value = getField(state.proj.introText);
+
+    // Editable UI strings for active language
+    A.ensureUiForLang(state.proj, L());
+    const uiWrap = $('uiStringsList');
+    uiWrap.innerHTML = '';
+    for (const uk of A.UI_KEYS) {
+      const row = document.createElement('div');
+      row.className = 'ui-str-row';
+      const lbl = document.createElement('span');
+      lbl.style.color = 'var(--muted)'; lbl.textContent = uk.label;
+      const inp = document.createElement('input');
+      inp.type = 'text'; inp.value = state.proj.uiStrings[L()][uk.key] || '';
+      inp.addEventListener('input', () => { state.proj.uiStrings[L()][uk.key] = inp.value; refreshExport(); });
+      row.appendChild(lbl); row.appendChild(inp);
+      uiWrap.appendChild(row);
+    }
+
+    // Flags
+    const fw = $('flagsList');
+    fw.innerHTML = '';
+    for (let b = 0; b < 16; b++) {
+      const row = document.createElement('div');
+      row.className = 'flag-row';
+      row.innerHTML = `<span style="color:var(--accent-hi);">Bit ${b}</span>`;
+      const inp = document.createElement('input');
+      inp.type = 'text'; inp.placeholder = `Flag ${b} (valor ${1 << b})`;
+      inp.value = state.proj.flags[b] || '';
+      inp.addEventListener('input', () => { state.proj.flags[b] = inp.value; refreshExport(); });
+      row.appendChild(inp);
+      fw.appendChild(row);
+    }
+
+    // SFX list
+    const sl = $('sfxList');
+    sl.innerHTML = '';
+    (state.proj.sfxList || []).forEach((s, idx) => {
+      const div = document.createElement('div');
+      div.className = 'entity-item' + (idx === state.selSfxIdx ? ' selected' : '');
+      div.innerHTML = `<span class="id-pill">SFX</span><span class="name">${s.id}</span><span class="meta">${s.code ? 'OK' : 'STUB'}</span>`;
+      div.addEventListener('click', () => { state.selSfxIdx = idx; renderProjectPanel(); });
+      sl.appendChild(div);
+    });
+    const cs = (state.proj.sfxList || [])[state.selSfxIdx];
+    if (cs) {
+      $('sfxIdInp').value = cs.id;
+      $('sfxDescInp').value = cs.desc || '';
+      $('sfxCodeInp').value = cs.code || '';
+    }
+  }
+
+  // ==========================================================================
+  // Live MSX2 Split-Screen Playtester
+  // ==========================================================================
+  function resetPlaytester() {
+    state.tester = new A.AdvPlaytester(state.proj, L());
+    const term = $('msxTerm');
+    term.innerHTML = '';
+    appendTerm([
+      { cls: 'sys-tag', text: `=== ${getField(state.proj.title).toUpperCase()} [${L()}] ===` },
+      { text: getField(state.proj.introText) },
+      { text: '' },
+      ...state.tester.describe(),
+    ]);
+    const r = state.tester.getRoom(state.tester.sala);
+    A.renderRoomScene($('scenePreviewCanvas'), r, L());
+  }
+
+  function appendTerm(entries) {
+    const term = $('msxTerm');
+    for (const e of entries) {
+      if (!e || e.text === undefined) continue;
+      const div = document.createElement('div');
+      if (e.cls) div.className = e.cls;
+      div.textContent = e.text;
+      term.appendChild(div);
+    }
+    term.scrollTop = term.scrollHeight;
+  }
+
+  function submitPlayCmd() {
+    const inp = $('msxCmdInp');
+    const cmd = inp.value.trim();
+    if (!cmd) return;
+    inp.value = '';
+    if (!state.tester) resetPlaytester();
+    appendTerm([{ cls: 'sys-tag', text: `> ${cmd}` }]);
+    const res = state.tester.runCommand(cmd);
+    appendTerm(res);
+    const r = state.tester.getRoom(state.tester.sala);
+    A.renderRoomScene($('scenePreviewCanvas'), r, L());
+  }
+
+  // ==========================================================================
+  // Right Panel: Stats, AVENTURA.TXT & TXT_XX.DAT Live Viewer/Exporter
+  // ==========================================================================
+  function refreshExport() {
+    const res = A.generateAdventureBasic(state.proj, state.exportOpts);
+    state.lastExport = res;
+
+    if (state.outputView === 'basic') {
+      $('codeArea').value = res.text;
+      $('codeStats').textContent = `AVENTURA.TXT: ${res.lineCount} lin | ${(res.byteCount / 1024).toFixed(1)} KB`;
+    } else if (state.outputView.startsWith('dat:')) {
+      const lg = state.outputView.slice(4);
+      const arr = res.textTable.tables[lg] || [];
+      $('codeArea').value = arr.map((s, i) => `${String(i).padStart(3, '0')}: ${s}`).join('\n');
+      const datBytes = (res.textTable.datFiles[lg] || '').length;
+      $('codeStats').textContent = `TXT_${lg}.DAT: ${arr.length} lin | ${datBytes} B`;
+    }
+
+    $('statRooms').innerHTML = `Salas: <strong>${state.proj.rooms.length}</strong>`;
+    const objChip = $('statObjs');
+    objChip.innerHTML = `Obj: <strong>${state.proj.objects.length}</strong>/48`;
+    objChip.classList.toggle('warn', state.proj.objects.length > 44);
+    $('statLangs').innerHTML = `Idiomas: <strong>${state.proj.languages.join(',')}</strong>`;
+    $('statSize').innerHTML = `TXT: <strong>${res.textTable.count}</strong>L`;
+  }
+
+  function syncAfterEdit() {
+    renderMap();
+    if (state.leftTab === 'rooms') renderRoomsPanel();
+    else if (state.leftTab === 'objects') renderObjectsPanel();
+    else if (state.leftTab === 'rules') renderRulesPanel();
+    else renderProjectPanel();
+    refreshExport();
+  }
+
+  function syncAll() {
+    renderLangBar();
+    renderRoomsPanel();
+    renderObjectsPanel();
+    renderRulesPanel();
+    renderProjectPanel();
+    renderMap();
+    refreshExport();
+  }
+
+  function downloadText(content, filename) {
+    const blob = new Blob([content], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+  }
+
+  // ==========================================================================
+  // Event Bindings
+  // ==========================================================================
+  function bindControls() {
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      b.addEventListener('click', () => {
+        switchLeftTab(b.dataset.tab);
+        if (b.dataset.tab === 'rooms') renderRoomsPanel();
+        if (b.dataset.tab === 'objects') renderObjectsPanel();
+        if (b.dataset.tab === 'rules') renderRulesPanel();
+        if (b.dataset.tab === 'project') renderProjectPanel();
+      });
+    });
+
+    document.querySelectorAll('.stage-tab-btn').forEach(b => {
+      b.addEventListener('click', () => {
+        state.stageTab = b.dataset.stage;
+        document.querySelectorAll('.stage-tab-btn').forEach(x => x.classList.toggle('active', x === b));
+        document.querySelectorAll('.stage-pane').forEach(p => p.classList.toggle('active', p.id === 'stage-' + state.stageTab));
+        if (state.stageTab === 'map') resizeMapCanvas();
+        if (state.stageTab === 'play') resetPlaytester();
+      });
+    });
+
+    // Topbar actions
+    $('btnDemo').addEventListener('click', () => {
+      state.proj = A.createDemoProject();
+      state.activeLang = 'ES';
+      state.selRoomId = 1; state.selObjId = 0; state.selRuleId = 1;
+      syncAll();
+      if (state.stageTab === 'play') resetPlaytester();
+    });
+    $('btnNewProj').addEventListener('click', () => {
+      if (!window.confirm('Crear aventura nueva bilingue (ES/EN)?')) return;
+      state.proj = {
+        version: 2,
+        languages: ['ES', 'EN'],
+        title: { ES: 'Nueva Aventura MSX2', EN: 'New MSX2 Adventure' },
+        author: 'Autor', startRoom: 1,
+        introText: { ES: 'Comienza tu aventura...', EN: 'Your adventure begins...' },
+        uiStrings: { ES: Object.assign({}, A.DEFAULT_UI.ES), EN: Object.assign({}, A.DEFAULT_UI.EN) },
+        flags: Array.from({ length: 16 }, () => ''),
+        defaultSfx: { take: '', open: '', force: '', error: '' },
+        sfxList: [{ id: 'coger', desc: 'Coger objeto / Pick up', code: '' }],
+        rooms: [{
+          id: 1, x: 180, y: 150,
+          title: { ES: 'Inicio', EN: 'Start' },
+          desc: { ES: 'Estas al comienzo de tu aventura.', EN: 'You are at the start of your adventure.' },
+          exits: [], gfxMode: 'stub', gfxFile: 'SALA1.VDU', gfxCode: '', gfxJson: null, bgmMode: 'none', bgmCode: '',
+        }],
+        objects: [], rules: [],
+      };
+      state.activeLang = 'ES';
+      state.selRoomId = 1; state.selObjId = -1; state.selRuleId = -1;
+      syncAll();
+    });
+    $('btnSaveJson').addEventListener('click', () => {
+      downloadText(JSON.stringify(state.proj, null, 2), 'aventura-msx2-i18n.json');
+    });
+    $('openJsonFile').addEventListener('change', (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => {
+        try {
+          const obj = A.migrateProject(JSON.parse(rd.result));
+          if (!obj.rooms || !obj.objects) throw new Error('JSON de aventura invalido.');
+          state.proj = obj;
+          state.activeLang = obj.languages[0] || 'ES';
+          state.selRoomId = obj.rooms[0]?.id ?? 1;
+          state.selObjId = obj.objects[0]?.id ?? -1;
+          state.selRuleId = obj.rules[0]?.id ?? -1;
+          syncAll();
+        } catch (err) { window.alert('Error leyendo JSON: ' + err.message); }
+      };
+      rd.readAsText(f); e.target.value = '';
+    });
+
+    // Rooms controls
+    $('btnAddRoom').addEventListener('click', () => {
+      const nextId = state.proj.rooms.reduce((m, r) => Math.max(m, r.id), 0) + 1;
+      const title = {}, desc = {};
+      for (const lg of state.proj.languages) {
+        title[lg] = lg === 'EN' ? `Room ${nextId}` : `Sala ${nextId}`;
+        desc[lg] = lg === 'EN' ? 'Description of the new room.' : 'Descripcion de la nueva sala.';
+      }
+      state.proj.rooms.push({
+        id: nextId, x: 100 + (nextId * 40) % 300, y: 100 + (nextId * 30) % 200,
+        title, desc, exits: [],
+        gfxMode: 'stub', gfxFile: `SALA${nextId}.VDU`, gfxCode: '', gfxJson: null, bgmMode: 'none', bgmCode: '',
+      });
+      state.selRoomId = nextId;
+      syncAll();
+    });
+    $('btnDelRoom').addEventListener('click', () => {
+      if (state.proj.rooms.length <= 1) return;
+      const id = state.selRoomId;
+      state.proj.rooms = state.proj.rooms.filter(r => r.id !== id);
+      for (const r of state.proj.rooms) r.exits = r.exits.filter(ex => ex.to !== id);
+      if (state.proj.startRoom === id) state.proj.startRoom = state.proj.rooms[0].id;
+      state.selRoomId = state.proj.rooms[0].id;
+      syncAll();
+    });
+    $('roomTitleInp').addEventListener('input', (e) => { const r = curRoom(); if (r) { A.tSet(r, 'title', L(), e.target.value); syncAfterEdit(); } });
+    $('roomDescInp').addEventListener('input', (e) => { const r = curRoom(); if (r) { A.tSet(r, 'desc', L(), e.target.value); refreshExport(); } });
+    $('roomStartChk').addEventListener('change', (e) => { const r = curRoom(); if (r && e.target.checked) { state.proj.startRoom = r.id; syncAfterEdit(); } });
+    $('btnAddExit').addEventListener('click', () => {
+      const r = curRoom(); if (!r) return;
+      const other = state.proj.rooms.find(x => x.id !== r.id) || r;
+      const lockMsg = {};
+      for (const lg of state.proj.languages) lockMsg[lg] = '';
+      r.exits.push({ dir: 0, to: other.id, lockType: 'none', lockFlag: -1, lockObj: -1, lockMsg });
+      syncAfterEdit();
+    });
+    $('roomGfxMode').addEventListener('change', (e) => { const r = curRoom(); if (r) { r.gfxMode = e.target.value; syncAfterEdit(); } });
+    $('roomGfxFile').addEventListener('input', (e) => { const r = curRoom(); if (r) { r.gfxFile = e.target.value; refreshExport(); } });
+    $('roomGfxCode').addEventListener('input', (e) => { const r = curRoom(); if (r) { r.gfxCode = e.target.value; A.renderRoomScene($('miniSceneCanvas'), r, L()); refreshExport(); } });
+    $('roomBgmMode').addEventListener('change', (e) => { const r = curRoom(); if (r) { r.bgmMode = e.target.value; syncAfterEdit(); } });
+    $('roomBgmCode').addEventListener('input', (e) => { const r = curRoom(); if (r) { r.bgmCode = e.target.value; refreshExport(); } });
+
+    $('importVduJson').addEventListener('change', (e) => {
+      const r = curRoom(); const f = e.target.files[0]; if (!r || !f) return;
+      const rd = new FileReader();
+      rd.onload = () => {
+        try {
+          const j = JSON.parse(rd.result);
+          if (!j.primitives) throw new Error('No es un proyecto de MSX2 VDU Studio.');
+          r.gfxJson = j; r.gfxMode = 'inline';
+          syncAfterEdit();
+        } catch (err) { window.alert('Error importando escena VDU: ' + err.message); }
+      };
+      rd.readAsText(f); e.target.value = '';
+    });
+
+    // Objects controls
+    $('btnAddObj').addEventListener('click', () => {
+      if (state.proj.objects.length >= 48) { window.alert('Limite de WORLD.BBC: maximo 48 objetos (IDs 0..47).'); return; }
+      let nextId = 0;
+      const used = new Set(state.proj.objects.map(o => o.id));
+      while (used.has(nextId)) nextId++;
+      const name = {}, aliases = {}, examineText = {}, talkText = {};
+      for (const lg of state.proj.languages) {
+        name[lg] = lg === 'EN' ? `object ${nextId}` : `objeto ${nextId}`;
+        aliases[lg] = lg === 'EN' ? `object|item${nextId}` : `objeto|item${nextId}`;
+        examineText[lg] = ''; talkText[lg] = '';
+      }
+      state.proj.objects.push({
+        id: nextId, locType: 'room', roomId: state.selRoomId || 1, containerId: 0,
+        aff: 1, strength: 1, name, aliases, examineText, talkText,
+      });
+      state.selObjId = nextId;
+      syncAll();
+    });
+    $('btnDelObj').addEventListener('click', () => {
+      if (!state.proj.objects.length) return;
+      const id = state.selObjId;
+      state.proj.objects = state.proj.objects.filter(o => o.id !== id);
+      state.selObjId = state.proj.objects[0]?.id ?? -1;
+      syncAll();
+    });
+    $('objNameInp').addEventListener('input', (e) => { const o = curObj(); if (o) { A.tSet(o, 'name', L(), e.target.value); syncAfterEdit(); } });
+    $('objAliasInp').addEventListener('input', (e) => { const o = curObj(); if (o) { A.tSet(o, 'aliases', L(), e.target.value); refreshExport(); } });
+    $('objLocType').addEventListener('change', (e) => { const o = curObj(); if (o) { o.locType = e.target.value; syncAfterEdit(); } });
+    $('objLocVal').addEventListener('change', (e) => {
+      const o = curObj(); if (!o) return;
+      if (o.locType === 'room') o.roomId = Number(e.target.value);
+      else if (o.locType === 'inside') o.containerId = Number(e.target.value);
+      syncAfterEdit();
+    });
+    $('objStrInp').addEventListener('change', (e) => { const o = curObj(); if (o) { o.strength = Math.max(0, Math.min(255, Number(e.target.value) || 1)); refreshExport(); } });
+    $('objExamInp').addEventListener('input', (e) => { const o = curObj(); if (o) { A.tSet(o, 'examineText', L(), e.target.value); refreshExport(); } });
+    $('objTalkInp').addEventListener('input', (e) => { const o = curObj(); if (o) { A.tSet(o, 'talkText', L(), e.target.value); refreshExport(); } });
+
+    // Rules controls
+    $('btnAddRule').addEventListener('click', () => {
+      const nextId = state.proj.rules.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+      const msg = {};
+      for (const lg of state.proj.languages) {
+        msg[lg] = lg === 'EN' ? 'Something unexpected happens!' : 'Ocurre algo inesperado!';
+      }
+      state.proj.rules.push({
+        id: nextId, name: `Regla ${nextId}`, intent: 8, o1: -1, o2: -1, roomId: 0, reqNpc: 'any',
+        reqFlag: -1, forbidFlag: -1, msg,
+        setFlag: -1, clearFlag: -1, moveObj: -1, moveToType: 'room', moveToVal: 1,
+        sfx: '', teleportRoom: 0, endGame: false, consume: true,
+      });
+      state.selRuleId = nextId;
+      syncAll();
+    });
+    $('btnDelRule').addEventListener('click', () => {
+      if (!state.proj.rules.length) return;
+      state.proj.rules = state.proj.rules.filter(x => x.id !== state.selRuleId);
+      state.selRuleId = state.proj.rules[0]?.id ?? -1;
+      syncAll();
+    });
+    const bindRule = (id, fn) => $(id).addEventListener('change', (e) => { const rl = curRule(); if (rl) { fn(rl, e.target); syncAfterEdit(); } });
+    $('ruleNameInp').addEventListener('input', (e) => { const rl = curRule(); if (rl) { rl.name = e.target.value; renderRulesPanel(); refreshExport(); } });
+    $('ruleMsgInp').addEventListener('input', (e) => { const rl = curRule(); if (rl) { A.tSet(rl, 'msg', L(), e.target.value); refreshExport(); } });
+    bindRule('ruleIntentSel', (rl, el) => { rl.intent = Number(el.value); });
+    bindRule('ruleO1Sel', (rl, el) => { rl.o1 = Number(el.value); });
+    bindRule('ruleO2Sel', (rl, el) => { rl.o2 = Number(el.value); });
+    bindRule('ruleRoomSel', (rl, el) => { rl.roomId = Number(el.value); });
+    bindRule('ruleNpcSel', (rl, el) => { rl.reqNpc = /^\d+$/.test(el.value) ? Number(el.value) : el.value; });
+    bindRule('ruleReqFlagSel', (rl, el) => { rl.reqFlag = Number(el.value); });
+    bindRule('ruleForbidFlagSel', (rl, el) => { rl.forbidFlag = Number(el.value); });
+    bindRule('ruleSetFlagSel', (rl, el) => { rl.setFlag = Number(el.value); });
+    bindRule('ruleClrFlagSel', (rl, el) => { rl.clearFlag = Number(el.value); });
+    bindRule('ruleMoveObjSel', (rl, el) => { rl.moveObj = Number(el.value); });
+    bindRule('ruleMoveToType', (rl, el) => { rl.moveToType = el.value; });
+    bindRule('ruleMoveToVal', (rl, el) => { rl.moveToVal = Number(el.value) || 0; });
+    bindRule('ruleSfxSel', (rl, el) => { rl.sfx = el.value; });
+    bindRule('ruleTeleSel', (rl, el) => { rl.teleportRoom = Number(el.value); });
+    bindRule('ruleEndChk', (rl, el) => { rl.endGame = el.checked; });
+    bindRule('ruleConsumeChk', (rl, el) => { rl.consume = el.checked; });
+
+    // Project / SFX controls
+    $('projTitleInp').addEventListener('input', (e) => { A.tSet(state.proj, 'title', L(), e.target.value); refreshExport(); });
+    $('projAuthorInp').addEventListener('input', (e) => { state.proj.author = e.target.value; refreshExport(); });
+    $('projIntroInp').addEventListener('input', (e) => { A.tSet(state.proj, 'introText', L(), e.target.value); refreshExport(); });
+    $('btnAddSfx').addEventListener('click', () => {
+      const id = 'sfx' + ((state.proj.sfxList?.length || 0) + 1);
+      state.proj.sfxList.push({ id, desc: 'Nuevo SFX', code: '' });
+      state.selSfxIdx = state.proj.sfxList.length - 1;
+      syncAll();
+    });
+    $('sfxIdInp').addEventListener('input', (e) => { const s = state.proj.sfxList[state.selSfxIdx]; if (s) { s.id = A.safeIdent(e.target.value, 'sfx'); refreshExport(); } });
+    $('sfxDescInp').addEventListener('input', (e) => { const s = state.proj.sfxList[state.selSfxIdx]; if (s) { s.desc = e.target.value; refreshExport(); } });
+    $('sfxCodeInp').addEventListener('input', (e) => { const s = state.proj.sfxList[state.selSfxIdx]; if (s) { s.code = e.target.value; refreshExport(); } });
+
+    // Playtester controls
+    $('btnResetPlay').addEventListener('click', resetPlaytester);
+    $('btnSendCmd').addEventListener('click', submitPlayCmd);
+    $('msxCmdInp').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitPlayCmd(); });
+
+    // Export options
+    $('expOutputView').addEventListener('change', (e) => { state.outputView = e.target.value; refreshExport(); });
+    $('expLangMode').addEventListener('change', (e) => { state.exportOpts.langMode = e.target.value; refreshExport(); });
+    $('expDefaultLang').addEventListener('change', (e) => { state.exportOpts.defaultLang = e.target.value; refreshExport(); });
+    $('expGfxChk').addEventListener('change', (e) => { state.exportOpts.enableGfx = e.target.checked; refreshExport(); });
+    $('expGfxStrat').addEventListener('change', (e) => { state.exportOpts.gfxStrategy = e.target.value; refreshExport(); });
+    $('expSfxChk').addEventListener('change', (e) => { state.exportOpts.enableSfx = e.target.checked; refreshExport(); });
+    $('expTextRow').addEventListener('change', (e) => { state.exportOpts.textTopRow = Number(e.target.value) || 16; refreshExport(); });
+    $('expStartLine').addEventListener('change', (e) => { state.exportOpts.startLine = Number(e.target.value) || 10; refreshExport(); });
+    $('expStep').addEventListener('change', (e) => { state.exportOpts.step = Number(e.target.value) || 10; refreshExport(); });
+
+    $('btnCopyCode').addEventListener('click', () => {
+      const txt = $('codeArea').value;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(txt).then(() => {
+          $('btnCopyCode').textContent = 'Copiado!';
+          setTimeout(() => { $('btnCopyCode').textContent = 'Copiar'; }, 1200);
+        });
+      } else { $('codeArea').select(); document.execCommand('copy'); }
+    });
+    $('btnDlTxt').addEventListener('click', () => {
+      if (!state.lastExport) refreshExport();
+      downloadText(state.lastExport.text + '\r\n', 'AVENTURA.TXT');
+    });
+    $('btnDlDatOne').addEventListener('click', () => {
+      if (!state.lastExport) refreshExport();
+      const lg = state.activeLang;
+      downloadText(state.lastExport.textTable.datFiles[lg] || '', `TXT_${lg}.DAT`);
+    });
+    $('btnDlDatAll').addEventListener('click', () => {
+      if (!state.lastExport) refreshExport();
+      state.proj.languages.forEach((lg, idx) => {
+        setTimeout(() => {
+          downloadText(state.lastExport.textTable.datFiles[lg] || '', `TXT_${lg}.DAT`);
+        }, idx * 200);
+      });
+    });
+
+    window.addEventListener('resize', resizeMapCanvas);
+  }
+
+  function init() {
+    bindMapEvents();
+    bindControls();
+    syncAll();
+    resizeMapCanvas();
+    resetPlaytester();
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
+
+</script>
+</body>
+</html>
