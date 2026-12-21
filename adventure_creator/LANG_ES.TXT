@@ -1,0 +1,169 @@
+10 REM ===============================================================
+20 REM LANG_ES.BBC v1.0 - Paquete de idioma Espanol (reemplaza PLIST)
+30 REM Interfaz estandar LANG_XX para motor multilingue BBC BASIC MSX2
+40 REM ===============================================================
+50 L_D1$ = "|n=00|norte=00|s=01|sur=01|e=02|este=02|o=03|oeste=03|w=03|ne=04|noreste=04|no=05|noroeste=05|nw=05|"
+60 L_D2$ = "|se=06|sureste=06|so=07|suroeste=07|sw=07|arriba=08|arr=08|u=08|sube=08|subir=08|abajo=09|aba=09|d=09|baja=09|bajar=09|dentro=10|adentro=10|entra=10|fuera=11|afuera=11|sal=11|"
+70 L_ART$ = "|el|la|los|las|un|una|unos|unas|de|del|mi|tu|su|este|esta|ese|esa|"
+80 L_PRP$ = "|con|en|sobre|dentro|hacia|contra|a|al|para|"
+90 L_ALL$ = "|todo|todos|todas|"
+100 L_EXC$ = "|menos|excepto|salvo|"
+110 L_CNJ$ = "|y|e|luego|despues|entonces|"
+120 L_PRN$ = "|lo|la|los|las|eso|ello|"
+130 L_NVB$ = "|di|dile|pide|pidele|ordena|ordenale|manda|mandale|"
+140 L_NSP$ = "|que|"
+150 L_ENC% = FALSE
+160 END
+170 DEF FNlng_code$ = "ES"
+180 DEF FNlng_weights$ = "WG_ES.BIN"
+190 DEF FNlng_iname$(i%)
+200 LOCAL r$
+210 r$ = "?"
+220 CASE i% OF
+230   WHEN 0: r$ = "coger"
+240   WHEN 1: r$ = "soltar"
+250   WHEN 2: r$ = "examinar"
+260   WHEN 3: r$ = "abrir"
+270   WHEN 4: r$ = "forzar"
+280   WHEN 5: r$ = "cortar"
+290   WHEN 6: r$ = "quemar"
+300   WHEN 7: r$ = "insertar"
+310   WHEN 8: r$ = "usar"
+320   WHEN 9: r$ = "hablar"
+330   WHEN 10: r$ = "ir"
+340   WHEN 11: r$ = "empujar"
+350   WHEN 12: r$ = "tirar"
+360   WHEN 13: r$ = "combinar"
+370   WHEN 14: r$ = "dar"
+380   WHEN 15: r$ = "inventario"
+390 ENDCASE
+400 = r$
+410 DEF FNlng_dname$(d%)
+420 LOCAL r$
+430 r$ = "?"
+440 CASE d% OF
+450   WHEN 0: r$ = "norte"
+460   WHEN 1: r$ = "sur"
+470   WHEN 2: r$ = "este"
+480   WHEN 3: r$ = "oeste"
+490   WHEN 4: r$ = "noreste"
+500   WHEN 5: r$ = "noroeste"
+510   WHEN 6: r$ = "sureste"
+520   WHEN 7: r$ = "suroeste"
+530   WHEN 8: r$ = "arriba"
+540   WHEN 9: r$ = "abajo"
+550   WHEN 10: r$ = "dentro"
+560   WHEN 11: r$ = "fuera"
+570 ENDCASE
+580 = r$
+590 DEF FNlng_dir(w$)
+600 LOCAL k$, p%, r%
+610 r% = -1 : k$ = "|" + w$ + "="
+620 p% = INSTR(L_D1$, k$)
+630 IF p% > 0 THEN r% = VAL(MID$(L_D1$, p% + LEN(k$), 2))
+640 IF r% < 0 THEN
+650   p% = INSTR(L_D2$, k$)
+660   IF p% > 0 THEN r% = VAL(MID$(L_D2$, p% + LEN(k$), 2))
+670 ENDIF
+680 = r%
+690 DEF FNlng_shortcut(w$)
+700 LOCAL r%
+710 r% = -1
+720 IF w$ = "i" OR w$ = "inv" THEN r% = 15
+730 IF w$ = "m" OR w$ = "l" OR w$ = "mirar" OR w$ = "mira" THEN r% = 2
+740 IF w$ = "x" OR w$ = "ex" THEN r% = 2
+750 = r%
+760 DEF FNlng_preproc$(s$)
+770 LOCAL i%, c%, o$, sp%
+780 o$ = "" : sp% = 1
+790 FOR i% = 1 TO LEN(s$)
+800   c% = ASC(MID$(s$, i%, 1))
+810   IF c% >= 65 AND c% <= 90 THEN c% = c% + 32
+820   IF c% = 46 THEN
+830     IF sp% = 0 THEN o$ = o$ + " "
+840     o$ = o$ + ". " : sp% = 1
+850   ELSE
+860     IF c% = 44 THEN
+870       IF sp% = 0 THEN o$ = o$ + " "
+880       o$ = o$ + ", " : sp% = 1
+890     ELSE
+900       IF (c% >= 97 AND c% <= 122) OR (c% >= 48 AND c% <= 57) THEN
+910         o$ = o$ + CHR$(c%) : sp% = 0
+920       ELSE
+930         IF sp% = 0 THEN o$ = o$ + " " : sp% = 1
+940       ENDIF
+950     ENDIF
+960   ENDIF
+970 NEXT i%
+980 IF LEN(o$) > 0 THEN
+990   IF RIGHT$(o$, 1) = " " THEN o$ = LEFT$(o$, LEN(o$) - 1)
+1000 ENDIF
+1010 = o$
+1020 DEF FNlng_enclitic$(w$)
+1030 LOCAL r$, l%, sf$
+1040 L_ENC% = FALSE : r$ = w$ : l% = LEN(w$)
+1050 IF l% >= 5 THEN
+1060   sf$ = RIGHT$(w$, 3)
+1070   IF sf$ = "los" OR sf$ = "las" THEN r$ = LEFT$(w$, l% - 3) : L_ENC% = TRUE
+1080 ENDIF
+1090 IF NOT L_ENC% AND l% >= 5 THEN
+1100   sf$ = RIGHT$(w$, 2)
+1110   IF sf$ = "lo" OR sf$ = "la" THEN r$ = LEFT$(w$, l% - 2) : L_ENC% = TRUE
+1120 ENDIF
+1130 = r$
+1140 DEF FNlng_has_enc = L_ENC%
+1150 DEF FNlng_is_art(w$) = (INSTR(L_ART$, "|" + w$ + "|") > 0)
+1160 DEF FNlng_is_prep(w$) = (INSTR(L_PRP$, "|" + w$ + "|") > 0)
+1170 DEF FNlng_is_all(w$) = (INSTR(L_ALL$, "|" + w$ + "|") > 0)
+1180 DEF FNlng_is_exc(w$) = (INSTR(L_EXC$, "|" + w$ + "|") > 0)
+1190 DEF FNlng_is_conj(w$) = (INSTR(L_CNJ$, "|" + w$ + "|") > 0)
+1200 DEF FNlng_is_pron(w$) = (INSTR(L_PRN$, "|" + w$ + "|") > 0)
+1210 DEF FNlng_npc_verb(w$) = (INSTR(L_NVB$, "|" + w$ + "|") > 0)
+1220 DEF FNlng_npc_sep(w$) = (INSTR(L_NSP$, "|" + w$ + "|") > 0)
+1230 DEF FNlng_yes(r$) = (LEFT$(r$, 1) = "s" OR LEFT$(r$, 1) = "S")
+1240 DEF FNlng_meta(w$)
+1250 LOCAL r%
+1260 r% = 0
+1270 IF w$ = "guardar" OR w$ = "grabar" OR w$ = "save" THEN r% = 1
+1280 IF w$ = "cargar" OR w$ = "recuperar" OR w$ = "load" THEN r% = 2
+1290 IF w$ = "salir" OR w$ = "fin" OR w$ = "quit" OR w$ = "exit" THEN r% = 3
+1300 = r%
+1310 DEF FNlng_msg$(id%, a$, b$)
+1320 LOCAL r$
+1330 r$ = ""
+1340 CASE id% OF
+1350   WHEN 1: r$ = "No entiendo la orden."
+1360   WHEN 2: r$ = "No entiendo el verbo '" + a$ + "'."
+1370   WHEN 3: r$ = "Quieres intentar " + a$ + " " + b$ + "? (S/N)"
+1380   WHEN 4: r$ = "Quieres ordenarle a " + a$ + " " + b$ + "? (S/N)"
+1390   WHEN 5: r$ = "No veo ningun '" + a$ + "' por aqui."
+1400   WHEN 6: r$ = "No veo a '" + a$ + "' por aqui."
+1410   WHEN 7: r$ = "Sobre que quieres " + a$ + "?"
+1420   WHEN 8: r$ = "Hacia donde quieres ir?"
+1430   WHEN 9: r$ = "No hay nada que puedas " + a$ + " aqui."
+1440   WHEN 10: r$ = "No se puede cargar con " + a$ + "."
+1450   WHEN 11: r$ = "Ya lleva " + a$ + "."
+1460   WHEN 12: r$ = "No lleva " + a$ + "."
+1470   WHEN 13: r$ = a$ + " no dejara que le quites " + b$ + "."
+1480   WHEN 14: r$ = "Tendras que abrir " + a$ + " antes."
+1490   WHEN 15: r$ = a$ + " no se puede abrir."
+1500   WHEN 16: r$ = a$ + " ya esta abierto."
+1510   WHEN 17: r$ = a$ + " esta clavado; habra que forzarlo."
+1520   WHEN 18: r$ = a$ + " esta cerrado con llave."
+1530   WHEN 19: r$ = a$ + " no sirve para abrir " + b$ + "."
+1540   WHEN 20: r$ = "No hace falta forzar " + a$ + "."
+1550   WHEN 21: r$ = "Sin herramienta no puedes forzar " + a$ + "."
+1560   WHEN 22: r$ = a$ + " es demasiado fragil para forzar " + b$ + "."
+1570   WHEN 23: r$ = "No se puede cortar " + a$ + "."
+1580   WHEN 24: r$ = "No tienes nada afilado para cortar " + a$ + "."
+1590   WHEN 25: r$ = a$ + " no parece que vaya a arder."
+1600   WHEN 26: r$ = "No tienes fuego para encender " + a$ + "."
+1610   WHEN 27: r$ = "No puedes meter nada dentro de " + a$ + "."
+1620   WHEN 28: r$ = a$ + " no responde."
+1630   WHEN 29: r$ = "Partida guardada en " + a$ + "."
+1640   WHEN 30: r$ = "Error de disco: " + a$ + "."
+1650   WHEN 31: r$ = "Partida cargada desde " + a$ + "."
+1660   WHEN 32: r$ = "Archivo danado o invalido: " + a$ + "."
+1670   WHEN 33: r$ = "De acuerdo, reformula la orden."
+1680 ENDCASE
+1690 = r$

@@ -1,0 +1,67 @@
+10 REM ===============================================================
+20 REM TRIGRAM.BBC v3.1 - Clasificador de trigramas agnostico (4 KB)
+30 REM Compatible con WG_ES.BIN, WG_EN.BIN o cualquier idioma (4096 B)
+40 REM ===============================================================
+50 DIM T_W&(4095), T_SC%(15)
+60 T_BEST% = 0 : T_SEC% = 1 : T_BSCR% = 0 : T_MARG% = 0 : T_CONF% = 0
+70 END
+80 DEF FNtri_load(f$)
+90 LOCAL ch%, i%, ok%
+100 ok% = FALSE
+110 ch% = OPENIN(f$)
+120 IF ch% <> 0 THEN
+130   IF EXT#ch% = 4096 THEN
+140     FOR i% = 0 TO 4095 : T_W&(i%) = BGET#ch% : NEXT i%
+150     ok% = TRUE
+160   ENDIF
+170   CLOSE#ch%
+180 ENDIF
+190 = ok%
+200 DEF FNtri_class(w$)
+210 LOCAL s$, n%, i%, c0%, c1%, c2%, h%, base%, k%, b%, lo%, hi%, bst%, sec%
+220 FOR k% = 0 TO 15 : T_SC%(k%) = 0 : NEXT k%
+230 s$ = " " + w$ + " " : n% = LEN(s$)
+240 IF n% >= 3 THEN
+250   FOR i% = 1 TO n% - 2
+260     c0% = ASC(MID$(s$, i%, 1))
+270     c1% = ASC(MID$(s$, i% + 1, 1))
+280     c2% = ASC(MID$(s$, i% + 2, 1))
+290     h% = ((c0% * 31 + c1%) * 31 + c2%) AND 511
+300     base% = h% * 8
+310     FOR k% = 0 TO 7
+320       b% = T_W&(base% + k%)
+330       IF b% <> 0 THEN
+340         lo% = b% AND 15 : IF lo% > 7 THEN lo% = lo% - 16
+350         hi% = b% DIV 16 : IF hi% > 7 THEN hi% = hi% - 16
+360         T_SC%(k% * 2) = T_SC%(k% * 2) + lo%
+370         T_SC%(k% * 2 + 1) = T_SC%(k% * 2 + 1) + hi%
+380       ENDIF
+390     NEXT k%
+400   NEXT i%
+410 ENDIF
+420 bst% = 0 : sec% = 1
+430 IF T_SC%(1) > T_SC%(0) THEN bst% = 1 : sec% = 0
+440 FOR k% = 2 TO 15
+450   IF T_SC%(k%) > T_SC%(bst%) THEN
+460     sec% = bst% : bst% = k%
+470   ELSE
+480     IF T_SC%(k%) > T_SC%(sec%) THEN sec% = k%
+490   ENDIF
+500 NEXT k%
+510 T_BEST% = bst% : T_SEC% = sec%
+520 T_BSCR% = T_SC%(bst%) : T_MARG% = T_SC%(bst%) - T_SC%(sec%)
+530 IF T_BSCR% < 6 THEN
+540   T_CONF% = 0
+550 ELSE
+560   IF T_BSCR% >= 10 AND T_MARG% >= 4 THEN
+570     T_CONF% = 2
+580   ELSE
+590     T_CONF% = 1
+600   ENDIF
+610 ENDIF
+620 = bst%
+630 DEF FNtri_conf = T_CONF%
+640 DEF FNtri_best = T_BEST%
+650 DEF FNtri_sec = T_SEC%
+660 DEF FNtri_score = T_BSCR%
+670 DEF FNtri_marg = T_MARG%

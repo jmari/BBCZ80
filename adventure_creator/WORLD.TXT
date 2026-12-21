@@ -1,0 +1,325 @@
+10 REM ===============================================================
+20 REM WORLD.BBC v3.0 - Mundo, fisicas y SAVE/LOAD agnostico de idioma
+30 REM Soporta hasta 48 objetos (0..47) y contenedores anidados (4 nv)
+40 REM ===============================================================
+50 W_MAX% = 47
+60 DIM W_NAM$(47), W_ALI$(47), W_LOC%(47), W_AFF%(47), W_STR%(47)
+70 W_CNT% = 0 : W_LAST% = -1 : W_ERR% = 0 : W_MA$ = "" : W_MB$ = ""
+80 W_O2% = -1 : W_SALA% = 1 : W_FLG% = 0
+90 END
+100 DEF PROCwld_reset
+110 LOCAL i%
+120 FOR i% = 0 TO W_MAX%
+130   W_NAM$(i%) = "" : W_ALI$(i%) = "" : W_LOC%(i%) = 0
+140   W_AFF%(i%) = 0 : W_STR%(i%) = 0
+150 NEXT i%
+160 W_CNT% = 0 : W_LAST% = -1 : W_ERR% = 0 : W_MA$ = "" : W_MB$ = ""
+170 ENDPROC
+180 DEF FNwld_in(c%) = -(c% + 100)
+190 DEF PROCwld_addobj(id%, n$, a$, l%, af%, st%)
+200 IF id% >= 0 AND id% <= W_MAX% THEN
+210   W_NAM$(id%) = n$ : W_ALI$(id%) = "|" + a$ + "|"
+220   W_LOC%(id%) = l% : W_AFF%(id%) = af% : W_STR%(id%) = st%
+230   IF id% + 1 > W_CNT% THEN W_CNT% = id% + 1
+240 ENDIF
+250 ENDPROC
+260 DEF PROCwld_setloc(i%, l%)
+270 IF i% >= 0 AND i% <= W_MAX% THEN W_LOC%(i%) = l%
+280 ENDPROC
+290 DEF PROCwld_setaff(i%, a%)
+300 IF i% >= 0 AND i% <= W_MAX% THEN W_AFF%(i%) = a%
+310 ENDPROC
+320 DEF PROCwld_setlast(i%)
+330 W_LAST% = i%
+340 ENDPROC
+350 DEF FNwld_getloc(i%)
+360 LOCAL r%
+370 r% = 0
+380 IF i% >= 0 AND i% <= W_MAX% THEN r% = W_LOC%(i%)
+390 = r%
+400 DEF FNwld_getaff(i%)
+410 LOCAL r%
+420 r% = 0
+430 IF i% >= 0 AND i% <= W_MAX% THEN r% = W_AFF%(i%)
+440 = r%
+450 DEF FNwld_getstr(i%)
+460 LOCAL r%
+470 r% = 0
+480 IF i% >= 0 AND i% <= W_MAX% THEN r% = W_STR%(i%)
+490 = r%
+500 DEF FNwld_name$(i%)
+510 LOCAL r$
+520 r$ = ""
+530 IF i% >= 0 AND i% <= W_MAX% THEN r$ = W_NAM$(i%)
+540 = r$
+550 DEF FNwld_count = W_CNT%
+560 DEF FNwld_last = W_LAST%
+570 DEF FNwld_err = W_ERR%
+580 DEF FNwld_ma$ = W_MA$
+590 DEF FNwld_mb$ = W_MB$
+600 DEF FNwld_o2 = W_O2%
+610 DEF FNwld_sala = W_SALA%
+620 DEF FNwld_flags = W_FLG%
+630 DEF FNwld_contents$(c%)
+640 LOCAL i%, loc%, r$
+650 loc% = -(c% + 100) : r$ = ""
+660 FOR i% = 0 TO W_CNT% - 1
+670   IF W_LOC%(i%) = loc% THEN r$ = r$ + " [" + W_NAM$(i%) + "]"
+680 NEXT i%
+690 = r$
+700 DEF FNwld_reach(id%, sala%, npc%)
+710 LOCAL cur%, loc%, p%, h%, blk%, res%
+720 res% = 0 : blk% = 0
+730 IF id% >= 0 AND id% < W_CNT% THEN
+740   cur% = id% : h% = 0
+750   REPEAT
+760     loc% = W_LOC%(cur%)
+770     IF loc% = sala% OR loc% = -1 THEN
+780       IF blk% THEN
+790         res% = 2
+800       ELSE
+810         res% = 1
+820       ENDIF
+830       h% = 9
+840     ELSE
+850       IF loc% > -100 THEN
+860         h% = 9
+870       ELSE
+880         p% = -loc% - 100
+890         IF p% < 0 OR p% >= W_CNT% THEN
+900           h% = 9
+910         ELSE
+920           IF (W_AFF%(p%) AND 8192) <> 0 THEN
+930             IF npc% <> p% THEN blk% = 1
+940             cur% = p% : h% = h% + 1
+950           ELSE
+960             IF (W_AFF%(p%) AND 2048) <> 0 THEN
+970               cur% = p% : h% = h% + 1
+980             ELSE
+990               IF (W_AFF%(p%) AND 4096) <> 0 THEN
+1000                 blk% = 1 : cur% = p% : h% = h% + 1
+1010               ELSE
+1020                 h% = 9
+1030               ENDIF
+1040             ENDIF
+1050           ENDIF
+1060         ENDIF
+1070       ENDIF
+1080     ENDIF
+1090   UNTIL h% >= 4
+1100 ENDIF
+1110 = res%
+1120 DEF FNwld_match(id%, term$)
+1130 LOCAL ok%, p%, w$, k$, al$
+1140 ok% = FALSE : al$ = W_ALI$(id%)
+1150 IF term$ <> "" AND al$ <> "" THEN
+1160   IF INSTR(al$, "|" + term$ + "|") > 0 THEN ok% = TRUE
+1170   IF NOT ok% THEN
+1180     p% = INSTR(term$, " ")
+1190     IF p% > 0 THEN
+1200       w$ = LEFT$(term$, p% - 1)
+1210     ELSE
+1220       w$ = term$
+1230     ENDIF
+1240     IF INSTR(al$, "|" + w$ + "|") > 0 THEN ok% = TRUE
+1250     IF NOT ok% AND LEN(w$) >= 4 THEN
+1260       k$ = LEFT$(w$, 5)
+1270       IF INSTR(al$, "|" + k$) > 0 THEN ok% = TRUE
+1280     ENDIF
+1290   ENDIF
+1300 ENDIF
+1310 = ok%
+1320 DEF FNwld_find(term$, sala%, npc%)
+1330 LOCAL i%, res%
+1340 res% = -1
+1350 IF term$ <> "" THEN
+1360   FOR i% = 0 TO W_CNT% - 1
+1370     IF res% < 0 THEN
+1380       IF FNwld_reach(i%, sala%, npc%) > 0 THEN
+1390         IF FNwld_match(i%, term$) THEN res% = i%
+1400       ENDIF
+1410     ENDIF
+1420   NEXT i%
+1430 ENDIF
+1440 = res%
+1450 DEF FNwld_findnpc(term$, sala%)
+1460 LOCAL i%, res%
+1470 res% = -1
+1480 IF term$ <> "" THEN
+1490   FOR i% = 0 TO W_CNT% - 1
+1500     IF res% < 0 THEN
+1510       IF (W_AFF%(i%) AND 8192) <> 0 AND W_LOC%(i%) = sala% THEN
+1520         IF FNwld_match(i%, term$) THEN res% = i%
+1530       ENDIF
+1540     ENDIF
+1550   NEXT i%
+1560 ENDIF
+1570 = res%
+1580 DEF FNwld_tool(bit%, aloc%)
+1590 LOCAL i%, bst%, bs%
+1600 bst% = -1 : bs% = -1
+1610 FOR i% = 0 TO W_CNT% - 1
+1620   IF W_LOC%(i%) = aloc% AND (W_AFF%(i%) AND bit%) <> 0 THEN
+1630     IF W_STR%(i%) > bs% THEN bst% = i% : bs% = W_STR%(i%)
+1640   ENDIF
+1650 NEXT i%
+1660 = bst%
+1670 DEF FNwld_validate(act%, o1%, o2%, sala%, npc%)
+1680 LOCAL aloc%, rch%, p%, af1%, af2%
+1690 W_ERR% = 0 : W_MA$ = "" : W_MB$ = "" : W_O2% = o2%
+1700 IF npc% < 0 THEN
+1710   aloc% = -1
+1720 ELSE
+1730   aloc% = -(npc% + 100)
+1740 ENDIF
+1750 IF o1% >= 0 AND act% <> 2 AND act% <> 9 THEN
+1760   rch% = FNwld_reach(o1%, sala%, npc%)
+1770   IF rch% = 2 THEN
+1780     p% = -W_LOC%(o1%) - 100
+1790     IF p% >= 0 AND p% < W_CNT% THEN
+1800       IF (W_AFF%(p%) AND 8192) <> 0 THEN
+1810         W_ERR% = 13 : W_MA$ = W_NAM$(p%) : W_MB$ = W_NAM$(o1%)
+1820       ELSE
+1830         W_ERR% = 14 : W_MA$ = W_NAM$(p%)
+1840       ENDIF
+1850     ELSE
+1860       W_ERR% = 14 : W_MA$ = W_NAM$(o1%)
+1870     ENDIF
+1880   ENDIF
+1890 ENDIF
+1900 IF W_ERR% = 0 AND o1% >= 0 THEN
+1910   af1% = W_AFF%(o1%)
+1920   CASE act% OF
+1930     WHEN 0:
+1940       IF W_LOC%(o1%) = aloc% THEN W_ERR% = 11 : W_MA$ = W_NAM$(o1%)
+1950       IF W_ERR% = 0 AND (af1% AND 1) = 0 THEN W_ERR% = 10 : W_MA$ = W_NAM$(o1%)
+1960     WHEN 1:
+1970       IF W_LOC%(o1%) <> aloc% THEN W_ERR% = 12 : W_MA$ = W_NAM$(o1%)
+1980     WHEN 3:
+1990       IF (af1% AND 2) = 0 THEN W_ERR% = 15 : W_MA$ = W_NAM$(o1%)
+2000       IF W_ERR% = 0 AND (af1% AND 2048) <> 0 THEN W_ERR% = 16 : W_MA$ = W_NAM$(o1%)
+2010       IF W_ERR% = 0 AND (af1% AND 8) <> 0 THEN W_ERR% = 17 : W_MA$ = W_NAM$(o1%)
+2020       IF W_ERR% = 0 AND (af1% AND 4) <> 0 THEN
+2030         IF W_O2% < 0 THEN W_O2% = FNwld_tool(512, aloc%)
+2040         IF W_O2% < 0 THEN
+2050           W_ERR% = 18 : W_MA$ = W_NAM$(o1%)
+2060         ELSE
+2070           IF W_LOC%(W_O2%) <> aloc% OR (W_AFF%(W_O2%) AND 512) = 0 THEN
+2080             W_ERR% = 19 : W_MA$ = W_NAM$(W_O2%) : W_MB$ = W_NAM$(o1%)
+2090           ENDIF
+2100         ENDIF
+2110       ENDIF
+2120     WHEN 4:
+2130       IF (af1% AND 12) = 0 THEN W_ERR% = 20 : W_MA$ = W_NAM$(o1%)
+2140       IF W_ERR% = 0 THEN
+2150         IF W_O2% < 0 THEN W_O2% = FNwld_tool(16, aloc%)
+2160         IF W_O2% < 0 THEN
+2170           W_ERR% = 21 : W_MA$ = W_NAM$(o1%)
+2180         ELSE
+2190           IF W_LOC%(W_O2%) <> aloc% OR (W_AFF%(W_O2%) AND 16) = 0 THEN
+2200             W_ERR% = 21 : W_MA$ = W_NAM$(o1%)
+2210           ELSE
+2220             IF W_STR%(W_O2%) < W_STR%(o1%) THEN
+2230               W_ERR% = 22 : W_MA$ = W_NAM$(W_O2%) : W_MB$ = W_NAM$(o1%)
+2240             ENDIF
+2250           ENDIF
+2260         ENDIF
+2270       ENDIF
+2280     WHEN 5:
+2290       IF (af1% AND 64) = 0 THEN W_ERR% = 23 : W_MA$ = W_NAM$(o1%)
+2300       IF W_ERR% = 0 THEN
+2310         IF W_O2% < 0 THEN W_O2% = FNwld_tool(32, aloc%)
+2320         IF W_O2% < 0 OR W_LOC%(W_O2%) <> aloc% OR (W_AFF%(W_O2%) AND 32) = 0 THEN
+2330           W_ERR% = 24 : W_MA$ = W_NAM$(o1%)
+2340         ENDIF
+2350       ENDIF
+2360     WHEN 6:
+2370       IF (af1% AND 128) = 0 THEN W_ERR% = 25 : W_MA$ = W_NAM$(o1%)
+2380       IF W_ERR% = 0 THEN
+2390         IF W_O2% < 0 THEN W_O2% = FNwld_tool(256, aloc%)
+2400         IF W_O2% < 0 OR W_LOC%(W_O2%) <> aloc% OR (W_AFF%(W_O2%) AND 256) = 0 THEN
+2410           W_ERR% = 26 : W_MA$ = W_NAM$(o1%)
+2420         ENDIF
+2430       ENDIF
+2440     WHEN 7:
+2450       IF W_LOC%(o1%) <> aloc% THEN W_ERR% = 12 : W_MA$ = W_NAM$(o1%)
+2460       IF W_ERR% = 0 AND W_O2% >= 0 THEN
+2470         af2% = W_AFF%(W_O2%)
+2480         IF (af1% AND 512) <> 0 AND (af2% AND 4) <> 0 THEN
+2490           W_ERR% = 0
+2500         ELSE
+2510           IF (af2% AND 1024) = 0 OR (af2% AND 2048) = 0 THEN
+2520             W_ERR% = 27 : W_MA$ = W_NAM$(W_O2%)
+2530           ENDIF
+2540         ENDIF
+2550       ENDIF
+2560     WHEN 9:
+2570       IF (af1% AND 8192) = 0 THEN W_ERR% = 28 : W_MA$ = W_NAM$(o1%)
+2580     WHEN 14:
+2590       IF W_LOC%(o1%) <> aloc% THEN W_ERR% = 12 : W_MA$ = W_NAM$(o1%)
+2600       IF W_ERR% = 0 AND npc% < 0 AND W_O2% >= 0 THEN
+2610         IF (W_AFF%(W_O2%) AND 8192) = 0 THEN W_ERR% = 28 : W_MA$ = W_NAM$(W_O2%)
+2620       ENDIF
+2630   ENDCASE
+2640 ENDIF
+2650 = W_ERR%
+2660 DEF FNwld_save(f$, sala%, flg%)
+2670 LOCAL ch%, i%, v%, lo%, hi%, chk%, ok%
+2680 ok% = FALSE : W_MA$ = f$ : W_MB$ = ""
+2690 ch% = OPENOUT(f$)
+2700 IF ch% = 0 THEN
+2710   W_ERR% = 30
+2720 ELSE
+2730   BPUT#ch%, 65 : BPUT#ch%, 86 : BPUT#ch%, 51 : BPUT#ch%, W_CNT%
+2740   chk% = (65 + 86 + 51 + W_CNT%) AND 255
+2750   lo% = sala% AND 255 : hi% = (sala% DIV 256) AND 255
+2760   BPUT#ch%, lo% : BPUT#ch%, hi% : chk% = (chk% + lo% + hi%) AND 255
+2770   lo% = flg% AND 255 : hi% = (flg% DIV 256) AND 255
+2780   BPUT#ch%, lo% : BPUT#ch%, hi% : chk% = (chk% + lo% + hi%) AND 255
+2790   v% = W_LAST% AND 65535 : lo% = v% AND 255 : hi% = (v% DIV 256) AND 255
+2800   BPUT#ch%, lo% : BPUT#ch%, hi% : chk% = (chk% + lo% + hi%) AND 255
+2810   FOR i% = 0 TO W_CNT% - 1
+2820     v% = W_LOC%(i%) AND 65535 : lo% = v% AND 255 : hi% = (v% DIV 256) AND 255
+2830     BPUT#ch%, lo% : BPUT#ch%, hi% : chk% = (chk% + lo% + hi%) AND 255
+2840     v% = W_AFF%(i%) AND 65535 : lo% = v% AND 255 : hi% = (v% DIV 256) AND 255
+2850     BPUT#ch%, lo% : BPUT#ch%, hi% : chk% = (chk% + lo% + hi%) AND 255
+2860   NEXT i%
+2870   BPUT#ch%, chk%
+2880   CLOSE#ch%
+2890   W_ERR% = 29 : ok% = TRUE
+2900 ENDIF
+2910 = ok%
+2920 DEF FNwld_load(f$)
+2930 LOCAL ch%, m0%, m1%, m2%, cnt%, i%, lo%, hi%, v%, chk%, exp%, ok%
+2940 LOCAL s0%, f0%, l0%
+2950 ok% = FALSE : W_MA$ = f$ : W_MB$ = ""
+2960 ch% = OPENIN(f$)
+2970 IF ch% = 0 THEN
+2980   W_ERR% = 30
+2990 ELSE
+3000   m0% = BGET#ch% : m1% = BGET#ch% : m2% = BGET#ch% : cnt% = BGET#ch%
+3010   IF m0% <> 65 OR m1% <> 86 OR m2% <> 51 OR cnt% > W_MAX% + 1 THEN
+3020     W_ERR% = 32
+3030   ELSE
+3040     chk% = (m0% + m1% + m2% + cnt%) AND 255
+3050     lo% = BGET#ch% : hi% = BGET#ch% : s0% = lo% + hi% * 256 : chk% = (chk% + lo% + hi%) AND 255
+3060     lo% = BGET#ch% : hi% = BGET#ch% : f0% = lo% + hi% * 256 : chk% = (chk% + lo% + hi%) AND 255
+3070     lo% = BGET#ch% : hi% = BGET#ch% : l0% = lo% + hi% * 256 : chk% = (chk% + lo% + hi%) AND 255
+3080     IF l0% > 32767 THEN l0% = l0% - 65536
+3090     FOR i% = 0 TO cnt% - 1
+3100       lo% = BGET#ch% : hi% = BGET#ch% : v% = lo% + hi% * 256 : chk% = (chk% + lo% + hi%) AND 255
+3110       IF v% > 32767 THEN v% = v% - 65536
+3120       W_LOC%(i%) = v%
+3130       lo% = BGET#ch% : hi% = BGET#ch% : v% = lo% + hi% * 256 : chk% = (chk% + lo% + hi%) AND 255
+3140       W_AFF%(i%) = v%
+3150     NEXT i%
+3160     exp% = BGET#ch%
+3170     IF exp% = chk% THEN
+3180       W_SALA% = s0% : W_FLG% = f0% : W_LAST% = l0% : W_ERR% = 31 : ok% = TRUE
+3190     ELSE
+3200       W_ERR% = 32
+3210     ENDIF
+3220   ENDIF
+3230   CLOSE#ch%
+3240 ENDIF
+3250 = ok%

@@ -1,0 +1,227 @@
+10 REM ===============================================================
+20 REM DEMO_I18N.BBC - Aventura Multilingue MSX2 (ES / EN)
+30 REM Cambia SOLO la linea 80 entre "LANG_ES" y "LANG_EN"!
+40 REM Usa variable estatica Z% para INSTALL idempotente entre RUNs.
+50 REM ===============================================================
+60 IF (Z% AND 1) = 0 THEN INSTALL "TRIGRAM"
+70 IF (Z% AND 2) = 0 THEN INSTALL "WORLD"
+80 IF (Z% AND 4) = 0 THEN INSTALL "LANG_ES"
+90 IF (Z% AND 8) = 0 THEN INSTALL "PARSER"
+100 Z% = Z% OR 15
+110 PRINT "Cargando / Loading "; FNlng_weights$; "..."
+120 IF FNtri_load(FNlng_weights$) = FALSE THEN PRINT "ERROR: " + FNlng_weights$ : END
+130 DIM G_TXT$(45)
+140 PROC_load_texts("TXT_" + FNlng_code$ + ".DAT")
+150 PROC_init_world
+160 G_SALA% = 1 : G_FLAGS% = 0 : G_FIN% = FALSE
+170 PRINT : PRINT G_TXT$(0) : PRINT G_TXT$(1)
+180 PROC_describir
+190 REPEAT
+200   PRINT
+210   INPUT "> ", cmd$
+220   IF NOT FN_meta(cmd$) THEN
+230     st% = FNpar_parse(cmd$, G_SALA%)
+240     REPEAT
+250       IF st% = 2 THEN
+260         PRINT FNpar_msg$
+270         INPUT "? ", r$
+280         IF FNlng_yes(r$) THEN
+290           st% = FNpar_confirm(G_SALA%)
+300         ELSE
+310           PRINT FNlng_msg$(33, "", "") : PROCpar_clearq : st% = -2
+320         ENDIF
+330       ENDIF
+340       IF st% = 0 OR st% = 4 THEN
+350         PRINT FNpar_msg$ : PROCpar_clearq
+360       ELSE
+370         IF st% >= 0 THEN
+380           REPEAT
+390             IF FNpar_count > 1 THEN PRINT FNwld_name$(FNpar_o1); ": ";
+400             IF st% = 3 THEN
+410               PRINT FNpar_msg$
+420               IF FNpar_count <= 1 THEN PROCpar_clearq
+430             ENDIF
+440             IF st% = 1 THEN PROC_ejecutar(FNpar_intent, FNpar_o1, FNpar_o2, FNpar_dir, FNpar_npc)
+450             st% = FNpar_next(G_SALA%)
+460           UNTIL st% < 0 OR G_FIN%
+470         ENDIF
+480       ENDIF
+490       IF G_FIN% THEN
+500         st% = -1
+510       ELSE
+520         st% = FNpar_nextcmd(G_SALA%)
+530       ENDIF
+540     UNTIL st% < 0
+550   ENDIF
+560 UNTIL G_FIN%
+570 END
+580 DEF PROC_load_texts(f$)
+590 LOCAL ch%, i%, b%, s$
+600 ch% = OPENIN(f$)
+610 IF ch% = 0 THEN PRINT "ERROR: " + f$ : END
+620 i% = 0 : s$ = ""
+630 WHILE NOT EOF#ch% AND i% <= 45
+640   b% = BGET#ch%
+650   IF b% = 10 THEN
+660     G_TXT$(i%) = s$ : i% = i% + 1 : s$ = ""
+670   ELSE
+680     IF b% <> 13 THEN s$ = s$ + CHR$(b%)
+690   ENDIF
+700 ENDWHILE
+710 IF s$ <> "" AND i% <= 45 THEN G_TXT$(i%) = s$
+720 CLOSE#ch%
+730 ENDPROC
+740 DEF PROC_init_world
+750 PROCwld_reset : PROCpar_clear
+760 G_MAXO% = 7
+770 PROCwld_addobj(0, G_TXT$(10), G_TXT$(11), 1, 2+8+1024, 5)
+780 PROCwld_addobj(1, G_TXT$(12), G_TXT$(13), 1, 1+16, 8)
+790 PROCwld_addobj(2, G_TXT$(14), G_TXT$(15), FNwld_in(0), 1+512, 1)
+800 PROCwld_addobj(3, G_TXT$(16), G_TXT$(17), 2, 2+4+1024+4096, 9)
+810 PROCwld_addobj(4, G_TXT$(18), G_TXT$(19), FNwld_in(3), 1, 1)
+820 PROCwld_addobj(5, G_TXT$(20), G_TXT$(21), 1, 8192, 9)
+830 PROCwld_addobj(6, G_TXT$(22), G_TXT$(23), 1, 1+64+128, 1)
+840 PROCwld_addobj(7, G_TXT$(24), G_TXT$(25), 1, 0, 10)
+850 ENDPROC
+860 DEF PROC_describir
+870 LOCAL i%, c$
+880 CASE G_SALA% OF
+890   WHEN 1: PRINT G_TXT$(2) : PRINT G_TXT$(3)
+900   WHEN 2: PRINT G_TXT$(4) : PRINT G_TXT$(5)
+910 ENDCASE
+920 PRINT G_TXT$(6);
+930 FOR i% = 0 TO G_MAXO%
+940   IF FNwld_getloc(i%) = G_SALA% THEN
+950     PRINT " [" + FNwld_name$(i%) + "]";
+960     IF (FNwld_getaff(i%) AND 2048) <> 0 THEN
+970       c$ = FNwld_contents$(i%)
+980       IF c$ <> "" THEN PRINT " (" + G_TXT$(7) + c$ + ")";
+990     ENDIF
+1000   ENDIF
+1010 NEXT i%
+1020 PRINT
+1030 ENDPROC
+1040 DEF PROC_mover(dir%, npc%)
+1050 LOCAL dst%, cur%
+1060 IF npc% < 0 THEN
+1070   cur% = G_SALA%
+1080 ELSE
+1090   cur% = FNwld_getloc(npc%)
+1100 ENDIF
+1110 dst% = -1
+1120 IF cur% = 1 AND dir% = 0 THEN dst% = 2
+1130 IF cur% = 2 AND dir% = 1 THEN dst% = 1
+1140 IF dst% < 0 THEN
+1150   PRINT G_TXT$(36) + " " + FNpar_dirname$(dir%) + "."
+1160 ELSE
+1170   IF npc% < 0 THEN
+1180     G_SALA% = dst% : PROC_describir
+1190   ELSE
+1200     PROCwld_setloc(npc%, dst%)
+1210     PRINT FNwld_name$(npc%) + " " + G_TXT$(37) + " " + FNpar_dirname$(dir%) + "."
+1220   ENDIF
+1230 ENDIF
+1240 ENDPROC
+1250 DEF PROC_ejecutar(act%, o1%, o2%, dir%, npc%)
+1260 LOCAL i%, n%, aloc%, suj$
+1270 IF npc% < 0 THEN
+1280   aloc% = -1 : suj$ = G_TXT$(8)
+1290 ELSE
+1300   aloc% = FNwld_in(npc%) : suj$ = FNwld_name$(npc%)
+1310 ENDIF
+1320 CASE act% OF
+1330   WHEN 0:
+1340     PROCwld_setloc(o1%, aloc%)
+1350     PRINT suj$ + ": " + FNlng_iname$(0) + " " + FNwld_name$(o1%) + "."
+1360   WHEN 1:
+1370     PROCwld_setloc(o1%, G_SALA%)
+1380     PRINT suj$ + ": " + FNlng_iname$(1) + " " + FNwld_name$(o1%) + "."
+1390   WHEN 2:
+1400     IF o1% < 0 THEN
+1410       PROC_describir
+1420     ELSE
+1430       PRINT G_TXT$(30) + " " + FNwld_name$(o1%) + "."
+1440       IF (FNwld_getaff(o1%) AND (2048 + 4096)) <> 0 THEN
+1450         IF FNwld_contents$(o1%) <> "" THEN PRINT G_TXT$(31) + FNwld_contents$(o1%)
+1460       ENDIF
+1470     ENDIF
+1480   WHEN 3:
+1490     PROCwld_setaff(o1%, (FNwld_getaff(o1%) AND NOT 4) OR 2048)
+1500     PRINT suj$ + ": " + FNlng_iname$(3) + " " + FNwld_name$(o1%) + "."
+1510     IF FNwld_contents$(o1%) <> "" THEN PRINT G_TXT$(31) + FNwld_contents$(o1%)
+1520   WHEN 4:
+1530     PROCwld_setaff(o1%, (FNwld_getaff(o1%) AND NOT 12) OR 2048)
+1540     PRINT suj$ + ": " + FNlng_iname$(4) + " " + FNwld_name$(o1%) + " (" + FNwld_name$(o2%) + ")!"
+1550     IF FNwld_contents$(o1%) <> "" THEN PRINT G_TXT$(31) + FNwld_contents$(o1%)
+1560   WHEN 7:
+1570     IF (FNwld_getaff(o1%) AND 512) <> 0 AND (FNwld_getaff(o2%) AND 4) <> 0 THEN
+1580       PROCwld_setaff(o2%, (FNwld_getaff(o2%) AND NOT 4) OR 2048)
+1590       PRINT suj$ + ": " + FNlng_iname$(3) + " " + FNwld_name$(o2%) + "."
+1600     ELSE
+1610       PROCwld_setloc(o1%, FNwld_in(o2%))
+1620       PRINT suj$ + ": " + FNlng_iname$(7) + " " + FNwld_name$(o1%) + " -> " + FNwld_name$(o2%) + "."
+1630     ENDIF
+1640   WHEN 9:
+1650     PRINT G_TXT$(32)
+1660   WHEN 10:
+1670     PROC_mover(dir%, npc%)
+1680   WHEN 11:
+1690     IF o1% = 7 AND npc% = 5 THEN
+1700       PRINT G_TXT$(34)
+1710     ELSE
+1720       PRINT G_TXT$(33)
+1730     ENDIF
+1740   WHEN 14:
+1750     IF npc% >= 0 THEN
+1760       PROCwld_setloc(o1%, -1)
+1770       PRINT suj$ + " -> " + G_TXT$(8) + ": " + FNwld_name$(o1%) + "."
+1780     ELSE
+1790       PROCwld_setloc(o1%, FNwld_in(o2%))
+1800       PRINT G_TXT$(8) + " -> " + FNwld_name$(o2%) + ": " + FNwld_name$(o1%) + "."
+1810     ENDIF
+1820   WHEN 15:
+1830     PRINT suj$ + " " + G_TXT$(35); : n% = 0
+1840     FOR i% = 0 TO G_MAXO%
+1850       IF FNwld_getloc(i%) = aloc% THEN PRINT " [" + FNwld_name$(i%) + "]"; : n% = n% + 1
+1860     NEXT i%
+1870     IF n% = 0 THEN PRINT " " + G_TXT$(9);
+1880     PRINT
+1890   OTHERWISE:
+1900     PRINT G_TXT$(38)
+1910 ENDCASE
+1920 ENDPROC
+1930 DEF FN_meta(lin$)
+1940 LOCAL s$, p%, w$, arg$, f$, m%, ok%, r%
+1950 r% = FALSE : s$ = FNlng_preproc$(lin$)
+1960 p% = INSTR(s$, " ")
+1970 IF p% = 0 THEN
+1980   w$ = s$ : arg$ = ""
+1990 ELSE
+2000   w$ = LEFT$(s$, p% - 1) : arg$ = MID$(s$, p% + 1)
+2010 ENDIF
+2020 m% = FNlng_meta(w$)
+2030 IF m% = 3 THEN G_FIN% = TRUE : r% = TRUE
+2040 IF m% = 1 THEN
+2050   IF arg$ = "" THEN
+2060     f$ = "PARTIDA.SAV"
+2070   ELSE
+2080     f$ = LEFT$(arg$, 8) + ".SAV"
+2090   ENDIF
+2100   ok% = FNwld_save(f$, G_SALA%, G_FLAGS%)
+2110   PRINT FNlng_msg$(FNwld_err, FNwld_ma$, "") : r% = TRUE
+2120 ENDIF
+2130 IF m% = 2 THEN
+2140   IF arg$ = "" THEN
+2150     f$ = "PARTIDA.SAV"
+2160   ELSE
+2170     f$ = LEFT$(arg$, 8) + ".SAV"
+2180   ENDIF
+2190   IF FNwld_load(f$) THEN
+2200     PROCpar_clear : G_SALA% = FNwld_sala : G_FLAGS% = FNwld_flags
+2210     PRINT FNlng_msg$(FNwld_err, FNwld_ma$, "") : PROC_describir
+2220   ELSE
+2230     PRINT FNlng_msg$(FNwld_err, FNwld_ma$, "")
+2240   ENDIF
+2250   r% = TRUE
+2260 ENDIF
+2270 = r%

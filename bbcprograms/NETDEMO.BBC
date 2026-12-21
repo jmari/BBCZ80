@@ -1,0 +1,107 @@
+10 REM ===============================================================
+20 REM NETDEMO.BBC - Demostracion HTTP, FTP (PASV) y SMTP con NETLIB
+30 REM Requiere NETLIB.BBC en el directorio actual y pila UNAPI activa
+40 REM ===============================================================
+50 INSTALL "NETLIB"
+60 PROC_net_init
+70 REPEAT
+80  PRINT
+90  PRINT "=== MSX2 NETLIB DEMO (HTTP / FTP / SMTP) ==="
+100  PRINT " 1. HTTP GET texto (httpbin.org/ip)"
+110  PRINT " 2. HTTP GET a disco (descarga archivo)"
+120  PRINT " 3. HTTP POST texto (httpbin.org/anything)"
+130  PRINT " 4. FTP sesion (LIST / GET / PUT)"
+140  PRINT " 5. SMTP enviar correo (texto plano)"
+150  PRINT " 6. Alternar modo verbose (actual: "; NET_VERB%; ")"
+160  PRINT " 0. Salir"
+170  INPUT "Opcion: " op%
+180  IF op% = 1 THEN PROC_demo_http_get
+190  IF op% = 2 THEN PROC_demo_http_dl
+200  IF op% = 3 THEN PROC_demo_http_post
+210  IF op% = 4 THEN PROC_demo_ftp
+220  IF op% = 5 THEN PROC_demo_smtp
+230  IF op% = 6 THEN NET_VERB% = 1 - NET_VERB%
+240 UNTIL op% = 0
+250 END
+260 DEF PROC_demo_http_get
+270 LOCAL u$, b$
+280 INPUT "URL [http://httpbin.org/ip]: " u$
+290 IF u$ = "" THEN u$ = "http://httpbin.org/ip"
+300 b$ = FN_http_get_str$(u$)
+310 PRINT "HTTP "; NET_CODE%; " ("; NET_BYTES%; " bytes) "; NET_MSG$
+320 IF NET_CODE% = -2 THEN PRINT "Redirige a HTTPS: "; NET_LOC$
+330 PRINT b$
+340 ENDPROC
+350 DEF PROC_demo_http_dl
+360 LOCAL u$, f$, r%
+370 INPUT "URL [http://httpbin.org/robots.txt]: " u$
+380 IF u$ = "" THEN u$ = "http://httpbin.org/robots.txt"
+390 INPUT "Archivo local [ROBOTS.TXT]: " f$
+400 IF f$ = "" THEN f$ = "ROBOTS.TXT"
+410 r% = FN_http_get_file%(u$, f$)
+420 PRINT "HTTP "; r%; " -> "; NET_BYTES%; " bytes guardados en "; f$
+430 ENDPROC
+440 DEF PROC_demo_http_post
+450 LOCAL u$, d$, b$
+460 INPUT "URL [http://httpbin.org/anything]: " u$
+470 IF u$ = "" THEN u$ = "http://httpbin.org/anything"
+480 INPUT "Texto POST [Hola desde MSX2!]: " d$
+490 IF d$ = "" THEN d$ = "Hola desde MSX2!"
+500 b$ = FN_http_post$(u$, "text/plain", d$)
+510 PRINT "HTTP "; NET_CODE%; " ("; NET_BYTES%; " bytes)"
+520 PRINT b$
+530 ENDPROC
+540 DEF PROC_demo_ftp
+550 LOCAL h$, u$, p$, act$, r$, l$, rc%, pt%
+560 INPUT "Host FTP (IP o dominio): " h$
+570 IF h$ = "" THEN ENDPROC
+580 INPUT "Puerto [21]: " pt% : IF pt% <= 0 THEN pt% = 21
+590 INPUT "Usuario [anonymous]: " u$
+600 INPUT "Clave [msx@local]: " p$
+610 IF p$ = "" AND u$ = "" THEN p$ = "msx@local"
+620 rc% = FN_ftp_open%(h$, pt%, u$, p$)
+630 PRINT "Login -> "; rc%; " "; NET_MSG$
+640 IF rc% <> 230 THEN ENDPROC
+650 REPEAT
+660  INPUT "FTP (L=List, G=Get, P=Put, C=Cmd, Q=Quit): " act$
+670  act$ = FN_net_upper$(act$)
+680  IF act$ = "L" THEN
+690   rc% = FN_ftp_list%("", "")
+700   PRINT "LIST -> "; rc%; " ("; NET_BYTES%; " B)"
+710  ENDIF
+720  IF act$ = "G" THEN
+730   INPUT "Remoto: " r$ : INPUT "Local: " l$
+740   rc% = FN_ftp_get%(r$, l$)
+750   PRINT "GET -> "; rc%; " ("; NET_BYTES%; " B) "; NET_MSG$
+760  ENDIF
+770  IF act$ = "P" THEN
+780   INPUT "Local: " l$ : INPUT "Remoto: " r$
+790   rc% = FN_ftp_put%(l$, r$)
+800   PRINT "PUT -> "; rc%; " ("; NET_BYTES%; " B) "; NET_MSG$
+810  ENDIF
+820  IF act$ = "C" THEN
+830   INPUT "Comando (ej. PWD, CWD dir): " r$
+840   rc% = FN_ftp_cmd%(r$)
+850   PRINT "CMD -> "; rc%; " "; NET_MSG$
+860  ENDIF
+870 UNTIL act$ = "Q"
+880 PROC_ftp_close
+890 ENDPROC
+900 DEF PROC_demo_smtp
+910 LOCAL h$, u$, p$, fr$, to$, sb$, bd$, pt%, rc%
+920 INPUT "Host SMTP (IP o relay): " h$
+930 IF h$ = "" THEN ENDPROC
+940 INPUT "Puerto [25]: " pt% : IF pt% <= 0 THEN pt% = 25
+950 INPUT "Usuario AUTH LOGIN (vacio=sin auth): " u$
+960 p$ = "" : IF u$ <> "" THEN INPUT "Clave: " p$
+970 rc% = FN_smtp_open%(h$, pt%, "msx2.local", u$, p$)
+980 PRINT "SMTP Open -> "; rc%; " "; NET_MSG$
+990 IF rc% <> 250 AND rc% <> 235 THEN ENDPROC
+1000 INPUT "De (From): " fr$
+1010 INPUT "Para (To): " to$
+1020 INPUT "Asunto: " sb$
+1030 INPUT "Mensaje: " bd$
+1040 rc% = FN_smtp_send%(fr$, to$, sb$, bd$ + CHR$(10) + "-- Enviado desde MSX2")
+1050 PRINT "SMTP Send -> "; rc%; " "; NET_MSG$
+1060 PROC_smtp_close
+1070 ENDPROC

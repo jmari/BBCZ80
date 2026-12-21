@@ -1,0 +1,514 @@
+10 REM ===============================================================
+20 REM NETLIB.BBC v1.00 - HTTP, FTP (PASV) & SMTP para BBC BASIC MSX2
+30 REM Requiere net.asm (TCP/IP UNAPI 1.0: INL 2.0 / GR8NET / MSXPi)
+40 REM Compilar: NEW : *EXEC NETLIB.TXT : SAVE "NETLIB.BBC"
+50 REM Usar:     INSTALL "NETLIB" : PROC_net_init
+60 REM ===============================================================
+70 END
+80 REM ==================== 1. NUCLEO Y UTILIDADES ===================
+90 DEF PROC_net_init
+100 NET_CODE% = 0 : NET_MSG$ = "" : NET_BYTES% = 0 : NET_CLEN% = -1
+110 NET_CTYPE$ = "" : NET_LOC$ = "" : NET_CHUNK% = 0
+120 NET_FTP% = 0 : NET_SMTP% = 0
+130 NET_HOST$ = "" : NET_PORT% = 0 : NET_PATH$ = "/"
+140 NET_UA$ = "BBCBASIC-MSX2/1.0" : NET_AUTH$ = "" : NET_VERB% = 0
+150 ENDPROC
+160 DEF PROC_net_sendln(ch%, s$)
+170 LOCAL i%, l%
+180 l% = LEN(s$)
+190 IF l% > 0 THEN
+200  FOR i% = 1 TO l% : BPUT#ch%, ASC(MID$(s$, i%, 1)) : NEXT i%
+210 ENDIF
+220 BPUT#ch%, 13 : BPUT#ch%, 10
+230 IF NET_VERB% THEN PRINT ">> "; s$
+240 ENDPROC
+250 DEF FN_net_readln$(ch%)
+260 LOCAL s$, b%, n%, done%
+270 s$ = "" : done% = 0
+280 REPEAT
+290  n% = EXT#ch%
+300  IF n% > 0 THEN
+310   REPEAT
+320    b% = BGET#ch% : n% = n% - 1
+330    IF b% = 10 THEN
+340     done% = 1
+350    ELSE
+360     IF b% <> 13 AND LEN(s$) < 240 THEN s$ = s$ + CHR$(b%)
+370    ENDIF
+380   UNTIL done% OR n% = 0
+390  ELSE
+400   IF EOF#ch% THEN done% = 1
+410  ENDIF
+420 UNTIL done%
+430 IF NET_VERB% AND s$ <> "" THEN PRINT "<< "; s$
+440 =s$
+450 DEF FN_net_reply%(ch%)
+460 LOCAL l$, c%, done%
+470 IF ch% = 0 THEN NET_CODE% = -1 : =-1
+480 l$ = FN_net_readln$(ch%)
+490 IF l$ = "" THEN NET_CODE% = -1 : NET_MSG$ = "EOF inesperado" : =-1
+500 c% = VAL(LEFT$(l$, 3)) : NET_CODE% = c% : NET_MSG$ = l$
+510 IF LEN(l$) >= 4 AND MID$(l$, 4, 1) = "-" THEN
+520  done% = 0
+530  REPEAT
+540   l$ = FN_net_readln$(ch%)
+550   IF l$ = "" AND EOF#ch% THEN done% = 1
+560   IF LEN(l$) >= 4 AND VAL(LEFT$(l$, 3)) = c% AND MID$(l$, 4, 1) = " " THEN
+570    NET_MSG$ = l$ : done% = 1
+580   ENDIF
+590  UNTIL done%
+600 ENDIF
+610 =NET_CODE%
+620 DEF FN_net_upper$(s$)
+630 LOCAL i%, c%, r$
+640 r$ = ""
+650 IF LEN(s$) = 0 THEN =""
+660 FOR i% = 1 TO LEN(s$)
+670  c% = ASC(MID$(s$, i%, 1))
+680  IF c% >= 97 AND c% <= 122 THEN c% = c% - 32
+690  r$ = r$ + CHR$(c%)
+700 NEXT i%
+710 =r$
+720 DEF FN_net_trim$(s$)
+730 LOCAL a%, b%
+740 a% = 1 : b% = LEN(s$)
+750 WHILE a% <= b% AND (MID$(s$, a%, 1) = " " OR ASC(MID$(s$, a%, 1)) = 9)
+760  a% = a% + 1
+770 ENDWHILE
+780 WHILE b% >= a% AND (MID$(s$, b%, 1) = " " OR ASC(MID$(s$, b%, 1)) = 9)
+790  b% = b% - 1
+800 ENDWHILE
+810 IF a% > b% THEN =""
+820 =MID$(s$, a%, b% - a% + 1)
+830 DEF FN_net_hex%(s$)
+840 LOCAL i%, c%, v%, d%
+850 s$ = FN_net_upper$(FN_net_trim$(s$)) : v% = 0
+860 IF LEN(s$) = 0 THEN =0
+870 FOR i% = 1 TO LEN(s$)
+880  c% = ASC(MID$(s$, i%, 1)) : d% = -1
+890  IF c% >= 48 AND c% <= 57 THEN d% = c% - 48
+900  IF c% >= 65 AND c% <= 70 THEN d% = c% - 55
+910  IF d% < 0 THEN =v%
+920  v% = v% * 16 + d%
+930 NEXT i%
+940 =v%
+950 DEF FN_net_b64$(s$)
+960 LOCAL t$, r$, i%, l%, b0%, b1%, b2%, n%
+970 t$ = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+980 r$ = "" : l% = LEN(s$) : i% = 1
+990 WHILE i% <= l%
+1000  b0% = ASC(MID$(s$, i%, 1)) : b1% = 0 : b2% = 0 : n% = 1
+1010  IF i% + 1 <= l% THEN b1% = ASC(MID$(s$, i% + 1, 1)) : n% = 2
+1020  IF i% + 2 <= l% THEN b2% = ASC(MID$(s$, i% + 2, 1)) : n% = 3
+1030  r$ = r$ + MID$(t$, (b0% DIV 4) + 1, 1)
+1040  r$ = r$ + MID$(t$, ((b0% AND 3) * 16 + (b1% DIV 16)) + 1, 1)
+1050  IF n% >= 2 THEN
+1060   r$ = r$ + MID$(t$, ((b1% AND 15) * 4 + (b2% DIV 64)) + 1, 1)
+1070  ELSE
+1080   r$ = r$ + "="
+1090  ENDIF
+1100  IF n% >= 3 THEN
+1110   r$ = r$ + MID$(t$, (b2% AND 63) + 1, 1)
+1120  ELSE
+1130   r$ = r$ + "="
+1140  ENDIF
+1150  i% = i% + 3
+1160 ENDWHILE
+1170 =r$
+1180 DEF PROC_net_parse_url(url$, defport%)
+1190 LOCAL u$, up$, p%, hp$
+1200 u$ = FN_net_trim$(url$) : up$ = FN_net_upper$(u$)
+1210 NET_HOST$ = "" : NET_PORT% = defport% : NET_PATH$ = "/"
+1220 IF LEFT$(up$, 8) = "HTTPS://" OR LEFT$(up$, 7) = "FTPS://" THEN
+1230  NET_CODE% = -2 : NET_MSG$ = "TLS/HTTPS no soportado" : ENDPROC
+1240 ENDIF
+1250 IF LEFT$(up$, 7) = "HTTP://" THEN u$ = MID$(u$, 8)
+1260 IF LEFT$(up$, 6) = "FTP://" THEN u$ = MID$(u$, 7)
+1270 p% = INSTR(u$, "/")
+1280 IF p% > 0 THEN
+1290  hp$ = LEFT$(u$, p% - 1) : NET_PATH$ = MID$(u$, p%)
+1300 ELSE
+1310  hp$ = u$ : NET_PATH$ = "/"
+1320 ENDIF
+1330 p% = INSTR(hp$, ":")
+1340 IF p% > 0 THEN
+1350  NET_HOST$ = LEFT$(hp$, p% - 1) : NET_PORT% = VAL(MID$(hp$, p% + 1))
+1360 ELSE
+1370  NET_HOST$ = hp$
+1380 ENDIF
+1390 IF NET_PORT% <= 0 THEN NET_PORT% = defport%
+1400 ENDPROC
+1410 REM ==================== 2. CLIENTE HTTP/1.1 ======================
+1420 DEF PROC_http_auth(user$, pass$)
+1430 IF user$ = "" THEN
+1440  NET_AUTH$ = ""
+1450 ELSE
+1460  NET_AUTH$ = "Basic " + FN_net_b64$(user$ + ":" + pass$)
+1470 ENDIF
+1480 ENDPROC
+1490 DEF FN_http_open%(meth$, url$, ctype$, body$)
+1500 LOCAL ch%, l$, ul$, p%, i%, hst$
+1510 NET_CODE% = 0 : NET_MSG$ = "" : NET_BYTES% = 0
+1520 NET_CLEN% = -1 : NET_CTYPE$ = "" : NET_LOC$ = "" : NET_CHUNK% = 0
+1530 PROC_net_parse_url(url$, 80)
+1540 IF NET_HOST$ = "" THEN =0
+1550 ch% = OPENUP("TCP:" + NET_HOST$ + ":" + STR$(NET_PORT%))
+1560 IF ch% = 0 THEN NET_CODE% = -1 : NET_MSG$ = "Error TCP OPEN" : =0
+1570 hst$ = NET_HOST$
+1580 IF NET_PORT% <> 80 THEN hst$ = hst$ + ":" + STR$(NET_PORT%)
+1590 PROC_net_sendln(ch%, meth$ + " " + NET_PATH$ + " HTTP/1.1")
+1600 PROC_net_sendln(ch%, "Host: " + hst$)
+1610 PROC_net_sendln(ch%, "User-Agent: " + NET_UA$)
+1620 PROC_net_sendln(ch%, "Accept: */*")
+1630 PROC_net_sendln(ch%, "Connection: close")
+1640 IF NET_AUTH$ <> "" THEN PROC_net_sendln(ch%, "Authorization: " + NET_AUTH$)
+1650 IF meth$ = "POST" OR meth$ = "PUT" THEN
+1660  IF ctype$ <> "" THEN PROC_net_sendln(ch%, "Content-Type: " + ctype$)
+1670  PROC_net_sendln(ch%, "Content-Length: " + STR$(LEN(body$)))
+1680 ENDIF
+1690 PROC_net_sendln(ch%, "")
+1700 IF LEN(body$) > 0 THEN
+1710  FOR i% = 1 TO LEN(body$) : BPUT#ch%, ASC(MID$(body$, i%, 1)) : NEXT i%
+1720 ENDIF
+1730 l$ = FN_net_readln$(ch%)
+1740 IF l$ = "" THEN CLOSE#ch% : NET_CODE% = -1 : NET_MSG$ = "Sin respuesta HTTP" : =0
+1750 NET_MSG$ = l$ : p% = INSTR(l$, " ")
+1760 IF p% > 0 THEN NET_CODE% = VAL(MID$(l$, p% + 1))
+1770 REPEAT
+1780  l$ = FN_net_readln$(ch%)
+1790  IF l$ <> "" THEN
+1800   ul$ = FN_net_upper$(l$)
+1810   IF LEFT$(ul$, 15) = "CONTENT-LENGTH:" THEN NET_CLEN% = VAL(MID$(l$, 16))
+1820   IF LEFT$(ul$, 13) = "CONTENT-TYPE:" THEN NET_CTYPE$ = FN_net_trim$(MID$(l$, 14))
+1830   IF LEFT$(ul$, 9) = "LOCATION:" THEN NET_LOC$ = FN_net_trim$(MID$(l$, 10))
+1840   IF LEFT$(ul$, 18) = "TRANSFER-ENCODING:" THEN
+1850    IF INSTR(ul$, "CHUNKED") > 0 THEN NET_CHUNK% = 1
+1860   ENDIF
+1870  ENDIF
+1880 UNTIL l$ = "" OR EOF#ch%
+1890 =ch%
+1900 DEF FN_http_resolve_loc$(loc$)
+1910 LOCAL ul$, p$
+1920 ul$ = FN_net_upper$(loc$)
+1930 IF LEFT$(ul$, 7) = "HTTP://" OR LEFT$(ul$, 8) = "HTTPS://" THEN =loc$
+1940 p$ = "http://" + NET_HOST$
+1950 IF NET_PORT% <> 80 THEN p$ = p$ + ":" + STR$(NET_PORT%)
+1960 IF LEFT$(loc$, 1) <> "/" THEN p$ = p$ + "/"
+1970 =p$ + loc$
+1980 DEF FN_http_rd_str$(ch%)
+1990 LOCAL out$, sz%, rem%, n%, k%, b%, l$
+2000 out$ = "" : NET_BYTES% = 0
+2010 IF NET_CHUNK% THEN
+2020  REPEAT
+2030   l$ = FN_net_readln$(ch%) : sz% = FN_net_hex%(l$) : rem% = sz%
+2040   WHILE rem% > 0
+2050    n% = EXT#ch%
+2060    IF n% > 0 THEN
+2070     IF n% > rem% THEN n% = rem%
+2080     FOR k% = 1 TO n%
+2090      b% = BGET#ch% : NET_BYTES% = NET_BYTES% + 1
+2100      IF LEN(out$) < 255 THEN out$ = out$ + CHR$(b%)
+2110     NEXT k%
+2120     rem% = rem% - n%
+2130    ELSE
+2140     IF EOF#ch% THEN rem% = 0
+2150    ENDIF
+2160   ENDWHILE
+2170   IF sz% > 0 THEN l$ = FN_net_readln$(ch%)
+2180  UNTIL sz% = 0 OR EOF#ch%
+2190 ELSE
+2200  REPEAT
+2210   n% = EXT#ch%
+2220   IF n% > 0 THEN
+2230    FOR k% = 1 TO n%
+2240     b% = BGET#ch% : NET_BYTES% = NET_BYTES% + 1
+2250     IF LEN(out$) < 255 THEN out$ = out$ + CHR$(b%)
+2260    NEXT k%
+2270   ENDIF
+2280  UNTIL (n% = 0 AND EOF#ch%) OR (NET_CLEN% >= 0 AND NET_BYTES% >= NET_CLEN%)
+2290 ENDIF
+2300 =out$
+2310 DEF PROC_http_rd_file(ch%, fh%)
+2320 LOCAL sz%, rem%, n%, k%, d$
+2330 NET_BYTES% = 0
+2340 IF NET_CHUNK% THEN
+2350  REPEAT
+2360   sz% = FN_net_hex%(FN_net_readln$(ch%)) : rem% = sz%
+2370   WHILE rem% > 0
+2380    n% = EXT#ch%
+2390    IF n% > 0 THEN
+2400     IF n% > rem% THEN n% = rem%
+2410     FOR k% = 1 TO n% : BPUT#fh%, BGET#ch% : NEXT k%
+2420     NET_BYTES% = NET_BYTES% + n% : rem% = rem% - n%
+2430    ELSE
+2440     IF EOF#ch% THEN rem% = 0
+2450    ENDIF
+2460   ENDWHILE
+2470   IF sz% > 0 THEN d$ = FN_net_readln$(ch%)
+2480  UNTIL sz% = 0 OR EOF#ch%
+2490 ELSE
+2500  REPEAT
+2510   n% = EXT#ch%
+2520   IF n% > 0 THEN
+2530    IF NET_CLEN% >= 0 AND NET_BYTES% + n% > NET_CLEN% THEN n% = NET_CLEN% - NET_BYTES%
+2540    FOR k% = 1 TO n% : BPUT#fh%, BGET#ch% : NEXT k%
+2550    NET_BYTES% = NET_BYTES% + n%
+2560   ENDIF
+2570  UNTIL (n% = 0 AND EOF#ch%) OR (NET_CLEN% >= 0 AND NET_BYTES% >= NET_CLEN%)
+2580 ENDIF
+2590 ENDPROC
+2600 DEF FN_http_head%(url$)
+2610 LOCAL ch%
+2620 ch% = FN_http_open%("HEAD", url$, "", "")
+2630 IF ch% > 0 THEN CLOSE#ch%
+2640 =NET_CODE%
+2650 DEF FN_http_get_str$(url$)
+2660 LOCAL ch%, red%, u$, body$
+2670 u$ = url$ : red% = 0
+2680 REPEAT
+2690  ch% = FN_http_open%("GET", u$, "", "")
+2700  IF ch% = 0 THEN =""
+2710  IF (NET_CODE% = 301 OR NET_CODE% = 302 OR NET_CODE% = 303 OR NET_CODE% = 307) AND NET_LOC$ <> "" AND red% < 3 THEN
+2720   CLOSE#ch% : u$ = FN_http_resolve_loc$(NET_LOC$) : red% = red% + 1 : ch% = 0
+2730  ENDIF
+2740 UNTIL ch% > 0
+2750 body$ = FN_http_rd_str$(ch%)
+2760 CLOSE#ch%
+2770 =body$
+2780 DEF FN_http_get_file%(url$, localfile$)
+2790 LOCAL ch%, fh%, red%, u$
+2800 u$ = url$ : red% = 0
+2810 REPEAT
+2820  ch% = FN_http_open%("GET", u$, "", "")
+2830  IF ch% = 0 THEN =NET_CODE%
+2840  IF (NET_CODE% = 301 OR NET_CODE% = 302 OR NET_CODE% = 303 OR NET_CODE% = 307) AND NET_LOC$ <> "" AND red% < 3 THEN
+2850   CLOSE#ch% : u$ = FN_http_resolve_loc$(NET_LOC$) : red% = red% + 1 : ch% = 0
+2860  ENDIF
+2870 UNTIL ch% > 0
+2880 IF NET_CODE% < 200 OR NET_CODE% >= 300 THEN CLOSE#ch% : =NET_CODE%
+2890 fh% = OPENOUT(localfile$)
+2900 IF fh% = 0 THEN CLOSE#ch% : NET_CODE% = -3 : NET_MSG$ = "Error OPENOUT" : =-3
+2910 PROC_http_rd_file(ch%, fh%)
+2920 CLOSE#fh% : CLOSE#ch%
+2930 =NET_CODE%
+2940 DEF FN_http_post$(url$, ctype$, body$)
+2950 LOCAL ch%, res$
+2960 ch% = FN_http_open%("POST", url$, ctype$, body$)
+2970 IF ch% = 0 THEN =""
+2980 res$ = FN_http_rd_str$(ch%)
+2990 CLOSE#ch%
+3000 =res$
+3010 DEF FN_http_post_file%(url$, ctype$, body$, localfile$)
+3020 LOCAL ch%, fh%
+3030 ch% = FN_http_open%("POST", url$, ctype$, body$)
+3040 IF ch% = 0 THEN =NET_CODE%
+3050 fh% = OPENOUT(localfile$)
+3060 IF fh% = 0 THEN CLOSE#ch% : NET_CODE% = -3 : NET_MSG$ = "Error OPENOUT" : =-3
+3070 PROC_http_rd_file(ch%, fh%)
+3080 CLOSE#fh% : CLOSE#ch%
+3090 =NET_CODE%
+3100 REM ==================== 3. CLIENTE FTP (PASV) ====================
+3110 DEF FN_ftp_cmd%(cmd$)
+3120 IF NET_FTP% = 0 THEN NET_CODE% = -1 : =-1
+3130 PROC_net_sendln(NET_FTP%, cmd$)
+3140 =FN_net_reply%(NET_FTP%)
+3150 DEF FN_ftp_open%(host$, port%, user$, pass$)
+3160 LOCAL r%
+3170 IF NET_FTP% > 0 THEN PROC_ftp_close
+3180 IF port% <= 0 THEN port% = 21
+3190 NET_FTP% = OPENUP("TCP:" + host$ + ":" + STR$(port%))
+3200 IF NET_FTP% = 0 THEN NET_CODE% = -1 : NET_MSG$ = "Error TCP FTP" : =-1
+3210 r% = FN_net_reply%(NET_FTP%)
+3220 IF r% <> 220 THEN PROC_ftp_close : =r%
+3230 IF user$ = "" THEN user$ = "anonymous"
+3240 r% = FN_ftp_cmd%("USER " + user$)
+3250 IF r% = 331 THEN r% = FN_ftp_cmd%("PASS " + pass$)
+3260 IF r% <> 230 THEN PROC_ftp_close : =r%
+3270 r% = FN_ftp_cmd%("TYPE I")
+3280 =230
+3290 DEF FN_ftp_pasv%
+3300 LOCAL r%, p1%, p2%, s$, i%, v%, ip$, hi%, lo%
+3310 r% = FN_ftp_cmd%("PASV")
+3320 IF r% <> 227 THEN =0
+3330 p1% = INSTR(NET_MSG$, "(") : p2% = INSTR(NET_MSG$, ")")
+3340 IF p1% = 0 OR p2% <= p1% THEN =0
+3350 s$ = MID$(NET_MSG$, p1% + 1, p2% - p1% - 1) + "," : ip$ = ""
+3360 FOR i% = 0 TO 5
+3370  p1% = INSTR(s$, ",")
+3380  IF p1% = 0 THEN =0
+3390  v% = VAL(LEFT$(s$, p1% - 1)) : s$ = MID$(s$, p1% + 1)
+3400  IF i% < 4 THEN
+3410   IF i% > 0 THEN ip$ = ip$ + "."
+3420   ip$ = ip$ + STR$(v%)
+3430  ELSE
+3440   IF i% = 4 THEN hi% = v% ELSE lo% = v%
+3450  ENDIF
+3460 NEXT i%
+3470 =OPENUP("TCP:" + ip$ + ":" + STR$(hi% * 256 + lo%))
+3480 DEF FN_ftp_list%(path$, localfile$)
+3490 LOCAL dch%, fh%, r%, n%, k%, b%, cmd$
+3500 NET_BYTES% = 0 : fh% = 0
+3510 IF localfile$ <> "" THEN
+3520  fh% = OPENOUT(localfile$)
+3530  IF fh% = 0 THEN NET_CODE% = -3 : NET_MSG$ = "Error OPENOUT" : =-3
+3540 ENDIF
+3550 dch% = FN_ftp_pasv%
+3560 IF dch% = 0 THEN
+3570  IF fh% > 0 THEN CLOSE#fh%
+3580  NET_CODE% = -1 : =-1
+3590 ENDIF
+3600 cmd$ = "LIST"
+3610 IF path$ <> "" THEN cmd$ = "LIST " + path$
+3620 r% = FN_ftp_cmd%(cmd$)
+3630 IF r% < 100 OR r% >= 200 THEN
+3640  CLOSE#dch% : IF fh% > 0 THEN CLOSE#fh%
+3650  =r%
+3660 ENDIF
+3670 REPEAT
+3680  n% = EXT#dch%
+3690  IF n% > 0 THEN
+3700   FOR k% = 1 TO n%
+3710    b% = BGET#dch% : NET_BYTES% = NET_BYTES% + 1
+3720    IF fh% > 0 THEN
+3730     BPUT#fh%, b%
+3740    ELSE
+3750     IF b% <> 13 THEN PRINT CHR$(b%);
+3760    ENDIF
+3770   NEXT k%
+3780  ENDIF
+3790 UNTIL n% = 0 AND EOF#dch%
+3800 CLOSE#dch% : IF fh% > 0 THEN CLOSE#fh%
+3810 =FN_net_reply%(NET_FTP%)
+3820 DEF FN_ftp_get%(remotefile$, localfile$)
+3830 LOCAL dch%, fh%, r%, n%, k%
+3840 NET_BYTES% = 0
+3850 fh% = OPENOUT(localfile$)
+3860 IF fh% = 0 THEN NET_CODE% = -3 : NET_MSG$ = "Error OPENOUT" : =-3
+3870 dch% = FN_ftp_pasv%
+3880 IF dch% = 0 THEN CLOSE#fh% : NET_CODE% = -1 : =-1
+3890 r% = FN_ftp_cmd%("RETR " + remotefile$)
+3900 IF r% < 100 OR r% >= 200 THEN CLOSE#dch% : CLOSE#fh% : =r%
+3910 REPEAT
+3920  n% = EXT#dch%
+3930  IF n% > 0 THEN
+3940   FOR k% = 1 TO n% : BPUT#fh%, BGET#dch% : NEXT k%
+3950   NET_BYTES% = NET_BYTES% + n%
+3960  ENDIF
+3970 UNTIL n% = 0 AND EOF#dch%
+3980 CLOSE#fh% : CLOSE#dch%
+3990 =FN_net_reply%(NET_FTP%)
+4000 DEF FN_ftp_put%(localfile$, remotefile$)
+4010 LOCAL dch%, fh%, r%
+4020 NET_BYTES% = 0
+4030 fh% = OPENIN(localfile$)
+4040 IF fh% = 0 THEN NET_CODE% = -3 : NET_MSG$ = "Archivo local no encontrado" : =-3
+4050 dch% = FN_ftp_pasv%
+4060 IF dch% = 0 THEN CLOSE#fh% : NET_CODE% = -1 : =-1
+4070 r% = FN_ftp_cmd%("STOR " + remotefile$)
+4080 IF r% < 100 OR r% >= 200 THEN CLOSE#dch% : CLOSE#fh% : =r%
+4090 WHILE NOT EOF#fh%
+4100  BPUT#dch%, BGET#fh% : NET_BYTES% = NET_BYTES% + 1
+4110 ENDWHILE
+4120 CLOSE#fh% : CLOSE#dch%
+4130 =FN_net_reply%(NET_FTP%)
+4140 DEF PROC_ftp_close
+4150 LOCAL r%
+4160 IF NET_FTP% = 0 THEN ENDPROC
+4170 PROC_net_sendln(NET_FTP%, "QUIT")
+4180 r% = FN_net_reply%(NET_FTP%)
+4190 CLOSE#NET_FTP% : NET_FTP% = 0
+4200 ENDPROC
+4210 REM ==================== 4. CLIENTE SMTP ========================
+4220 DEF FN_smtp_cmd%(cmd$)
+4230 IF NET_SMTP% = 0 THEN NET_CODE% = -1 : =-1
+4240 PROC_net_sendln(NET_SMTP%, cmd$)
+4250 =FN_net_reply%(NET_SMTP%)
+4260 DEF FN_smtp_open%(host$, port%, helo$, user$, pass$)
+4270 LOCAL r%
+4280 IF NET_SMTP% > 0 THEN PROC_smtp_close
+4290 IF port% <= 0 THEN port% = 25
+4300 IF helo$ = "" THEN helo$ = "msx2.local"
+4310 NET_SMTP% = OPENUP("TCP:" + host$ + ":" + STR$(port%))
+4320 IF NET_SMTP% = 0 THEN NET_CODE% = -1 : NET_MSG$ = "Error TCP SMTP" : =-1
+4330 r% = FN_net_reply%(NET_SMTP%)
+4340 IF r% <> 220 THEN PROC_smtp_close : =r%
+4350 r% = FN_smtp_cmd%("EHLO " + helo$)
+4360 IF r% <> 250 THEN r% = FN_smtp_cmd%("HELO " + helo$)
+4370 IF r% <> 250 THEN PROC_smtp_close : =r%
+4380 IF user$ <> "" THEN
+4390  r% = FN_smtp_cmd%("AUTH LOGIN")
+4400  IF r% <> 334 THEN PROC_smtp_close : =r%
+4410  r% = FN_smtp_cmd%(FN_net_b64$(user$))
+4420  IF r% <> 334 THEN PROC_smtp_close : =r%
+4430  r% = FN_smtp_cmd%(FN_net_b64$(pass$))
+4440  IF r% <> 235 THEN PROC_smtp_close : =r%
+4450 ENDIF
+4460 =r%
+4470 DEF PROC_smtp_dotln(s$)
+4480 IF LEFT$(s$, 1) = "." THEN s$ = "." + s$
+4490 PROC_net_sendln(NET_SMTP%, s$)
+4500 NET_BYTES% = NET_BYTES% + LEN(s$) + 2
+4510 ENDPROC
+4520 DEF FN_smtp_hdr%(from$, to$, subj$)
+4530 LOCAL r%
+4540 NET_BYTES% = 0
+4550 r% = FN_smtp_cmd%("MAIL FROM:<" + from$ + ">")
+4560 IF r% <> 250 THEN =r%
+4570 r% = FN_smtp_cmd%("RCPT TO:<" + to$ + ">")
+4580 IF r% <> 250 AND r% <> 251 THEN =r%
+4590 r% = FN_smtp_cmd%("DATA")
+4600 IF r% <> 354 THEN =r%
+4610 PROC_net_sendln(NET_SMTP%, "From: <" + from$ + ">")
+4620 PROC_net_sendln(NET_SMTP%, "To: <" + to$ + ">")
+4630 PROC_net_sendln(NET_SMTP%, "Subject: " + subj$)
+4640 PROC_net_sendln(NET_SMTP%, "MIME-Version: 1.0")
+4650 PROC_net_sendln(NET_SMTP%, "Content-Type: text/plain; charset=US-ASCII")
+4660 PROC_net_sendln(NET_SMTP%, "X-Mailer: BBC BASIC MSX2")
+4670 PROC_net_sendln(NET_SMTP%, "")
+4680 =354
+4690 DEF FN_smtp_send%(from$, to$, subj$, body$)
+4700 LOCAL r%, p%, rest$, ln$
+4710 r% = FN_smtp_hdr%(from$, to$, subj$)
+4720 IF r% <> 354 THEN =r%
+4730 rest$ = body$
+4740 REPEAT
+4750  p% = INSTR(rest$, CHR$(10))
+4760  IF p% > 0 THEN
+4770   ln$ = LEFT$(rest$, p% - 1) : rest$ = MID$(rest$, p% + 1)
+4780  ELSE
+4790   ln$ = rest$ : rest$ = ""
+4800  ENDIF
+4810  IF RIGHT$(ln$, 1) = CHR$(13) THEN ln$ = LEFT$(ln$, LEN(ln$) - 1)
+4820  PROC_smtp_dotln(ln$)
+4830 UNTIL p% = 0
+4840 PROC_net_sendln(NET_SMTP%, ".")
+4850 =FN_net_reply%(NET_SMTP%)
+4860 DEF FN_smtp_send_file%(from$, to$, subj$, localfile$)
+4870 LOCAL fh%, r%, b%, ln$
+4880 fh% = OPENIN(localfile$)
+4890 IF fh% = 0 THEN NET_CODE% = -3 : NET_MSG$ = "Archivo correo no encontrado" : =-3
+4900 r% = FN_smtp_hdr%(from$, to$, subj$)
+4910 IF r% <> 354 THEN CLOSE#fh% : =r%
+4920 ln$ = ""
+4930 WHILE NOT EOF#fh%
+4940  b% = BGET#fh%
+4950  IF b% = 10 THEN
+4960   PROC_smtp_dotln(ln$) : ln$ = ""
+4970  ELSE
+4980   IF b% <> 13 THEN
+4990    ln$ = ln$ + CHR$(b%)
+5000    IF LEN(ln$) >= 240 THEN PROC_smtp_dotln(ln$) : ln$ = ""
+5010   ENDIF
+5020  ENDIF
+5030 ENDWHILE
+5040 IF ln$ <> "" THEN PROC_smtp_dotln(ln$)
+5050 CLOSE#fh%
+5060 PROC_net_sendln(NET_SMTP%, ".")
+5070 =FN_net_reply%(NET_SMTP%)
+5080 DEF PROC_smtp_close
+5090 LOCAL r%
+5100 IF NET_SMTP% = 0 THEN ENDPROC
+5110 PROC_net_sendln(NET_SMTP%, "QUIT")
+5120 r% = FN_net_reply%(NET_SMTP%)
+5130 CLOSE#NET_SMTP% : NET_SMTP% = 0
+5140 ENDPROC

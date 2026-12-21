@@ -1,0 +1,367 @@
+10 REM ===============================================================
+20 REM PARSER.BBC v5.0 - Parser generico multilingue (TRIGRAM+WORLD+LANG)
+30 REM Soporta: listas, TODO/ALL, encliticos/pronombres, PNJs, huerfanos
+40 REM ===============================================================
+50 DIM P_TOK$(31), P_CMD$(7), P_OBJ%(15)
+60 P_INT% = -1 : P_O1% = -1 : P_O2% = -1 : P_DIR% = -1 : P_NPC% = -1
+70 P_CNT% = 0 : P_IDX% = 0 : P_MSG$ = ""
+80 P_QCNT% = 0 : P_QIDX% = 0 : P_ORPH% = -1 : P_ONPC% = -1
+90 P_PEND% = 0
+100 END
+110 DEF PROCpar_clear
+120 P_INT% = -1 : P_O1% = -1 : P_O2% = -1 : P_DIR% = -1 : P_NPC% = -1
+130 P_CNT% = 0 : P_IDX% = 0 : P_MSG$ = ""
+140 P_QCNT% = 0 : P_QIDX% = 0 : P_ORPH% = -1 : P_ONPC% = -1 : P_PEND% = 0
+150 ENDPROC
+160 DEF PROCpar_clearq
+170 P_QCNT% = 0 : P_QIDX% = 0 : P_CNT% = 0 : P_IDX% = 0
+180 ENDPROC
+190 DEF FNpar_intent = P_INT%
+200 DEF FNpar_o1 = P_O1%
+210 DEF FNpar_o2 = P_O2%
+220 DEF FNpar_dir = P_DIR%
+230 DEF FNpar_npc = P_NPC%
+240 DEF FNpar_count = P_CNT%
+250 DEF FNpar_msg$ = P_MSG$
+260 DEF FNpar_dirname$(d%) = FNlng_dname$(d%)
+270 DEF FNp_split_tok(s$)
+280 LOCAL n%, p%, r$
+290 n% = 0 : r$ = s$
+300 WHILE r$ <> "" AND n% < 32
+310   p% = INSTR(r$, " ")
+320   IF p% > 0 THEN
+330     P_TOK$(n%) = LEFT$(r$, p% - 1) : r$ = MID$(r$, p% + 1)
+340   ELSE
+350     P_TOK$(n%) = r$ : r$ = ""
+360   ENDIF
+370   IF P_TOK$(n%) <> "" THEN n% = n% + 1
+380 ENDWHILE
+390 = n%
+400 DEF PROCp_enqueue(s$)
+410 LOCAL t$
+420 t$ = s$
+430 WHILE LEN(t$) > 0 AND LEFT$(t$, 1) = " " : t$ = MID$(t$, 2) : ENDWHILE
+440 WHILE LEN(t$) > 0 AND RIGHT$(t$, 1) = " " : t$ = LEFT$(t$, LEN(t$) - 1) : ENDWHILE
+450 IF t$ <> "" AND P_QCNT% < 8 THEN P_CMD$(P_QCNT%) = t$ : P_QCNT% = P_QCNT% + 1
+460 ENDPROC
+470 DEF FNp_isverb(w$)
+480 LOCAL bw$, sc%, ok%
+490 ok% = FALSE
+500 IF FNlng_dir(w$) >= 0 OR FNlng_shortcut(w$) >= 0 THEN ok% = TRUE
+510 IF NOT ok% THEN
+520   bw$ = FNlng_enclitic$(w$)
+530   sc% = FNtri_class(bw$)
+540   IF FNtri_conf = 2 THEN ok% = TRUE
+550 ENDIF
+560 = ok%
+570 DEF PROCp_split_cmds(norm$)
+580 LOCAL nt%, i%, cur$, w$, nw$, cut%
+590 P_QCNT% = 0 : P_QIDX% = 0
+600 nt% = FNp_split_tok(norm$) : cur$ = ""
+610 FOR i% = 0 TO nt% - 1
+620   w$ = P_TOK$(i%) : cut% = 0
+630   IF w$ = "." THEN
+640     PROCp_enqueue(cur$) : cur$ = "" : cut% = 1
+650   ENDIF
+660   IF cut% = 0 AND (w$ = "," OR FNlng_is_conj(w$)) THEN
+670     IF i% + 1 < nt% THEN
+680       nw$ = P_TOK$(i% + 1)
+690       IF cur$ <> "" AND FNp_isverb(nw$) THEN
+700         PROCp_enqueue(cur$) : cur$ = "" : cut% = 1
+710       ENDIF
+720     ENDIF
+730   ENDIF
+740   IF cut% = 0 THEN
+750     IF cur$ <> "" THEN cur$ = cur$ + " "
+760     cur$ = cur$ + w$
+770   ENDIF
+780 NEXT i%
+790 PROCp_enqueue(cur$)
+800 ENDPROC
+810 DEF FNp_need_obj(a%)
+820 LOCAL r%
+830 r% = TRUE
+840 IF a% = 2 OR a% = 10 OR a% = 15 THEN r% = FALSE
+850 = r%
+860 DEF FNp_finish_one(sala%)
+870 LOCAL e%, st%
+880 st% = 1 : P_MSG$ = ""
+890 IF P_O1% >= 0 THEN PROCwld_setlast(P_O1%)
+900 IF P_INT% <> 10 AND P_INT% <> 15 THEN
+910   e% = FNwld_validate(P_INT%, P_O1%, P_O2%, sala%, P_NPC%)
+920   P_O2% = FNwld_o2
+930   IF e% > 0 THEN
+940     P_MSG$ = FNlng_msg$(e%, FNwld_ma$, FNwld_mb$) : st% = 3
+950   ENDIF
+960 ENDIF
+970 = st%
+980 DEF FNp_parse_one(cmd$, sala%)
+990 LOCAL nt%, s%, i%, w$, bw$, has_enc%, act%, cf%, dir%, npc%
+1000 LOCAL in_p%, in_e%, all_m%, o1s$, o2s$, exs$, id%, exid%, aloc%, st%
+1010 LOCAL cur_term$, obj_n%, tmp%, ok%, nm$, vname$
+1020 P_INT% = -1 : P_O1% = -1 : P_O2% = -1 : P_DIR% = -1 : P_NPC% = -1
+1030 P_CNT% = 0 : P_IDX% = 0 : P_MSG$ = "" : P_PEND% = 0
+1040 nt% = FNp_split_tok(cmd$)
+1050 s% = 0 : npc% = -1 : st% = -9
+1060 IF nt% = 0 THEN P_MSG$ = FNlng_msg$(1, "", "") : st% = 0
+1070 REM --- 1. Resolver respuesta a huerfano pendiente ---
+1080 IF st% = -9 AND P_ORPH% >= 0 THEN
+1090   act% = P_ORPH% : npc% = P_ONPC% : P_ORPH% = -1 : P_ONPC% = -1
+1100   IF act% = 10 THEN
+1110     dir% = FNlng_dir(P_TOK$(0))
+1120     IF dir% >= 0 THEN
+1130       P_INT% = 10 : P_DIR% = dir% : P_NPC% = npc% : st% = 1
+1140     ELSE
+1150       P_MSG$ = FNlng_msg$(8, "", "") : P_ORPH% = 10 : P_ONPC% = npc% : st% = 4
+1160     ENDIF
+1170   ELSE
+1180     o1s$ = ""
+1190     FOR i% = 0 TO nt% - 1
+1200       w$ = P_TOK$(i%)
+1210       IF NOT FNlng_is_art(w$) AND w$ <> "," THEN
+1220         IF o1s$ <> "" THEN o1s$ = o1s$ + " "
+1230         o1s$ = o1s$ + w$
+1240       ENDIF
+1250     NEXT i%
+1260     IF FNlng_is_pron(o1s$) THEN
+1270       id% = FNwld_last
+1280     ELSE
+1290       id% = FNwld_find(o1s$, sala%, npc%)
+1300     ENDIF
+1310     IF id% >= 0 THEN
+1320       P_INT% = act% : P_O1% = id% : P_NPC% = npc% : P_CNT% = 1 : P_OBJ%(0) = id%
+1330       st% = FNp_finish_one(sala%)
+1340     ELSE
+1350       P_MSG$ = FNlng_msg$(5, o1s$, "") : st% = 3
+1360     ENDIF
+1370   ENDIF
+1380 ENDIF
+1390 REM --- 2. Detectar orden dirigida a un PNJ ---
+1400 IF st% = -9 THEN
+1410   IF FNlng_npc_verb(P_TOK$(0)) AND nt% >= 3 THEN
+1420     i% = 1 : nm$ = ""
+1430     WHILE i% < nt% AND NOT FNlng_npc_sep(P_TOK$(i%))
+1440       IF NOT FNlng_is_art(P_TOK$(i%)) AND P_TOK$(i%) <> "a" THEN
+1450         IF nm$ <> "" THEN nm$ = nm$ + " "
+1460         nm$ = nm$ + P_TOK$(i%)
+1470       ENDIF
+1480       i% = i% + 1
+1490     ENDWHILE
+1500     IF i% < nt% - 1 AND nm$ <> "" THEN
+1510       npc% = FNwld_findnpc(nm$, sala%)
+1520       IF npc% < 0 THEN
+1530         P_MSG$ = FNlng_msg$(6, nm$, "") : st% = 3
+1540       ELSE
+1550         s% = i% + 1
+1560       ENDIF
+1570     ENDIF
+1580   ELSE
+1590     IF nt% >= 2 THEN
+1600       tmp% = FNwld_findnpc(P_TOK$(0), sala%)
+1610       IF tmp% >= 0 THEN
+1620         npc% = tmp% : s% = 1
+1630         IF s% < nt% AND P_TOK$(s%) = "," THEN s% = s% + 1
+1640       ENDIF
+1650     ENDIF
+1660   ENDIF
+1670 ENDIF
+1680 REM --- 3. Clasificar verbo / direccion / atajo ---
+1690 IF st% = -9 THEN
+1700   IF s% >= nt% THEN P_MSG$ = FNlng_msg$(1, "", "") : st% = 0
+1710 ENDIF
+1720 IF st% = -9 THEN
+1730   w$ = P_TOK$(s%) : has_enc% = FALSE : cf% = 2
+1740   dir% = FNlng_dir(w$)
+1750   IF dir% >= 0 AND s% = nt% - 1 THEN
+1760     P_INT% = 10 : P_DIR% = dir% : P_NPC% = npc% : st% = 1
+1770   ELSE
+1780     act% = FNlng_shortcut(w$)
+1790     IF act% < 0 THEN
+1800       bw$ = FNlng_enclitic$(w$) : has_enc% = FNlng_has_enc
+1810       act% = FNtri_class(bw$) : cf% = FNtri_conf
+1820       IF cf% = 0 THEN
+1830         P_MSG$ = FNlng_msg$(2, w$, "") : st% = 0
+1840       ENDIF
+1850     ENDIF
+1860   ENDIF
+1870 ENDIF
+1880 REM --- 4. Extraer direccion, listas multiples y O1/O2 ---
+1890 IF st% = -9 THEN
+1900   P_INT% = act% : P_NPC% = npc%
+1910   IF act% = 15 THEN
+1920     st% = 1
+1930   ELSE
+1940     IF act% = 10 THEN
+1950       dir% = -1
+1960       FOR i% = s% + 1 TO nt% - 1
+1970         IF dir% < 0 THEN dir% = FNlng_dir(P_TOK$(i%))
+1980       NEXT i%
+1990       IF dir% >= 0 THEN
+2000         P_DIR% = dir% : st% = 1
+2010       ELSE
+2020         P_ORPH% = 10 : P_ONPC% = npc% : P_MSG$ = FNlng_msg$(8, "", "") : st% = 4
+2030       ENDIF
+2040     ENDIF
+2050   ENDIF
+2060 ENDIF
+2070 IF st% = -9 THEN
+2080   in_p% = 0 : in_e% = 0 : all_m% = 0 : obj_n% = 0
+2090   cur_term$ = "" : o2s$ = "" : exs$ = ""
+2100   FOR i% = s% + 1 TO nt% - 1
+2110     w$ = P_TOK$(i%)
+2120     IF in_e% THEN
+2130       IF NOT FNlng_is_art(w$) AND w$ <> "," THEN
+2140         IF exs$ <> "" THEN exs$ = exs$ + " "
+2150         exs$ = exs$ + w$
+2160       ENDIF
+2170     ELSE
+2180       IF in_p% = 0 AND FNlng_is_exc(w$) THEN
+2190         in_e% = 1
+2200       ELSE
+2210         IF in_p% = 0 AND FNlng_is_all(w$) THEN
+2220           all_m% = 1
+2230         ELSE
+2240           IF in_p% = 0 AND FNlng_is_prep(w$) THEN
+2250             IF cur_term$ <> "" THEN
+2260               id% = FNwld_find(cur_term$, sala%, npc%)
+2270               IF id% >= 0 AND obj_n% < 16 THEN P_OBJ%(obj_n%) = id% : obj_n% = obj_n% + 1
+2280               IF id% < 0 AND st% = -9 THEN P_MSG$ = FNlng_msg$(5, cur_term$, "") : st% = 3
+2290               cur_term$ = ""
+2300             ENDIF
+2310             in_p% = 1
+2320           ELSE
+2330             IF in_p% = 0 AND (w$ = "," OR FNlng_is_conj(w$)) THEN
+2340               IF cur_term$ <> "" THEN
+2350                 id% = FNwld_find(cur_term$, sala%, npc%)
+2360                 IF id% >= 0 AND obj_n% < 16 THEN P_OBJ%(obj_n%) = id% : obj_n% = obj_n% + 1
+2370                 IF id% < 0 AND st% = -9 THEN P_MSG$ = FNlng_msg$(5, cur_term$, "") : st% = 3
+2380                 cur_term$ = ""
+2390               ENDIF
+2400             ELSE
+2410               IF NOT FNlng_is_art(w$) THEN
+2420                 IF in_p% = 0 THEN
+2430                   IF FNlng_is_pron(w$) AND cur_term$ = "" THEN
+2440                     IF FNwld_last >= 0 AND obj_n% < 16 THEN P_OBJ%(obj_n%) = FNwld_last : obj_n% = obj_n% + 1
+2450                   ELSE
+2460                     IF cur_term$ <> "" THEN cur_term$ = cur_term$ + " "
+2470                     cur_term$ = cur_term$ + w$
+2480                   ENDIF
+2490                 ELSE
+2500                   IF FNlng_is_pron(w$) AND o2s$ = "" THEN
+2510                     IF FNwld_last >= 0 THEN P_O2% = FNwld_last
+2520                   ELSE
+2530                     IF o2s$ <> "" THEN o2s$ = o2s$ + " "
+2540                     o2s$ = o2s$ + w$
+2550                   ENDIF
+2560                 ENDIF
+2570               ENDIF
+2580             ENDIF
+2590           ENDIF
+2600         ENDIF
+2610       ENDIF
+2620     ENDIF
+2630   NEXT i%
+2640   IF st% = -9 AND cur_term$ <> "" THEN
+2650     id% = FNwld_find(cur_term$, sala%, npc%)
+2660     IF id% >= 0 AND obj_n% < 16 THEN P_OBJ%(obj_n%) = id% : obj_n% = obj_n% + 1
+2670     IF id% < 0 THEN P_MSG$ = FNlng_msg$(5, cur_term$, "") : st% = 3
+2680   ENDIF
+2690   IF st% = -9 AND o2s$ <> "" AND P_O2% < 0 THEN
+2700     id% = FNwld_find(o2s$, sala%, npc%)
+2710     IF id% >= 0 THEN
+2720       P_O2% = id%
+2730     ELSE
+2740       P_MSG$ = FNlng_msg$(5, o2s$, "") : st% = 3
+2750     ENDIF
+2760   ENDIF
+2770   IF st% = -9 AND act% = 9 AND obj_n% = 0 AND P_O2% >= 0 THEN
+2780     P_OBJ%(0) = P_O2% : obj_n% = 1 : P_O2% = -1
+2790   ENDIF
+2800   IF st% = -9 AND has_enc% AND obj_n% = 0 AND FNwld_last >= 0 THEN
+2810     P_OBJ%(0) = FNwld_last : obj_n% = 1
+2820   ENDIF
+2830   REM --- Expandir TODO / ALL ---
+2840   IF st% = -9 AND all_m% THEN
+2850     exid% = -1 : IF exs$ <> "" THEN exid% = FNwld_find(exs$, sala%, npc%)
+2860     IF npc% < 0 THEN
+2870       aloc% = -1
+2880     ELSE
+2890       aloc% = -(npc% + 100)
+2900     ENDIF
+2910     FOR i% = 0 TO FNwld_count - 1
+2920       ok% = FALSE
+2930       IF i% <> exid% AND (FNwld_getaff(i%) AND 8192) = 0 THEN
+2940         IF act% = 0 AND (FNwld_getaff(i%) AND 1) <> 0 AND FNwld_getloc(i%) <> aloc% AND FNwld_reach(i%, sala%, npc%) = 1 THEN ok% = TRUE
+2950         IF act% = 1 AND FNwld_getloc(i%) = aloc% THEN ok% = TRUE
+2960       ENDIF
+2970       IF ok% AND obj_n% < 16 THEN P_OBJ%(obj_n%) = i% : obj_n% = obj_n% + 1
+2980     NEXT i%
+2990     IF obj_n% = 0 THEN P_MSG$ = FNlng_msg$(9, FNlng_iname$(act%), "") : st% = 3
+3000   ENDIF
+3010   REM --- Comprobar huerfano o confirmacion ---
+3020   IF st% = -9 THEN
+3030     P_CNT% = obj_n% : P_IDX% = 0
+3040     IF obj_n% > 0 THEN
+3050       P_O1% = P_OBJ%(0)
+3060     ELSE
+3070       P_O1% = -1
+3080     ENDIF
+3090     IF obj_n% = 0 AND FNp_need_obj(act%) THEN
+3100       P_ORPH% = act% : P_ONPC% = npc%
+3110       P_MSG$ = FNlng_msg$(7, FNlng_iname$(act%), "") : st% = 4
+3120     ELSE
+3130       IF cf% = 1 THEN
+3140         P_PEND% = 1 : vname$ = FNlng_iname$(act%)
+3150         IF P_O1% >= 0 THEN
+3160           nm$ = FNwld_name$(P_O1%)
+3170         ELSE
+3180           nm$ = ""
+3190         ENDIF
+3200         IF npc% >= 0 THEN
+3210           P_MSG$ = FNlng_msg$(4, FNwld_name$(npc%), vname$ + " " + nm$)
+3220         ELSE
+3230           P_MSG$ = FNlng_msg$(3, vname$, nm$)
+3240         ENDIF
+3250         st% = 2
+3260       ELSE
+3270         st% = FNp_finish_one(sala%)
+3280       ENDIF
+3290     ENDIF
+3300   ENDIF
+3310 ENDIF
+3320 = st%
+3330 DEF FNpar_parse(raw$, sala%)
+3340 LOCAL norm$, st%
+3350 norm$ = FNlng_preproc$(raw$)
+3360 PROCp_split_cmds(norm$)
+3370 IF P_QCNT% = 0 THEN
+3380   P_MSG$ = FNlng_msg$(1, "", "") : st% = 0
+3390 ELSE
+3400   P_QIDX% = 0
+3410   st% = FNp_parse_one(P_CMD$(0), sala%)
+3420 ENDIF
+3430 = st%
+3440 DEF FNpar_confirm(sala%)
+3450 LOCAL st%
+3460 st% = 0
+3470 IF P_PEND% THEN
+3480   P_PEND% = 0 : st% = FNp_finish_one(sala%)
+3490 ENDIF
+3500 = st%
+3510 DEF FNpar_next(sala%)
+3520 LOCAL st%
+3530 st% = -1
+3540 P_IDX% = P_IDX% + 1
+3550 IF P_IDX% < P_CNT% THEN
+3560   P_O1% = P_OBJ%(P_IDX%)
+3570   st% = FNp_finish_one(sala%)
+3580 ENDIF
+3590 = st%
+3600 DEF FNpar_nextcmd(sala%)
+3610 LOCAL st%
+3620 st% = -1
+3630 P_QIDX% = P_QIDX% + 1
+3640 IF P_QIDX% < P_QCNT% THEN
+3650   st% = FNp_parse_one(P_CMD$(P_QIDX%), sala%)
+3660 ENDIF
+3670 = st%

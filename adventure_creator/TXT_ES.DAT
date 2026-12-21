@@ -1,0 +1,39 @@
+=== LA CRIPTA MULTILINGUE (MSX2 - ES) ===
+Comandos: GUARDAR [nombre], CARGAR [nombre], SALIR
+=== SOTANO HUMEDO ===
+Un sotano de piedra humeda. Al norte hay una galeria.
+=== GALERIA NORTE ===
+Una galeria silenciosa. Al sur vuelves al sotano.
+Ves aqui:
+dentro:
+Tu
+nada.
+la caja
+caja|cajon|cofre|arcon
+la barra de hierro
+barra|palanca|hierro
+la llave de laton
+llave|llavin|laton
+la vitrina
+vitrina|urna|cristal
+el rubi
+rubi|gema|joya
+Floyd
+floyd|robot|androide
+la cuerda
+cuerda|soga|mecate
+la estatua
+estatua|piedra|busto
+
+
+
+
+Examinas
+Dentro ves:
+Floyd parpadea: 'Listo para recibir ordenes.'
+Pesa demasiado para ti solo. Quizas Floyd pueda moverla.
+Floyd empuja la estatua con un zumbido hidraulico!
+lleva:
+No hay salida hacia
+se marcha hacia
+No ocurre nada especial.
