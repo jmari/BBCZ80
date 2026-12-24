@@ -26,6 +26,9 @@
     PUBLIC  RFNCHK
     PUBLIC  ENDPR_REM
     PUBLIC  FNEND_REM
+    PUBLIC  RESTORE_MAIN_ON_ERROR
+    PUBLIC  SWITCH_EDIT_CONTEXT
+    PUBLIC  EDIT_CTX_IDX
 
 
     EXTERN ALLOCATE_SEGMENT         ;MAPPER.ASM
@@ -91,6 +94,13 @@
     EXTERN  CHECK           ; EXEC.ASM
     EXTERN  FREE            ; DATA.ASM
     EXTERN  GETVAR          ; MAIN.ASM
+    EXTERN  WRITE_VDU       ; MSX.ASM
+    EXTERN  AUTONO          ; DATA.ASM
+    EXTERN  ERR             ; DATA.ASM
+    EXTERN  ERL             ; DATA.ASM
+    EXTERN  ERRTXT          ; DATA.ASM
+    EXTERN  CRLF            ; MAIN.ASM
+    EXTERN  TELL            ; MAIN.ASM
 
 
 
@@ -110,6 +120,11 @@ RESERVED_SEGMENTS:  DEFS 249,0      ; Reserve ten segments, asumming 256 segment
 CURRENT_SEG:        DEFB 0
 DEFPROC_SEG:        DEFB 0
 IN_INSTALL:         DEFB 0      ; >0 mientras hay un INSTALL en curso
+INSTALL_PHASE:      DEFB 0      ; 0=none, 1=loading (LOAD0), 2=running init
+EDIT_CTX_IDX:       DEFB 0      ; 0=F1 (MAIN), 1..9=F2..F10 (LIB 1..9)
+RME_SAV_ERR:        DEFB 0
+RME_SAV_ERL:        DEFW 0
+RME_SAV_TXT:        DEFW 0
 
 ; Register the segment as reserved by us
 ; inputs: A, segment number
@@ -219,14 +234,23 @@ INSTALL:
     CALL REG_SEGMENT
     ;ENTRADA: A = Número de segmento (0-255)
 SWAP_SEGMENT:
+    PUSH    AF                  ; Preservar numero de segmento nuevo
+    CALL    SAVE_CTX_CUR        ; Garantiza CONTEXT_COPY actualizado del llamador (MAIN)
+    POP     AF
     LD      HL, IN_INSTALL
     INC     (HL)                ; Marca que estamos ejecutando un INSTALL activo
+    PUSH    AF
+    LD      A, 1
+    LD      (INSTALL_PHASE), A  ; Fase 1: cargando fichero (LOAD0)
+    POP     AF
     CALL SELECT_SEGMENT_P2  
     CALL COPY_ACTIVE_CONTEXT_TO_P2
     ; --- PARTE 2: Limpieza de Pila y Carga ---  
 INIT_CONTEXT:
     CALL INIT_CONTEXT_IN_A_SEGMENT
     CALL LOAD0       ; Carga el archivo desde disco/dispositivo a la dirección PAGE
+    LD      A, 2
+    LD      (INSTALL_PHASE), A  ; Fase 2: fichero cargado, ejecutando init
     ;JR force_fin
     ; --- PARTE 4: El punto crítico del Heap ---
     CALL    CLEAR       ; BORRA DYNVAR, LOMEM y VARTOP  PREPARA el nuevo contexto
@@ -339,18 +363,26 @@ SWAP_CONTEXT:
     OR      A
     JP      NZ, RESTORE_HIMEM   ; Retorno normal de INSTALL (restaura pila y sigue llamador)
 
+    ; Si el usuario cambio a esta libreria con F2..F10 en modo edicion, permanecer en ella
+    LD      A, (EDIT_CTX_IDX)
+    OR      A
+    JR      NZ, @END_STAY_IN_LIB
+
     ; Retorno limpio tras depurar (o ejecutar END) dentro de un PROC/FN remoto en P2
     CALL    SAVE_CTX_CUR        ; Guarda el contexto/ediciones de la libreria en su segmento P2
     LD      A, (MAIN_SEGMENT)
     CALL    SELECT_SEGMENT_P2   ; Mapea el segmento principal en Pagina 2
     CALL    LOAD_CTX_CUR        ; Restaura STAVAR..USER del principal desde CONTEXT_COPY
+@END_STAY_IN_LIB:
     LD      E, 0
     CALL    OSSHUT              ; Cierra archivos abiertos
-    JP      WARM                ; Vuelve limpio al prompt '>' del programa principal
+    JP      WARM                ; Vuelve limpio al prompt '>' del contexto activo
 
 BACK_TO_P2:
     LD      HL, IN_INSTALL
     DEC     (HL)                ; Finaliza el INSTALL activo
+    XOR     A
+    LD      (INSTALL_PHASE), A
     CALL COPY_ACTIVE_CONTEXT_TO_BUFFER   ;EN BUFFER ESTA EL CONTEXTO ACTIVO
     CALL COPY_P2_TO_ACTIVE_CONTEXT       ;EN P2 ESTABA EL CONTEXTO ANTERIOR, LO CARGAMOS DE NUEVO
     CALL COPY_BUFFER_TO_P2
@@ -1021,3 +1053,296 @@ FNEND_REM:
     CALL    SELECT_SEGMENT_P2
     CALL    LOAD_CTX_CUR            ; Restaurar contexto del llamador
     JP      FNEND3                  ; Pop IY, desempaqueta resultado y RET a EXPR
+
+
+; =============================================================================
+; RESTAURACION DE PROGRAMA PRINCIPAL EN ERROR DE LIBRERIA + CAMBIO DE CONTEXTO
+; POR TECLAS DE FUNCION (F1=MAIN, F2..F10=LIB 1..9) CON SCREEN 0/1 Y COLORES
+; =============================================================================
+CTX_RDSLT       EQU 000CH       ; Leer byte de slot (A=slot, HL=addr -> A; deja DI)
+CTX_CALSLT      EQU 001CH       ; Llamada inter-slot a ROM BIOS
+CTX_CHGCLR      EQU 0062H       ; Aplicar FORCLR/BAKCLR/BDRCLR en VDP
+CTX_EXPTBL      EQU 0FCC1H      ; Slot de Main ROM BIOS
+CTX_MSXVER      EQU 002DH       ; Byte version MSX en Main ROM (0=MSX1, >=1=MSX2+)
+CTX_SCRMOD      EQU 0FCAFH      ; Modo de pantalla actual
+CTX_FORCLR      EQU 0F3E9H      ; Color de texto
+CTX_BAKCLR      EQU 0F3EAH      ; Color de fondo
+CTX_BDRCLR      EQU 0F3EBH      ; Color de borde
+
+; Tabla de 10 pares (FORCLR, BAKCLR/BDRCLR) legibles para F1..F10
+CTX_COLOR_TBL:
+    DEFB    15, 4               ; F1  (MAIN):  Blanco sobre Azul oscuro
+    DEFB    11, 1               ; F2  (LIB 1): Amarillo claro sobre Negro
+    DEFB     3, 1               ; F3  (LIB 2): Verde claro sobre Negro
+    DEFB     7, 4               ; F4  (LIB 3): Cian sobre Azul oscuro
+    DEFB    15, 6               ; F5  (LIB 4): Blanco sobre Rojo oscuro
+    DEFB    11, 4               ; F6  (LIB 5): Amarillo claro sobre Azul oscuro
+    DEFB     9, 1               ; F7  (LIB 6): Rojo claro sobre Negro
+    DEFB    15, 12              ; F8  (LIB 7): Blanco sobre Verde oscuro
+    DEFB    13, 1               ; F9  (LIB 8): Magenta sobre Negro
+    DEFB    14, 4               ; F10 (LIB 9): Gris sobre Azul oscuro
+
+; -----------------------------------------------------------------------------
+; RESTORE_MAIN_ON_ERROR:
+; Llamada desde ERROR2 (main.asm) tras imprimir el error y cerrar archivos.
+; Si el segmento activo en P2 es una libreria, restaura limpiamente el
+; programa principal (MAIN_SEGMENT + contexto + HIMEM), preservando ERR/ERL/ERRTXT.
+; -----------------------------------------------------------------------------
+RESTORE_MAIN_ON_ERROR:
+    CALL    GET_CURRENT_SEGMENT_P2
+    LD      HL, MAIN_SEGMENT
+    CP      (HL)
+    JR      NZ, @RME_CHK_ESC
+    ; Ya estamos en MAIN_SEGMENT: limpiar flags de seguridad
+    XOR     A
+    LD      (IN_INSTALL), A
+    LD      (INSTALL_PHASE), A
+    LD      (EDIT_CTX_IDX), A
+    RET
+
+@RME_CHK_ESC:
+    ; Si el usuario esta editando esta libreria (F2..F10) y pulsa ESC (ERR=17),
+    ; permanecer en la libreria sin volver al programa principal.
+    LD      A, (EDIT_CTX_IDX)
+    OR      A
+    JR      Z, @RME_DO_RESTORE
+    LD      A, (ERR)
+    CP      17                  ; Error 17 = "Escape"
+    RET     Z
+
+@RME_DO_RESTORE:
+    ; 1. Preservar ERR, ERL y ERRTXT para que PRINT ERR, ERL, REPORT$ funcionen en MAIN
+    LD      A, (ERR)
+    LD      (RME_SAV_ERR), A
+    LD      HL, (ERL)
+    LD      (RME_SAV_ERL), HL
+    LD      HL, (ERRTXT)
+    LD      (RME_SAV_TXT), HL
+
+    ; 2. Gestionar estado segun fase de INSTALL
+    LD      A, (INSTALL_PHASE)
+    CP      1
+    JR      NZ, @RME_CHK_PH2
+    ; Fallo durante LOAD0 (ej. File not found): desregistrar segmento vacio
+    LD      A, (TOTAL_SEGMENTS)
+    OR      A
+    JR      Z, @RME_SKIP_SAVE
+    DEC     A
+    LD      (TOTAL_SEGMENTS), A
+    JR      @RME_SKIP_SAVE
+
+@RME_CHK_PH2:
+    CP      2
+    JR      NZ, @RME_SAVE_LIB
+    ; Fallo durante ejecucion del init tras LOAD0: restaurar HIMEM real en el contexto
+    ; de la libreria antes de guardarla para poder editarla con F2..Fn
+    LD      HL, (START_OF_P2 + USER - ACCS + 1)
+    LD      (HIMEM), HL
+
+@RME_SAVE_LIB:
+    CALL    SAVE_CTX_CUR        ; Guarda estado/ediciones de la libreria en su P2
+
+@RME_SKIP_SAVE:
+    XOR     A
+    LD      (IN_INSTALL), A
+    LD      (INSTALL_PHASE), A
+    LD      (EDIT_CTX_IDX), A
+
+    ; 3. Mapear MAIN_SEGMENT y restaurar su contexto completo (PAGE, LOMEM, FREE, HIMEM...)
+    LD      A, (MAIN_SEGMENT)
+    CALL    SELECT_SEGMENT_P2
+    CALL    LOAD_CTX_CUR
+
+    ; 4. Restaurar ERR, ERL, ERRTXT
+    LD      A, (RME_SAV_ERR)
+    LD      (ERR), A
+    LD      HL, (RME_SAV_ERL)
+    LD      (ERL), HL
+    LD      HL, (RME_SAV_TXT)
+    LD      (ERRTXT), HL
+
+    ; 5. Si estamos en modo texto (SCRMOD == 0), restaurar visualmente el color de F1
+    LD      A, (CTX_SCRMOD)
+    OR      A
+    RET     NZ
+    XOR     A                   ; Indice 0 = F1 (MAIN)
+    JP      APPLY_CTX_COLOR
+
+; -----------------------------------------------------------------------------
+; SWITCH_EDIT_CONTEXT:
+; Cambia al contexto del programa principal (A=0 -> F1) o libreria n (A=1..9 -> F2..F10).
+; Solo debe llamarse desde modo edicion (OSLINE con CURLIN=0 y AUTONO=0).
+;   Inputs:  A = indice de contexto (0=F1/MAIN, 1..9=F2..F10/LIB 1..9)
+;   Outputs: Carry = 0 si se cambio/selecciono contexto
+;            Carry = 1 si no existe la libreria solicitada (no cambia nada)
+; Preserva: HL, IX, IY
+; -----------------------------------------------------------------------------
+SWITCH_EDIT_CONTEXT:
+    PUSH    HL
+    PUSH    IX
+    PUSH    IY
+    PUSH    DE
+    PUSH    BC
+
+    LD      B, A                ; B = indice solicitado (0..9)
+    OR      A
+    JR      NZ, @SEC_IS_LIB
+    LD      A, (MAIN_SEGMENT)
+    LD      C, A                ; C = segmento destino (MAIN)
+    JR      @SEC_VALID
+
+@SEC_IS_LIB:
+    LD      A, (TOTAL_SEGMENTS)
+    CP      B                   ; Carry=1 si TOTAL_SEGMENTS < B (no existe libreria B)
+    JR      C, @SEC_NO_LIB
+    LD      E, B
+    DEC     E                   ; Indice 0-based en RESERVED_SEGMENTS
+    LD      D, 0
+    LD      HL, RESERVED_SEGMENTS
+    ADD     HL, DE
+    LD      C, (HL)             ; C = segmento de la libreria destino
+
+@SEC_VALID:
+    ; Cancelar AUTO y TRACE por seguridad
+    LD      HL, 0
+    LD      (AUTONO), HL
+    LD      (TRACEN), HL
+
+    ; Cambiar segmento y contexto solo si es distinto al actual en P2
+    CALL    GET_CURRENT_SEGMENT_P2
+    CP      C
+    JR      Z, @SEC_SAME_SEG
+    PUSH    BC
+    CALL    SAVE_CTX_CUR        ; Guardar contexto saliente
+    POP     BC
+    LD      A, C
+    CALL    SELECT_SEGMENT_P2   ; Seleccionar segmento destino en Pagina 2
+    PUSH    BC
+    CALL    LOAD_CTX_CUR        ; Cargar contexto entrante
+    POP     BC
+
+@SEC_SAME_SEG:
+    LD      A, B
+    LD      (EDIT_CTX_IDX), A
+
+    ; Seleccionar Screen 0 (MSX1: MODE 0, 40 cols) o Screen 0/80 (MSX2+: MODE 1)
+    ; y aplicar color legible especifico para esta tecla F
+    PUSH    BC
+    CALL    APPLY_CTX_SCREEN
+    POP     BC
+    LD      A, B
+    PUSH    BC
+    CALL    APPLY_CTX_COLOR
+    POP     BC
+
+    ; Mostrar indicador breve [F1: MAIN] o [F2: LIB 1] ... [F10: LIB 9]
+    LD      A, B
+    CALL    PRINT_CTX_BANNER
+
+    OR      A                   ; Carry = 0 (exito)
+    JR      @SEC_EXIT
+
+@SEC_NO_LIB:
+    SCF                         ; Carry = 1 (libreria inexistente, no cambia)
+
+@SEC_EXIT:
+    POP     BC
+    POP     DE
+    POP     IY
+    POP     IX
+    POP     HL
+    RET
+
+; -----------------------------------------------------------------------------
+; APPLY_CTX_SCREEN:
+; Lee MSXVER (002Dh) desde Main ROM via RDSLT (000Ch):
+;   - MSX1 (0):     VDU 22, 0 (MODE 0 -> SCREEN 0, 40 columnas)
+;   - MSX2+ (>= 1): VDU 22, 1 (MODE 1 -> SCREEN 0, 80 columnas)
+; -----------------------------------------------------------------------------
+APPLY_CTX_SCREEN:
+    LD      A, (CTX_EXPTBL)
+    LD      HL, CTX_MSXVER
+    CALL    CTX_RDSLT
+    EI                          ; RDSLT deja interrupciones deshabilitadas
+    OR      A
+    LD      B, 0                ; MSX1 -> MODE 0 (SCREEN 0, 40 cols)
+    JR      Z, @ACS_SET
+    LD      B, 1                ; MSX2/2+/TR -> MODE 1 (SCREEN 0, 80 cols)
+@ACS_SET:
+    LD      A, 22               ; VDU 22, mode
+    CALL    WRITE_VDU
+    LD      A, B
+    JP      WRITE_VDU
+
+; -----------------------------------------------------------------------------
+; APPLY_CTX_COLOR:
+; Aplica el par de colores legible de CTX_COLOR_TBL para el indice A (0..9)
+; escribiendo FORCLR/BAKCLR/BDRCLR y llamando a BIOS CHGCLR (0062h) via CALSLT.
+; -----------------------------------------------------------------------------
+APPLY_CTX_COLOR:
+    CP      10
+    JR      C, @ACC_OK
+    XOR     A
+@ACC_OK:
+    ADD     A, A                ; * 2 bytes por entrada
+    LD      E, A
+    LD      D, 0
+    LD      HL, CTX_COLOR_TBL
+    ADD     HL, DE
+    LD      A, (HL)
+    LD      (CTX_FORCLR), A
+    INC     HL
+    LD      A, (HL)
+    LD      (CTX_BAKCLR), A
+    LD      (CTX_BDRCLR), A
+    PUSH    IX
+    PUSH    IY
+    LD      A, (CTX_SCRMOD)
+    LD      IX, CTX_CHGCLR
+    LD      IY, (CTX_EXPTBL - 1)
+    CALL    CTX_CALSLT
+    POP     IY
+    POP     IX
+    RET
+
+; -----------------------------------------------------------------------------
+; PRINT_CTX_BANNER: Imprime "[F1: MAIN]" o "[F2: LIB 1]" .. "[F10: LIB 9]" + CRLF
+; Entrada: A = indice (0..9)
+; -----------------------------------------------------------------------------
+PRINT_CTX_BANNER:
+    PUSH    AF
+    LD      A, '['
+    CALL    OUTCHR
+    LD      A, 'F'
+    CALL    OUTCHR
+    POP     AF
+    PUSH    AF
+    CP      9
+    JR      NZ, @PCB_1DIG
+    LD      A, '1'
+    CALL    OUTCHR
+    LD      A, '0'
+    CALL    OUTCHR
+    JR      @PCB_MID
+@PCB_1DIG:
+    ADD     A, '1'
+    CALL    OUTCHR
+@PCB_MID:
+    POP     AF
+    OR      A
+    JR      NZ, @PCB_LIB
+    CALL    TELL
+    DEFM    ": MAIN]"
+    DEFB    0
+    JP      CRLF
+@PCB_LIB:
+    PUSH    AF
+    CALL    TELL
+    DEFM    ": LIB "
+    DEFB    0
+    POP     AF
+    ADD     A, '0'
+    CALL    OUTCHR
+    LD      A, ']'
+    CALL    OUTCHR
+    JP      CRLF

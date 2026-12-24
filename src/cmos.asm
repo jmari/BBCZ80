@@ -29,6 +29,7 @@
 	PUBLIC	OSCALL
 	PUBLIC	PAGEMODE
 	PUBLIC	PAGECNT
+	PUBLIC	RESTORE_FNKSTR
 ;
 	EXTERN	BYE
 	EXTERN	GETKEY
@@ -39,6 +40,8 @@
 	EXTERN	CRLF
 ;
 	EXTERN	ACCS
+	EXTERN	PAGE
+	EXTERN	CLEAR
 	EXTERN	FREE
 	EXTERN	HIMEM
 	EXTERN	CURLIN
@@ -48,6 +51,7 @@
 	EXTERN	KEY_TAB_END
 	EXTERN	BDOS0
 	EXTERN	START_OF_P2
+	EXTERN	SWITCH_EDIT_CONTEXT
 ;
 ; --- Modulo TCP/IP UNAPI (net.asm en Pagina 0) ---
 	EXTERN	NET_OPEN
@@ -203,8 +207,12 @@ OSSAVE_GO:
 	LD	C,DOS_CLOSE
 	CALL	DOS2_CALL
 	OR	A
-	RET	Z
-	JP	DOSERR
+	JP	NZ,DOSERR
+	LD	B,0			; Todas las unidades
+	LD	D,0			; Flush sin invalidar buffers
+	LD	C,DOS_FLUSH
+	CALL	DOS2_CALL
+	RET
 ;
 ; =============================================================================
 ; OSLOAD / STLOAD (*LOAD) - Cargar archivo en bloque directo desde MSX-DOS 2
@@ -294,6 +302,7 @@ OSLOAD_GO:
 	LD	A,H
 	OR	L
 	JR	Z,@OSL_DONE
+	LD	(TMP_EXT_LO),DE		; Guardar direccion destino por si falla _READ
 	LD	A,(TMP_HANDLE)
 	LD	B,A
 	LD	C,DOS_READ
@@ -301,7 +310,7 @@ OSLOAD_GO:
 	OR	A
 	JR	Z,@OSL_DONE
 	CP	ERR_EOF
-	JR	NZ,@OSL_ERR_0
+	JR	NZ,@OSL_ERR_READ
 @OSL_DONE:
 	LD	A,(TMP_HANDLE)
 	LD	B,A
@@ -326,8 +335,22 @@ OSLOAD_GO:
 @OSL_ERR:
 	POP	BC
 	POP	DE
+@OSL_ERR_READ:
+	PUSH	AF
+	; Si se estaba cargando un programa BASIC en (PAGE), limpiar memoria (NEW)
+	; para evitar que queden restos corruptos tras un fallo de lectura en disco
+	LD	HL,(TMP_EXT_LO)
+	LD	DE,(PAGE)
+	OR	A
+	SBC	HL,DE
+	JR	NZ,@OSL_ERR_0_P
+	EX	DE,HL			; HL = (PAGE)
+	LD	(HL),0			; Marcar fin de programa vacio
+	CALL	CLEAR			; Reiniciar LOMEM, FREE y variables dinamicas
+	JR	@OSL_ERR_0_P
 @OSL_ERR_0:
 	PUSH	AF
+@OSL_ERR_0_P:
 	LD	A,(TMP_HANDLE)
 	LD	B,A
 	LD	C,DOS_CLOSE
@@ -1525,6 +1548,9 @@ OSINIT:
 	LD	(HL),A
 	INC	HL
 	DJNZ	@INI_V
+	; Guardar y silenciar FNKSTR (F1..F10) para evitar inyeccion en KEYBUF
+	CALL	MUTE_FNKSTR
+	XOR	A
 	; Copiar argumento de linea de comandos (0080h) a ACCS preservando Z-flag
 	LD	DE,ACCS
 	LD	HL,DSKBUF
@@ -1575,9 +1601,9 @@ TEST:	LD	A,(NEWKEY+7)	; Comprobar tecla STOP de MSX (fila 7, bit 4 = 0)
 	OR	A
 	RET	Z
 	CP	'S' & 1FH	; PAUSE DISPLAY (CTRL+S)?
-	JR	Z,OSRDCH
+	JP	Z,OSRDCH
 	CP	ESC
-	JR	Z,ESCSET
+	JP	Z,ESCSET
 	LD	(INKEY),A
 	RET
 ;
@@ -1592,8 +1618,148 @@ PAUSE_STOP:
 ;  Outputs: A = character
 ; Destroys: A,F
 ;
-KEYGET:	LD	B,(IX-12)	;SCREEN WIDTH
+FNKSTR		EQU	0F87FH		; Tabla BIOS de 10 teclas de funcion (16 B c/u)
+PUTPNT		EQU	0F3F8H		; Puntero escritura buffer teclado BIOS
+GETPNT		EQU	0F3FAH		; Puntero lectura buffer teclado BIOS
+
+; MUTE_FNKSTR / RESTORE_FNKSTR: guarda y silencia primer byte de F1..F10 en BIOS
+MUTE_FNKSTR:
+	LD	HL,FNKSTR
+	LD	DE,OLD_FNKSTR
+	LD	B,10
+	LD	C,16
+@MF_LP:
+	LD	A,(HL)
+	LD	(DE),A
+	LD	(HL),0
+	INC	DE
+	LD	A,L
+	ADD	A,C
+	LD	L,A
+	JR	NC,@MF_NC
+	INC	H
+@MF_NC:
+	DJNZ	@MF_LP
+	RET
+
+RESTORE_FNKSTR:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	HL,FNKSTR
+	LD	DE,OLD_FNKSTR
+	LD	B,10
+	LD	C,16
+@RF_LP:
+	LD	A,(DE)
+	LD	(HL),A
+	INC	DE
+	LD	A,L
+	ADD	A,C
+	LD	L,A
+	JR	NC,@RF_NC
+	INC	H
+@RF_NC:
+	DJNZ	@RF_LP
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+
+; SCAN_FKEY: Escanea F1..F5 (+ SHIFT para F6..F10) directamente en NEWKEY+6/7
+; Salida: Carry=1 y A=0..9 si hay tecla F pulsada; Carry=0 si ninguna
+SCAN_FKEY:
+	LD	A,(NEWKEY+6)
+	LD	C,A			; C = fila 6 (bit0=SHIFT, bit5=F1, bit6=F2, bit7=F3)
+	BIT	5,A
+	LD	A,0
+	JR	Z,@SF_HIT
+	BIT	6,C
+	LD	A,1
+	JR	Z,@SF_HIT
+	BIT	7,C
+	LD	A,2
+	JR	Z,@SF_HIT
+	LD	A,(NEWKEY+7)		; Fila 7 (bit0=F4, bit1=F5)
+	BIT	0,A
+	LD	A,3
+	JR	Z,@SF_HIT
+	LD	A,(NEWKEY+7)
+	BIT	1,A
+	LD	A,4
+	JR	Z,@SF_HIT
+	OR	A			; Carry = 0 (ninguna tecla F)
+	RET
+@SF_HIT:
+	BIT	0,C			; SHIFT pulsado -> F6..F10 (+5)
+	JR	NZ,@SF_OK
+	ADD	A,5
+@SF_OK:
+	SCF				; Carry = 1
+	RET
+
+; WAIT_FKEY_REL: Espera a que se suelten todas las teclas F1..F5 (antirebote)
+WAIT_FKEY_REL:
+	LD	A,(NEWKEY+6)
+	AND	0E0H			; Bits 5, 6, 7 = F1, F2, F3
+	CP	0E0H
+	JR	NZ,WAIT_FKEY_REL
+	LD	A,(NEWKEY+7)
+	AND	03H			; Bits 0, 1 = F4, F5
+	CP	03H
+	JR	NZ,WAIT_FKEY_REL
+	RET
+
+KEYGET:	; Comprobar si estamos en modo edicion (CURLIN=0, AUTONO=0, sin *EXEC)
+	LD	A,(FLAGS)
+	RRA
+	JR	C,@KG_NORM		; *EXEC activo -> lectura normal
+	LD	A,(CURLIN)
+	LD	B,A
+	LD	A,(CURLIN+1)
+	OR	B
+	JR	NZ,@KG_NORM		; Programa en ejecucion (INPUT) -> lectura normal
+	LD	A,(AUTONO)
+	LD	B,A
+	LD	A,(AUTONO+1)
+	OR	B
+	JR	NZ,@KG_NORM		; Modo AUTO activo -> lectura normal
+
+@KG_EDIT_LP:
+	CALL	SCAN_FKEY
+	JR	NC,@KG_POLL_KEY
+	; Tecla de funcion F1..F10 detectada en modo edicion (A = 0..9)
+	PUSH	AF
+	CALL	WAIT_FKEY_REL
+	DI
+	LD	DE,(GETPNT)		; Vaciar buffer teclado BIOS por seguridad
+	LD	(PUTPNT),DE
+	EI
+	POP	AF
+	CALL	SWITCH_EDIT_CONTEXT
+	JR	C,@KG_EDIT_LP		; No existe libreria N -> ignorar sin perder linea
+	; Contexto cambiado: salir limpiamente de OSLINE con linea vacia a CLOOP
+	POP	DE			; Descartar retorno a OSWAIT/LIMIT
+	LD	L,0			; HL = ACCS (inicio buffer OSLINE)
+	LD	(HL),CR
+	XOR	A
+	RET				; Retorna directo desde OSLINE a CLOOP
+
+@KG_POLL_KEY:
+	PUSH	HL
+	LD	HL,0
+	CALL	OSKEY
+	POP	HL
+	JR	NC,@KG_EDIT_LP
+	LD	B,(IX-12)		; SCREEN WIDTH
+	JR	@KG_CHK224
+
+@KG_NORM:
+	LD	B,(IX-12)		; SCREEN WIDTH
 	CALL	OSRDCH
+@KG_CHK224:
 	CP	224
 	RET	NZ
 	CALL	OSRDCH
@@ -2279,4 +2445,5 @@ PATHBUF2:	DEFS	66		; Ruta ASCIIZ secundaria (*REN)
 ERRMSG:		DEFS	66		; Mensaje de error nativo (_EXPLAIN 66h)
 FIBBUF:		DEFS	64		; File Information Block para _FFIRST/_FNEXT
 ;
+OLD_FNKSTR:	DEFS	10		; Primer byte original de FNKSTR[0..9]
 FIN:		DEFS	0

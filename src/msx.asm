@@ -28,6 +28,7 @@ VDU_DEVICE_ID EQU 150
 	EXTERN	WIDTH
 	EXTERN	PAGEMODE
 	EXTERN	PAGECNT
+	EXTERN	RESTORE_FNKSTR
 ;
     EXTERN  FPP       ;for Math subrutines operation
 
@@ -347,6 +348,7 @@ RESTORE_BBC_AUDIO_IRQ:
                 PUSH    BC
                 PUSH    DE
                 PUSH    HL
+                CALL    RESTORE_FNKSTR
 
                 LD      A, (TTX_ACTIVE)
                 OR      A
