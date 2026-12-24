@@ -1,0 +1,4264 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MSX2 Tile, Map &amp; Metasprite Studio v2.0 (GRX.LIB + AGX.LIB)</title>
+  <style>
+/* MSX2 Tile, Map & Sprite Studio (GRX.LIB v2.6 + AGX.LIB v1.62) */
+:root {
+  --bg: #0d1117;
+  --panel: #151b25;
+  --panel-alt: #1d2534;
+  --border: #2a364a;
+  --text: #e6edf7;
+  --muted: #8b9db8;
+  --accent: #4aa3ff;
+  --accent-hi: #73bdff;
+  --tile: #4fd1c5;
+  --map: #68d391;
+  --spr: #b794f4;
+  --ok: #38c172;
+  --warn: #f6ad55;
+  --danger: #e55353;
+  --mono: "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  overflow: hidden;
+}
+
+/* Header */
+.topbar {
+  height: 44px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  gap: 8px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.brand .badge {
+  background: #233452;
+  color: var(--accent-hi);
+  border: 1px solid #35588c;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: var(--mono);
+}
+
+.topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+button, select, input[type="number"], input[type="text"], textarea {
+  background: var(--panel-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 7px;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+button {
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+  white-space: nowrap;
+}
+button:hover { background: #263144; border-color: #415270; }
+button.primary { background: #20528a; border-color: #3676bd; color: #fff; }
+button.primary:hover { background: #2763a6; }
+button.play-btn { background: #1c5c3a; border-color: #2d8a57; color: #fff; }
+button.play-btn:hover { background: #237349; }
+button.danger { background: #4a2025; border-color: #7c323a; color: #ffd5d5; }
+button.danger:hover { background: #642830; }
+button.active {
+  background: #244b7a;
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(74, 163, 255, 0.35);
+}
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Main 3-column workspace */
+.workspace {
+  height: calc(100vh - 44px - 26px);
+  display: grid;
+  grid-template-columns: 288px 1fr 390px;
+  overflow: hidden;
+}
+
+.sidebar-left, .sidebar-right {
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.sidebar-left { border-right: 1px solid var(--border); }
+.sidebar-right { border-left: 1px solid var(--border); overflow: hidden; }
+
+.section {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 10px;
+}
+.section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  margin: 0 0 6px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.sub-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.sub-row label {
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Tool grid */
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px;
+  font-size: 11px;
+  gap: 3px;
+}
+.tool-btn .k {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  background: #10151f;
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+.tool-btn.active .k { color: #cce6ff; background: #193659; }
+
+.xform-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  margin-top: 6px;
+}
+.xform-grid button { padding: 3px 4px; font-size: 11px; }
+
+/* Palette */
+.fg-bg-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.color-chip-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+}
+.chip-lg {
+  width: 24px;
+  height: 18px;
+  border-radius: 3px;
+  border: 1px solid #fff6;
+  display: inline-block;
+}
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+}
+.swatch {
+  height: 23px;
+  border-radius: 3px;
+  border: 2px solid #0008;
+  cursor: pointer;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #000, 0 0 2px #000;
+  color: #fff;
+  user-select: none;
+}
+.swatch.sel-fg { border-color: #fff; box-shadow: 0 0 0 1px var(--accent); }
+.swatch.sel-bg::after {
+  content: "B";
+  position: absolute;
+  bottom: 0;
+  right: 1px;
+  font-size: 8px;
+  color: var(--warn);
+}
+.swatch.modified::before {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent-hi);
+}
+.rgb-sliders {
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: 16px 1fr 20px;
+  gap: 3px 6px;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.rgb-sliders input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
+
+/* Tileset / Sprite bank thumbnail grids */
+.bank-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+  max-height: 224px;
+  overflow-y: auto;
+  padding: 2px;
+  background: #0a0e15;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.bank-grid.spr-grid {
+  grid-template-columns: repeat(4, 1fr);
+  max-height: 230px;
+}
+.tile-thumb {
+  position: relative;
+  aspect-ratio: 1;
+  background: #000;
+  border: 2px solid #243045;
+  border-radius: 3px;
+  cursor: pointer;
+  overflow: hidden;
+}
+.tile-thumb:hover { border-color: #536b92; }
+.tile-thumb.selected { border-color: var(--accent-hi); box-shadow: 0 0 0 1px var(--accent); }
+.tile-thumb.solid::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 2px #000;
+}
+.tile-thumb canvas {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  display: block;
+}
+.tile-thumb .tid {
+  position: absolute;
+  bottom: 0;
+  left: 1px;
+  font-family: var(--mono);
+  font-size: 8px;
+  color: #fff;
+  text-shadow: 0 1px 2px #000, 0 0 2px #000;
+  pointer-events: none;
+}
+
+/* Center Stage */
+.center-stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #090c12;
+}
+.stage-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #131924;
+  border-bottom: 1px solid var(--border);
+  padding: 0 8px;
+  gap: 8px;
+}
+.stage-tab-group { display: flex; }
+.stage-tab-btn {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 8px 12px;
+  background: transparent;
+  font-weight: 600;
+  color: var(--muted);
+}
+.stage-tab-btn.active { color: #fff; border-bottom-color: var(--accent); }
+
+.stage-pane {
+  display: none;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+}
+.stage-pane.active { display: flex; }
+
+.stage-subbar {
+  background: #111620;
+  border-bottom: 1px solid var(--border);
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.editor-scroll {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  gap: 18px;
+  background-image: radial-gradient(#1a2233 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.pixel-stage {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.canvas-frame {
+  position: relative;
+  background: #000;
+  border: 1px solid #3c4f70;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7);
+  line-height: 0;
+}
+.pixel-canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  cursor: crosshair;
+  display: block;
+}
+
+/* Row attribute strip (for 1bpp Tile FG/BG per row and MSX2 Sprite SCT color + CC/EC/IC per row) */
+.row-attr-panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 170px;
+}
+.row-attr-hdr {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+.row-attr-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  height: 20px;
+}
+.row-attr-item .rn { width: 18px; color: var(--muted); }
+.mini-sw {
+  width: 22px;
+  height: 16px;
+  border-radius: 2px;
+  border: 1px solid #fff5;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+}
+.flag-pill {
+  padding: 1px 4px;
+  font-size: 9px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: #10151f;
+  color: var(--muted);
+  cursor: pointer;
+}
+.flag-pill.on { background: #3b2d63; border-color: var(--spr); color: #fff; }
+
+/* Preview card (Tile tiling 3x3 or Sprite animation) */
+.preview-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.preview-card canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  background: #000;
+  border: 1px solid #354764;
+}
+
+/* Right Sidebar: Stats & Exporter */
+.stats-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: #111620;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.stat-chip {
+  background: #182030;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 3px 4px;
+  text-align: center;
+  color: var(--muted);
+}
+.stat-chip strong { color: var(--ok); }
+.stat-chip.warn strong { color: var(--warn); }
+.stat-chip.over { border-color: var(--danger); background: #36181c; }
+.stat-chip.over strong { color: #ff8a8a; }
+
+.code-controls {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.code-area {
+  flex: 1;
+  width: 100%;
+  background: #090d14;
+  color: #b7e4c7;
+  border: none;
+  padding: 9px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.44;
+  resize: none;
+  outline: none;
+  white-space: pre;
+  overflow: auto;
+}
+.code-footer {
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+  background: #121721;
+}
+.stat-pill { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+
+/* Statusbar */
+.statusbar {
+  height: 26px;
+  background: #111620;
+  border-top: 1px solid var(--border);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.statusbar strong { color: var(--text); }
+.hint-text { color: var(--accent-hi); }
+
+/* ===== v2.0 Metasprite (Multi-Plane) Studio Additions ===== */
+.bank-grid.mspr-grid {
+  grid-template-columns: repeat(3, 1fr);
+  max-height: 175px;
+}
+.mspr-thumb {
+  position: relative;
+  height: 54px;
+  background: #000;
+  border: 2px solid #243045;
+  border-radius: 3px;
+  cursor: pointer;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mspr-thumb:hover { border-color: #536b92; }
+.mspr-thumb.selected { border-color: #ff9966; box-shadow: 0 0 0 1px #ff7b3b; }
+.mspr-thumb canvas {
+  max-width: 100%;
+  max-height: 100%;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  display: block;
+}
+.mspr-thumb .mtag {
+  position: absolute;
+  bottom: 1px;
+  left: 2px;
+  font-family: var(--mono);
+  font-size: 8px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.72);
+  padding: 0 2px;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.mspr-thumb .ptag {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  font-family: var(--mono);
+  font-size: 8px;
+  color: #7ee2b8;
+  background: rgba(0, 0, 0, 0.72);
+  padding: 0 2px;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.mspr-thumb .ptag.warn { color: var(--warn); }
+.mspr-thumb .ptag.over { color: #ff8a8a; }
+
+.mspr-workspace {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.mspr-canvas-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+#msprScanCanvas {
+  image-rendering: pixelated;
+  background: #0c1018;
+  border: 1px solid #2c3c58;
+  display: block;
+}
+.mspr-side-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 215px;
+  max-width: 235px;
+}
+.hw-metrics-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.hw-metric {
+  background: #101622;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 4px 5px;
+  color: var(--muted);
+}
+.hw-metric strong { color: var(--ok); display: block; font-size: 11px; }
+.hw-metric.warn { border-color: #7d5922; background: #261e11; }
+.hw-metric.warn strong { color: var(--warn); }
+.hw-metric.over { border-color: var(--danger); background: #33161a; }
+.hw-metric.over strong { color: #ff8a8a; }
+
+.mspr-plane-list {
+  width: 100%;
+  max-height: 132px;
+  overflow-y: auto;
+  background: #0a0e15;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 3px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mspr-plane-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 2px 4px;
+  background: #141c2a;
+  border-radius: 2px;
+  color: var(--text);
+}
+.mspr-plane-row .cc-b {
+  color: var(--spr);
+  font-weight: 700;
+}
+.dpad-mini {
+  display: grid;
+  grid-template-columns: repeat(3, 26px);
+  gap: 2px;
+  justify-content: center;
+}
+.dpad-mini button {
+  padding: 2px 0;
+  font-size: 11px;
+  text-align: center;
+}
+
+</style>
+</head>
+<body>
+
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <span>MSX2 Tile &amp; Metasprite Studio</span>
+      <span class="badge">v2.0 · GRX.LIB v2.6 · AGX.LIB v1.62 · 32 PLANOS</span>
+    </div>
+
+    <div class="topbar-group">
+      <button id="btnUndo" title="Deshacer (Ctrl+Z)">↶ Deshacer</button>
+      <button id="btnRedo" title="Rehacer (Ctrl+Y)">↷ Rehacer</button>
+      <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;">
+        <input id="chkGrid" type="checkbox" checked /> Rejilla
+      </label>
+    </div>
+
+    <div class="topbar-group">
+      <button id="btnDemo" title="Cargar proyecto demo (16 tiles + mapa + 4 sprites + 3 metasprites jefe)">Demo + Jefes</button>
+      <button id="btnNew" class="danger" title="Crear proyecto vacio">Nuevo</button>
+      <button id="btnSaveJson" title="Guardar proyecto editable (.json)">Guardar JSON</button>
+      <label style="cursor:pointer;" title="Abrir proyecto .json (compatible v1.0 y v2.0)">
+        <span style="display:inline-block;background:var(--panel-alt);border:1px solid var(--border);border-radius:4px;padding:4px 7px;font-size:12px;">Abrir JSON</span>
+        <input id="projFile" type="file" accept=".json" style="display:none;" />
+      </label>
+    </div>
+  </header>
+
+  <!-- MAIN 3-COLUMN WORKSPACE -->
+  <main class="workspace">
+
+    <!-- LEFT SIDEBAR: TOOLS + PALETTE + TILE BANK + SPRITE BANK + METASPRITE BANK -->
+    <aside class="sidebar-left">
+
+      <div class="section">
+        <div class="section-title"><span>Herramientas y Transformaciones</span></div>
+        <div id="toolGrid" class="tool-grid"></div>
+        <div class="xform-grid">
+          <button id="btnFlipH" title="Espejo horizontal">⇄ H</button>
+          <button id="btnFlipV" title="Espejo vertical">⇅ V</button>
+          <button id="btnRot90" title="Rotar 90 grados">↻ 90°</button>
+          <button id="btnClearCur" class="danger" title="Limpiar tile, sprite o metasprite actual">Limpiar</button>
+          <button id="btnShL" title="Desplazar 1px izquierda (circular)">←</button>
+          <button id="btnShR" title="Desplazar 1px derecha (circular)">→</button>
+          <button id="btnShU" title="Desplazar 1px arriba (circular)">↑</button>
+          <button id="btnShD" title="Desplazar 1px abajo (circular)">↓</button>
+        </div>
+      </div>
+
+      <!-- PALETTE V9938 -->
+      <div class="section">
+        <div class="section-title">
+          <span>Paleta V9938 (0..7)</span>
+          <button id="btnResetPal" title="Paleta MSX2 estandar">Reset</button>
+        </div>
+        <div class="fg-bg-bar">
+          <div class="color-chip-box"><span id="fgChip" class="chip-lg"></span><span id="fgLbl">FG:15</span></div>
+          <div class="color-chip-box"><span id="bgChip" class="chip-lg"></span><span id="bgLbl">BG:1</span></div>
+        </div>
+        <div class="sub-row" style="margin-top:0;margin-bottom:5px;">
+          <select id="palPresetSel" style="width:100%;"></select>
+        </div>
+        <div id="paletteGrid" class="palette-grid"></div>
+        <div id="palEditLbl" style="margin-top:5px;font-family:var(--mono);font-size:10px;color:var(--accent-hi);">Color 15</div>
+        <div class="rgb-sliders">
+          <span>R</span><input id="palR" type="range" min="0" max="7" value="7" /><span id="palRVal">7</span>
+          <span>G</span><input id="palG" type="range" min="0" max="7" value="7" /><span id="palGVal">7</span>
+          <span>B</span><input id="palB" type="range" min="0" max="7" value="7" /><span id="palBVal">7</span>
+        </div>
+      </div>
+
+      <!-- METASPRITE BANK (MULTI-PLANE) -->
+      <div class="section">
+        <div class="section-title">
+          <span style="color:#ff9966;">Metasprites (<span id="msprBankCount">3</span>)</span>
+          <div class="topbar-group">
+            <button id="btnAddMspr" class="primary" title="Nuevo metasprite multi-plano">+</button>
+            <button id="btnDupMspr" title="Duplicar metasprite (nuevo frame)">Dup</button>
+            <button id="btnDelMspr" class="danger" title="Eliminar metasprite">✕</button>
+          </div>
+        </div>
+        <div id="msprBankGrid" class="bank-grid mspr-grid"></div>
+      </div>
+
+      <!-- SPRITE BANK (1x1) -->
+      <div class="section">
+        <div class="section-title">
+          <span>Sprites 1×1 (<span id="sprBankCount">4</span>/32)</span>
+          <div class="topbar-group">
+            <select id="sprSizeSel" style="padding:2px 4px;font-size:11px;" title="Tamano base de hardware (aplica a Sprites 1x1 y Metasprites)">
+              <option value="8">8×8</option>
+              <option value="16" selected>16×16</option>
+            </select>
+            <button id="btnAddSpr" class="primary" title="Nuevo sprite 1x1">+</button>
+            <button id="btnDupSpr" title="Duplicar sprite 1x1">Dup</button>
+            <button id="btnDelSpr" class="danger" title="Eliminar sprite 1x1">✕</button>
+          </div>
+        </div>
+        <div id="spriteBankGrid" class="bank-grid spr-grid"></div>
+      </div>
+
+      <!-- TILESET BANK -->
+      <div class="section">
+        <div class="section-title">
+          <span>Banco Tiles (<span id="tileBankCount">16</span>)</span>
+          <div class="topbar-group">
+            <button id="btnAddTile" class="primary" title="Nuevo tile">+</button>
+            <button id="btnDupTile" title="Duplicar tile">Dup</button>
+            <button id="btnDelTile" class="danger" title="Eliminar tile">✕</button>
+          </div>
+        </div>
+        <div class="sub-row" style="margin-top:0;margin-bottom:5px;">
+          <select id="tileModeSel" title="Modo de color de tiles">
+            <option value="4bpp" selected>4bpp (SC5/7)</option>
+            <option value="1bpp">1bpp (SC4/5)</option>
+          </select>
+          <select id="tileSizeSel" title="Tamano del tile">
+            <option value="8" selected>8×8</option>
+            <option value="16">16×16</option>
+          </select>
+          <label title="AGX.LIB solid_thr: tiles >= umbral son solidos">Sol&ge;<input id="solidThrInp" type="number" min="0" max="255" value="8" style="width:46px;" /></label>
+        </div>
+        <div id="tileBankGrid" class="bank-grid"></div>
+      </div>
+
+    </aside>
+
+    <!-- CENTER STAGE: TILES / TILEMAP / SPRITES 1x1 / METASPRITES MULTI-PLANO -->
+    <section class="center-stage">
+      <div class="stage-tabs">
+        <div class="stage-tab-group">
+          <button class="stage-tab-btn" data-stage="stageTiles">1. Tiles</button>
+          <button class="stage-tab-btn" data-stage="stageMap">2. Mapa AGX</button>
+          <button class="stage-tab-btn" data-stage="stageSprites">3. Sprites 1×1</button>
+          <button class="stage-tab-btn active" data-stage="stageMetasprites" style="color:#ffb38a;">4. Metasprites (Multi-Plano)</button>
+        </div>
+        <span style="font-size:11px;color:var(--muted);">Izq: pintar · Der: borrar/gotas</span>
+      </div>
+
+      <!-- PANE 1: TILE EDITOR -->
+      <div id="stageTiles" class="stage-pane">
+        <div class="stage-subbar">
+          <span id="tileInfoLbl" style="font-family:var(--mono);font-size:11.5px;color:var(--tile);">Tile #8 (8x8 4bpp)</span>
+          <span style="font-size:11px;color:var(--muted);">Los tiles con punto naranja (&ge; solid_thr) bloquean colisiones en AGX.LIB</span>
+        </div>
+        <div class="editor-scroll">
+          <div class="pixel-stage">
+            <div class="canvas-frame">
+              <canvas id="tileCanvas" class="pixel-canvas" width="288" height="288"></canvas>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div class="preview-card">
+                <div style="font-size:10.5px;color:var(--muted);font-family:var(--mono);">Mosaico 3×3 (Seamless)</div>
+                <canvas id="tileRepeatCanvas" width="72" height="72"></canvas>
+              </div>
+              <div id="tile1bppPanel" class="row-attr-panel" style="display:none;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 2: TILEMAP EDITOR -->
+      <div id="stageMap" class="stage-pane">
+        <div class="stage-subbar">
+          <div class="topbar-group">
+            <label style="font-size:11px;color:var(--muted);">Tamano mapa:
+              <select id="mapDimSel">
+                <option value="32x24">32×24 (768 B · SC4)</option>
+                <option value="32x32">32×32 (1.024 B)</option>
+                <option value="64x32" selected>64×32 (2.048 B)</option>
+                <option value="64x48">64×48 (3.072 B)</option>
+                <option value="64x64">64×64 (4.096 B)</option>
+                <option value="128x32">128×32 (4.096 B)</option>
+                <option value="128x64">128×64 (8.192 B · MAX AGX)</option>
+              </select>
+            </label>
+            <label style="font-size:11px;color:var(--muted);">Zoom:
+              <select id="mapZoomSel">
+                <option value="1">1×</option>
+                <option value="2" selected>2×</option>
+                <option value="3">3×</option>
+                <option value="4">4×</option>
+              </select>
+            </label>
+          </div>
+          <div class="topbar-group">
+            <label style="font-size:11px;color:var(--muted);"><input id="chkSolid" type="checkbox" /> Ver solidos</label>
+            <label style="font-size:11px;color:var(--muted);"><input id="chkCam" type="checkbox" checked /> Camara MSX2</label>
+            <button id="btnFillMap" title="Rellenar todo el mapa con el tile seleccionado">Rellenar Mapa</button>
+          </div>
+        </div>
+        <div class="editor-scroll" style="align-items:flex-start;justify-content:flex-start;">
+          <div class="canvas-frame">
+            <canvas id="mapCanvas" class="pixel-canvas"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 3: SPRITE 1x1 EDITOR -->
+      <div id="stageSprites" class="stage-pane">
+        <div class="stage-subbar">
+          <div class="topbar-group">
+            <input id="sprNameInp" type="text" style="width:125px;" placeholder="Nombre sprite" />
+            <label style="font-size:11px;color:var(--muted);">Capa OR:
+              <select id="sprOverlaySel"></select>
+            </label>
+            <label style="font-size:11px;color:var(--muted);"><input id="chkShowOv" type="checkbox" checked /> Ver capa</label>
+            <label style="font-size:11px;color:var(--muted);"><input id="chkOnion" type="checkbox" /> Cebolla</label>
+          </div>
+          <div class="topbar-group">
+            <button id="btnSprAllColor" title="Pintar todas las filas SCT con color FG">Todas FG</button>
+            <button id="btnSprAllCC" title="Activar/desactivar bit CC (+64) en todas las filas">Toggle CC</button>
+          </div>
+        </div>
+        <div class="editor-scroll">
+          <div class="pixel-stage">
+            <div class="canvas-frame">
+              <canvas id="spriteCanvas" class="pixel-canvas" width="352" height="352"></canvas>
+            </div>
+
+            <div id="sprRowColors" class="row-attr-panel"></div>
+
+            <div class="preview-card" style="min-width:140px;">
+              <div style="font-size:10.5px;color:var(--spr);font-family:var(--mono);">Animacion Sprite</div>
+              <canvas id="sprAnimCanvas" width="64" height="64"></canvas>
+              <div class="sub-row" style="margin-top:0;justify-content:center;">
+                <label>De:<input id="animStartInp" type="number" min="0" max="31" value="0" style="width:40px;" /></label>
+                <label>A:<input id="animEndInp" type="number" min="0" max="31" value="1" style="width:40px;" /></label>
+              </div>
+              <div class="sub-row" style="margin-top:0;justify-content:center;">
+                <label>FPS:<input id="animFpsInp" type="number" min="1" max="30" value="6" style="width:44px;" /></label>
+                <button id="btnAnimPlay" class="play-btn">▶ Animar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 4 (NEW v2.0): MULTI-PLANE METASPRITE EDITOR (UP TO 32 PLANES) -->
+      <div id="stageMetasprites" class="stage-pane active">
+        <div class="stage-subbar">
+          <div class="topbar-group">
+            <input id="msprNameInp" type="text" style="width:128px;" placeholder="Nombre metasprite" />
+            <label style="font-size:11px;color:var(--muted);">Rejilla:
+              <select id="msprColsSel" title="Columnas de sprites (1..8)">
+                <option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option>
+                <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+              </select>×<select id="msprRowsSel" title="Filas de sprites (1..8)">
+                <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
+                <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+              </select>
+            </label>
+            <select id="msprPresetSel" title="Presets rapidos de dimensiones">
+              <option value="">Presets...</option>
+              <option value="2x2">2×2 (32×32)</option>
+              <option value="3x2">3×2 (48×32)</option>
+              <option value="4x2">4×2 (64×32)</option>
+              <option value="3x3">3×3 (48×48)</option>
+              <option value="4x3">4×3 (64×48)</option>
+              <option value="4x4">4×4 (64×64)</option>
+              <option value="6x4">6×4 (96×64)</option>
+              <option value="8x4">8×4 (128×64 · 32p)</option>
+              <option value="4x8">4×8 (64×128 · 32p)</option>
+              <option value="8x8">8×8 (128×128 silueta)</option>
+            </select>
+            <select id="msprMagSel" title="Zoom hardware V9938 (MAG=1 duplica tamano fisico)">
+              <option value="1" selected>MAG 1×</option>
+              <option value="2">MAG 2× (Zoom HW)</option>
+            </select>
+            <select id="msprLayersSel" title="Capas de color maximas por celda hardware">
+              <option value="1">1 capa/celda</option>
+              <option value="2" selected>2 capas/celda</option>
+              <option value="3">3 capas/celda</option>
+            </select>
+            <label style="font-size:11px;color:var(--spr);" title="Activar mezcla OR hardware (CC=1): 3 colores en 2 planos / hasta 7 en 3 planos">
+              <input id="chkMsprCC" type="checkbox" checked /> CC=1 OR
+            </label>
+          </div>
+        </div>
+
+        <div class="stage-subbar" style="background:#0e131d;">
+          <div class="topbar-group">
+            <label style="font-size:11px;color:var(--ok);" title="Ver exactamente los pixeles compilados que dibujara el V9938 (con CC=1)">
+              <input id="chkMsprHwView" type="checkbox" checked /> Vista V9938
+            </label>
+            <label style="font-size:11px;color:var(--muted);"><input id="chkMsprPlaneGrid" type="checkbox" checked /> Ver celdas/planos</label>
+            <label style="font-size:11px;color:var(--muted);"><input id="chkMsprAnchor" type="checkbox" checked /> Ancla</label>
+            <label style="font-size:11px;color:var(--muted);"><input id="chkMsprOnion" type="checkbox" /> Cebolla</label>
+            <label style="font-size:11px;color:var(--muted);">Zoom:
+              <select id="msprZoomSel">
+                <option value="0" selected>Auto</option>
+                <option value="4">4×</option>
+                <option value="6">6×</option>
+                <option value="8">8×</option>
+                <option value="10">10×</option>
+              </select>
+            </label>
+          </div>
+          <div class="topbar-group">
+            <button id="btnMsprPickAnchor" title="Haz clic en el lienzo para colocar el punto de ancla (dx=0, dy=0)">⌖ Fijar Ancla</button>
+            <button id="btnMsprCenterAnchor" title="Centrar ancla en el centro geometrico">Centrar Ancla</button>
+          </div>
+        </div>
+
+        <div class="editor-scroll" style="align-items:flex-start;justify-content:center;">
+          <div class="mspr-workspace">
+
+            <!-- Unified multi-plane pixel canvas + 8-sprites/scanline heatbar -->
+            <div class="mspr-canvas-wrap">
+              <div class="canvas-frame">
+                <canvas id="msprCanvas" class="pixel-canvas" width="384" height="256"></canvas>
+              </div>
+              <canvas id="msprScanCanvas" width="18" height="256" title="Planos activos por scanline (Verde <=6, Naranja 7-8, Rojo >8 parpadeo V9938)"></canvas>
+            </div>
+
+            <!-- Right metrics, compiled plane list & live MSX2 movement tester -->
+            <div class="mspr-side-col">
+              <div class="preview-card" style="width:100%;align-items:stretch;">
+                <div style="font-size:10.5px;color:#ff9966;font-family:var(--mono);display:flex;justify-content:space-between;">
+                  <span>Compilador V9938</span>
+                  <span id="msprDimLbl">48×32 px</span>
+                </div>
+                <div class="hw-metrics-grid">
+                  <div id="mMetPlanes" class="hw-metric">Planos HW<strong>0 / 32</strong></div>
+                  <div id="mMetScan" class="hw-metric">Max/Scanline<strong>0 / 8</strong></div>
+                  <div id="mMetPats" class="hw-metric">Patrones SPT<strong>0 / 63</strong></div>
+                  <div id="mMetApprox" class="hw-metric">Fidelidad<strong>Exacta</strong></div>
+                </div>
+                <div id="msprPlaneList" class="mspr-plane-list"></div>
+              </div>
+
+              <!-- Live MSX2 256x212 Rigid Movement & Animation Testbench -->
+              <div class="preview-card" style="width:100%;">
+                <div style="width:100%;font-size:10.5px;color:var(--ok);font-family:var(--mono);display:flex;justify-content:space-between;">
+                  <span>Prueba MSX2 (256×212)</span>
+                  <span id="msprPosLbl">(128,100)</span>
+                </div>
+                <canvas id="msprStageCanvas" width="256" height="212" style="width:205px;height:170px;cursor:move;" title="Arrastra para mover todos los planos juntos"></canvas>
+                <div class="sub-row" style="margin-top:0;justify-content:center;width:100%;">
+                  <div class="dpad-mini">
+                    <span></span><button id="btnMsprUp" title="Mover arriba">▲</button><span></span>
+                    <button id="btnMsprLeft" title="Mover izq">◀</button><button id="btnMsprCenter" title="Centrar">●</button><button id="btnMsprRight" title="Mover der">▶</button>
+                    <span></span><button id="btnMsprDown" title="Mover abajo">▼</button><span></span>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:3px;align-items:center;">
+                    <div class="sub-row" style="margin-top:0;">
+                      <label>De:<input id="msprAnimStart" type="number" min="0" max="31" value="0" style="width:36px;" /></label>
+                      <label>A:<input id="msprAnimEnd" type="number" min="0" max="31" value="1" style="width:36px;" /></label>
+                    </div>
+                    <div class="sub-row" style="margin-top:0;">
+                      <label>FPS:<input id="msprAnimFps" type="number" min="1" max="30" value="5" style="width:38px;" /></label>
+                      <button id="btnMsprAnim" class="play-btn">▶ Animar</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- RIGHT SIDEBAR: STATS + BBC BASIC / BINARY EXPORTER -->
+    <aside class="sidebar-right">
+      <div class="section" style="padding:7px 10px;">
+        <div class="section-title" style="margin-bottom:0;">
+          <span>Exportador BBC BASIC + Binarios MSX2</span>
+        </div>
+      </div>
+
+      <div class="stats-bar">
+        <div id="statTiles" class="stat-chip">Tiles: <strong>16</strong></div>
+        <div id="statMap" class="stat-chip">Map: <strong>2048</strong>/8K</div>
+        <div id="statSpr" class="stat-chip">Mspr: <strong>3</strong></div>
+        <div id="statAtlas" class="stat-chip">Pats: <strong>0</strong>/63</div>
+      </div>
+
+      <div class="code-controls">
+        <div class="sub-row" style="margin-top:0;">
+          <label style="flex:1;">Salida BASIC:
+            <select id="expTarget" style="flex:1;">
+              <option value="metasprites_agx" selected>Metasprites AGX.LIB (Multi-Plano + Mover)</option>
+              <option value="metasprites_grx">Metasprites GRX.LIB (VDU 23 + Mover)</option>
+              <option value="agx_demo">Demo Completo AGX.LIB (Scroll + Tiles + Spr)</option>
+              <option value="tiles_basic">Solo Tileset (VDU 23 / Loader Atlas)</option>
+              <option value="map_basic">Solo Tilemap (AGX MAP_WRITE DATA)</option>
+              <option value="sprites_grx">Sprites 1×1 GRX.LIB (VDU 23,27..29)</option>
+              <option value="sprites_agx">Sprites 1×1 AGX.LIB (Shadow SAT/SCT)</option>
+            </select>
+          </label>
+        </div>
+        <div class="sub-row" style="margin-top:0;">
+          <label>Linea:<input id="expStartLine" type="number" value="10" style="width:50px;" /></label>
+          <label>Paso:<input id="expStep" type="number" value="10" style="width:42px;" /></label>
+          <label><input id="expIncPal" type="checkbox" checked /> Paleta</label>
+          <label><input id="expEmbedMap" type="checkbox" /> Mapa DATA</label>
+        </div>
+        <div class="sub-row" style="margin-top:0;">
+          <label>Atlas:<input id="expAtlasFile" type="text" value="ATLAS.ATL" style="width:86px;" /></label>
+          <label>Mapa:<input id="expMapFile" type="text" value="NIVEL1.MAP" style="width:86px;" /></label>
+        </div>
+      </div>
+
+      <textarea id="codeArea" class="code-area" spellcheck="false" readonly></textarea>
+
+      <div class="code-footer">
+        <span id="codeStats" class="stat-pill">0 lineas</span>
+        <div class="topbar-group">
+          <button id="btnCopyCode" class="primary">Copiar</button>
+          <button id="btnDlTxt" title="Descargar codigo BBC BASIC (.TXT)">.TXT</button>
+        </div>
+        <div class="topbar-group" style="width:100%;justify-content:space-between;margin-top:2px;">
+          <button id="btnDlMsp" class="play-btn" title="Paquete binario de Metasprites (.MSP: descriptores + SPT + SCT)">.MSP</button>
+          <button id="btnDlSpt" title="Patrones binarios de sprites o metasprites (.SPT)">.SPT</button>
+          <button id="btnDlSct" title="Tablas de color SCT binarias (.SCT)">.SCT</button>
+          <button id="btnDlAtl" title="Atlas lineal 4bpp Page 1 para AGX.LIB SYS 153,20 (.ATL)">.ATL</button>
+          <button id="btnDlRaw" title="Tiles secuenciales 4bpp para GRX.LIB (.RAW)">.RAW</button>
+          <button id="btnDlMap" title="Mapa binario para AGX.LIB SYS 153,19 (.MAP)">.MAP</button>
+        </div>
+      </div>
+    </aside>
+
+  </main>
+
+  <!-- STATUS BAR -->
+  <footer class="statusbar">
+    <span id="statusCoords">Metasprite #0 | px: <strong>(0, 0)</strong></span>
+    <span class="hint-text">B=Lapiz E=Borrar F=Relleno L=Linea R=Rect I=Gotas | Color 0=Transparente | Ctrl+Z/Y</span>
+  </footer>
+
+  <script>
+/* ============================================================================
+ * MSX2 Tile, Map & Metasprite Studio Engine v2.0 (GRX.LIB v2.6 + AGX.LIB v1.62)
+ * - Tiles 8x8 & 16x16: 4bpp Multicolor (SCREEN 5/7 Page 1 Atlas) & 1bpp (SC4/5-8)
+ * - Tilemaps up to 128x64 (8.192 B = AGX.LIB INTERNAL_MAP_BUF) + solid_thr
+ * - Sprites MSX2 Mode 2 (8x8 / 16x16): per-row SCT colors + CC/IC/EC flags + OR layer
+ * - NEW v2.0: Multi-Plane Metasprites (any grid 1x1..8x8 of 8x8/16x16 sprites,
+ *   hardware Zoom x2, 1..3 layers/cell, automatic V9938 CC=1 OR-blending compiler,
+ *   empty-cell pruning, global pattern/SCT deduplication, scanline 8-plane meter,
+ *   and AGX.LIB / GRX.LIB BBC BASIC V5 unified movement generators!)
+ * ============================================================================ */
+
+(function (global) {
+  'use strict';
+
+  const DEFAULT_MSX2_PALETTE = [
+    [0,0,0], [0,0,0], [1,6,1], [3,7,3], [1,1,7], [2,3,7], [5,1,1], [2,6,7],
+    [7,1,1], [7,3,3], [6,6,1], [6,6,4], [1,4,1], [6,2,5], [5,5,5], [7,7,7],
+  ];
+
+  const PALETTE_PRESETS = {
+    msx2: {
+      name: 'MSX2 Estandar (VDU 20)',
+      colors: DEFAULT_MSX2_PALETTE.map(c => c.slice()),
+    },
+    dungeon: {
+      name: 'Mazmorra / Castillo',
+      colors: [
+        [0,0,0], [1,1,2], [2,2,3], [3,3,4],
+        [4,4,5], [6,6,7], [2,1,0], [4,2,1],
+        [5,3,1], [7,5,1], [7,7,3], [1,4,2],
+        [2,6,3], [1,3,6], [6,1,1], [7,7,7],
+      ],
+    },
+    forest: {
+      name: 'Bosque / Plataformas',
+      colors: [
+        [0,0,0], [1,2,4], [2,4,7], [4,6,7],
+        [1,3,1], [2,5,1], [4,7,2], [2,1,0],
+        [4,2,1], [5,4,2], [6,5,3], [6,1,1],
+        [7,4,1], [7,6,2], [4,4,5], [7,7,7],
+      ],
+    },
+    scifi: {
+      name: 'Sci-Fi / Estacion',
+      colors: [
+        [0,0,0], [0,1,2], [1,2,3], [2,3,5],
+        [3,5,6], [5,6,7], [0,4,5], [1,6,7],
+        [0,5,2], [3,7,4], [6,1,1], [7,3,1],
+        [7,6,2], [5,2,6], [6,6,6], [7,7,7],
+      ],
+    },
+    desert: {
+      name: 'Desierto / Templo',
+      colors: [
+        [0,0,0], [1,1,2], [2,3,6], [4,5,7],
+        [3,2,1], [5,3,1], [6,5,2], [7,6,3],
+        [7,7,5], [6,2,1], [7,4,1], [1,4,2],
+        [2,6,3], [4,2,4], [5,5,5], [7,7,7],
+      ],
+    },
+  };
+
+  function v9938ToRgb8(v) { return Math.round((v & 7) * 255 / 7); }
+  function rgb3ToHex(r, g, b) {
+    return '#' +
+      v9938ToRgb8(r).toString(16).padStart(2, '0') +
+      v9938ToRgb8(g).toString(16).padStart(2, '0') +
+      v9938ToRgb8(b).toString(16).padStart(2, '0');
+  }
+  function isPaletteModified(pal, idx) {
+    const a = pal[idx], b = DEFAULT_MSX2_PALETTE[idx];
+    return a[0] !== b[0] || a[1] !== b[1] || a[2] !== b[2];
+  }
+  function hex2(v) { return '&' + (v & 0xFF).toString(16).toUpperCase().padStart(2, '0'); }
+
+  // ==========================================================================
+  // Factory Helpers for Tiles, Maps, Sprites (1x1) & Metasprites (Multi-Plane)
+  // ==========================================================================
+  function createEmptyTile(size, fillCol) {
+    const sz = size === 16 ? 16 : 8;
+    return {
+      pixels: new Array(sz * sz).fill(fillCol || 0),
+      rowFg: new Array(8).fill(15),
+      rowBg: new Array(8).fill(1),
+    };
+  }
+
+  function createEmptySprite(size, name, col) {
+    const sz = size === 16 ? 16 : 8;
+    const c = col !== undefined ? col : 15;
+    return {
+      name: name || 'Sprite',
+      pixels: new Array(sz * sz).fill(0),
+      rowColors: Array.from({ length: sz }, () => ({ col: c, cc: false, ic: false, ec: false })),
+      overlayIdx: -1,
+    };
+  }
+
+  function createEmptyMap(w, h, fillId) {
+    return new Array(w * h).fill(fillId || 0);
+  }
+
+  function createEmptyMetasprite(cols, rows, spriteSize, name, opts) {
+    const sz = spriteSize === 16 ? 16 : 8;
+    const c = Math.max(1, Math.min(8, Number(cols) || 2));
+    const r = Math.max(1, Math.min(8, Number(rows) || 2));
+    const w = c * sz, h = r * sz;
+    const o = opts || {};
+    const mag = o.mag === 2 ? 2 : 1;
+    return {
+      name: name || `Metasprite ${w}x${h}`,
+      cols: c,
+      rows: r,
+      mag,
+      maxLayers: Math.max(1, Math.min(3, Number(o.maxLayers) || 2)),
+      useCC: o.useCC !== false,
+      anchorX: o.anchorX !== undefined ? o.anchorX : Math.floor((w * mag) / 2),
+      anchorY: o.anchorY !== undefined ? o.anchorY : Math.floor((h * mag) / 2),
+      pixels: new Array(w * h).fill(0),
+    };
+  }
+
+  function resizeMetasprite(ms, newCols, newRows, oldSprSz, newSprSz) {
+    const oSz = oldSprSz === 16 ? 16 : 8;
+    const nSz = newSprSz === 16 ? 16 : 8;
+    const c = Math.max(1, Math.min(8, Number(newCols) || ms.cols));
+    const r = Math.max(1, Math.min(8, Number(newRows) || ms.rows));
+    const oldW = ms.cols * oSz, oldH = ms.rows * oSz;
+    const newW = c * nSz, newH = r * nSz;
+    const np = new Array(newW * newH).fill(0);
+    const copyW = Math.min(oldW, newW), copyH = Math.min(oldH, newH);
+    for (let y = 0; y < copyH; y++) {
+      for (let x = 0; x < copyW; x++) {
+        np[y * newW + x] = ms.pixels[y * oldW + x] || 0;
+      }
+    }
+    ms.cols = c;
+    ms.rows = r;
+    ms.pixels = np;
+    ms.anchorX = Math.min(newW * (ms.mag || 1), Math.max(0, ms.anchorX));
+    ms.anchorY = Math.min(newH * (ms.mag || 1), Math.max(0, ms.anchorY));
+  }
+
+  // ==========================================================================
+  // 1bpp Tile & 1x1 Sprite Encoders (preserved 100% from v1.0)
+  // ==========================================================================
+  function encodeTile1bpp(tile) {
+    const pat = new Array(8).fill(0);
+    const col = new Array(8).fill(0xF1);
+    for (let y = 0; y < 8; y++) {
+      let b = 0;
+      const fg = tile.rowFg[y] & 15;
+      const bg = tile.rowBg[y] & 15;
+      for (let x = 0; x < 8; x++) {
+        const px = tile.pixels[y * 8 + x] & 15;
+        if (px !== bg) b |= (1 << (7 - x));
+      }
+      pat[y] = b;
+      col[y] = (fg << 4) | bg;
+    }
+    return { pat, col };
+  }
+
+  function enforceTile1bppRow(tile, y) {
+    const fg = tile.rowFg[y] & 15;
+    const bg = tile.rowBg[y] & 15;
+    for (let x = 0; x < 8; x++) {
+      const idx = y * 8 + x;
+      tile.pixels[idx] = (tile.pixels[idx] === bg) ? bg : fg;
+    }
+  }
+
+  function encodeSpritePattern(spr, size) {
+    if (size === 8) {
+      const out = new Array(8).fill(0);
+      for (let y = 0; y < 8; y++) {
+        let b = 0;
+        for (let x = 0; x < 8; x++) if (spr.pixels[y * 8 + x]) b |= (1 << (7 - x));
+        out[y] = b;
+      }
+      return out;
+    }
+    const out = new Array(32).fill(0);
+    const quads = [[0, 0], [0, 8], [8, 0], [8, 8]];
+    quads.forEach(([ox, oy], qi) => {
+      for (let y = 0; y < 8; y++) {
+        let b = 0;
+        for (let x = 0; x < 8; x++) {
+          if (spr.pixels[(oy + y) * 16 + (ox + x)]) b |= (1 << (7 - x));
+        }
+        out[qi * 8 + y] = b;
+      }
+    });
+    return out;
+  }
+
+  function encodeSpriteColors(spr, size) {
+    const out = new Array(16).fill(0);
+    const rows = size === 16 ? 16 : 8;
+    for (let y = 0; y < rows; y++) {
+      const rc = spr.rowColors[y] || { col: 15, cc: false, ic: false, ec: false };
+      let v = rc.col & 0x0F;
+      if (rc.ic) v |= 0x20;
+      if (rc.cc) v |= 0x40;
+      if (rc.ec) v |= 0x80;
+      out[y] = v;
+    }
+    return out;
+  }
+
+  // ==========================================================================
+  // NEW v2.0: Exact MSX2 V9938 Multi-Plane Metasprite Compiler (CC=1 OR-Aware)
+  // ==========================================================================
+  function solveRowForCell(rowPx, maxLayers, useCC) {
+    const sz = rowPx.length;
+    const freq = new Int32Array(16);
+    let totalNonZero = 0;
+    for (let x = 0; x < sz; x++) {
+      const c = rowPx[x] & 15;
+      if (c > 0) { freq[c]++; totalNonZero++; }
+    }
+    if (totalNonZero === 0) {
+      return { layers: [], approx: 0, ccUsed: false, hwRow: new Uint8Array(sz) };
+    }
+
+    const uniq = [];
+    for (let c = 1; c <= 15; c++) if (freq[c] > 0) uniq.push(c);
+    uniq.sort((a, b) => freq[b] - freq[a]);
+
+    // Helper: emit non-overlapping layers for a given list of colors
+    const emitDirect = (cols) => {
+      const layers = cols.map(c => ({ col: c, cc: false, bits: new Uint8Array(sz) }));
+      const hwRow = new Uint8Array(sz);
+      let approx = 0;
+      for (let x = 0; x < sz; x++) {
+        const c = rowPx[x] & 15;
+        if (c === 0) continue;
+        const idx = cols.indexOf(c);
+        if (idx >= 0) {
+          layers[idx].bits[x] = 1;
+          hwRow[x] = c;
+        } else {
+          // Fallback to layer 0 color so silhouette stays visible
+          layers[0].bits[x] = 1;
+          hwRow[x] = cols[0];
+          approx++;
+        }
+      }
+      return { layers, approx, ccUsed: false, hwRow };
+    };
+
+    // 1 color: always 1 layer, 0 drops
+    if (uniq.length === 1) return emitDirect([uniq[0]]);
+    // maxLayers == 1: single dominant color
+    if (maxLayers === 1) return emitDirect([uniq[0]]);
+    // 2 colors & maxLayers >= 2: 2 clean non-CC layers, 0 drops
+    if (uniq.length === 2) return emitDirect([uniq[0], uniq[1]]);
+
+    // 3+ colors: try 2-layer CC=1 OR combination first!
+    if (useCC) {
+      let bestA = uniq[0], bestB = uniq[1], bestCov = freq[uniq[0]] + freq[uniq[1]];
+      let bestIsCC = false;
+      for (let a = 1; a <= 15; a++) {
+        for (let b = a + 1; b <= 15; b++) {
+          const ab = (a | b) & 15;
+          let cov = freq[a] + freq[b];
+          if (ab !== a && ab !== b) cov += freq[ab];
+          if (cov > bestCov) {
+            bestCov = cov; bestA = a; bestB = b; bestIsCC = (ab !== a && ab !== b && freq[ab] > 0);
+          }
+        }
+      }
+      // If 2-layer CC=1 achieves 100% exact coverage (or maxLayers == 2 and beats direct 2-color)
+      if (bestIsCC && (bestCov === totalNonZero || maxLayers === 2)) {
+        const ab = (bestA | bestB) & 15;
+        const l0 = { col: bestA, cc: false, bits: new Uint8Array(sz) };
+        const l1 = { col: bestB, cc: true,  bits: new Uint8Array(sz) };
+        const hwRow = new Uint8Array(sz);
+        let approx = 0;
+        for (let x = 0; x < sz; x++) {
+          const c = rowPx[x] & 15;
+          if (c === 0) continue;
+          if (c === bestA) { l0.bits[x] = 1; hwRow[x] = bestA; }
+          else if (c === bestB) { l1.bits[x] = 1; hwRow[x] = bestB; }
+          else if (c === ab) { l0.bits[x] = 1; l1.bits[x] = 1; hwRow[x] = ab; }
+          else { l0.bits[x] = 1; hwRow[x] = bestA; approx++; }
+        }
+        return { layers: [l0, l1], approx, ccUsed: true, hwRow };
+      }
+    }
+
+    if (maxLayers === 2) return emitDirect([uniq[0], uniq[1]]);
+
+    // maxLayers == 3:
+    if (uniq.length === 3) return emitDirect([uniq[0], uniq[1], uniq[2]]);
+
+    // 4+ colors with maxLayers == 3: search 3-layer CC=1 combination (up to 7 colors!)
+    if (useCC) {
+      let bestTrip = [uniq[0], uniq[1], uniq[2]];
+      let bestCov = freq[uniq[0]] + freq[uniq[1]] + freq[uniq[2]];
+      let bestMode = 'direct'; // or 'cc3'
+      const cand = uniq.slice(0, 7);
+      // Include single-bit basis colors 1,2,4,8 for universal 3-layer coverage
+      for (const b of [1, 2, 4, 8]) if (!cand.includes(b)) cand.push(b);
+      for (let i = 0; i < cand.length; i++) {
+        for (let j = i + 1; j < cand.length; j++) {
+          for (let k = j + 1; k < cand.length; k++) {
+            const a = cand[i], b = cand[j], c = cand[k];
+            const set = new Set([a, b, c, a | b, a | c, b | c, a | b | c]);
+            let cov = 0;
+            set.forEach(v => { if (v > 0 && v <= 15) cov += freq[v]; });
+            if (cov > bestCov) {
+              bestCov = cov; bestTrip = [a, b, c]; bestMode = 'cc3';
+            }
+          }
+        }
+      }
+      if (bestMode === 'cc3') {
+        const [a, b, c] = bestTrip;
+        const l0 = { col: a, cc: false, bits: new Uint8Array(sz) };
+        const l1 = { col: b, cc: true,  bits: new Uint8Array(sz) };
+        const l2 = { col: c, cc: true,  bits: new Uint8Array(sz) };
+        const hwRow = new Uint8Array(sz);
+        let approx = 0;
+        // Build lookup mask (bits 0,1,2 -> l0,l1,l2) for every representable color
+        const comboOf = new Int8Array(16).fill(-1);
+        for (let m = 1; m <= 7; m++) {
+          const val = ((m & 1) ? a : 0) | ((m & 2) ? b : 0) | ((m & 4) ? c : 0);
+          if (val > 0 && comboOf[val] < 0) comboOf[val] = m;
+        }
+        for (let x = 0; x < sz; x++) {
+          const px = rowPx[x] & 15;
+          if (px === 0) continue;
+          const m = comboOf[px];
+          if (m > 0) {
+            if (m & 1) l0.bits[x] = 1;
+            if (m & 2) l1.bits[x] = 1;
+            if (m & 4) l2.bits[x] = 1;
+            hwRow[x] = px;
+          } else {
+            l0.bits[x] = 1; hwRow[x] = a; approx++;
+          }
+        }
+        return { layers: [l0, l1, l2], approx, ccUsed: true, hwRow };
+      }
+    }
+
+    return emitDirect([uniq[0], uniq[1], uniq[2]]);
+  }
+
+  function compileMetasprite(ms, spriteSize) {
+    const sz = spriteSize === 16 ? 16 : 8;
+    const cols = ms.cols, rows = ms.rows;
+    const mag = ms.mag === 2 ? 2 : 1;
+    const W = cols * sz, H = rows * sz;
+    const maxLayers = Math.max(1, Math.min(3, ms.maxLayers || 2));
+    const useCC = ms.useCC !== false;
+
+    const hwPixels = new Uint8Array(W * H);
+    const planes = [];
+    const cellPlaneCounts = new Uint8Array(cols * rows);
+    const cellFirstPlane = new Int16Array(cols * rows).fill(-1);
+    const scanCounts = new Uint8Array(H);
+    let approxPixels = 0;
+    let ccRowsUsed = 0;
+
+    for (let cy = 0; cy < rows; cy++) {
+      for (let cx = 0; cx < cols; cx++) {
+        // Check if cell is completely empty
+        let nonZero = false;
+        for (let y = 0; y < sz && !nonZero; y++) {
+          const rowOff = (cy * sz + y) * W + cx * sz;
+          for (let x = 0; x < sz; x++) {
+            if ((ms.pixels[rowOff + x] || 0) & 15) { nonZero = true; break; }
+          }
+        }
+        if (!nonZero) continue;
+
+        // Allocate up to maxLayers temporary sprite structures for this cell
+        const layerData = Array.from({ length: maxLayers }, () => ({
+          pixels: new Uint8Array(sz * sz),
+          rowColors: Array.from({ length: sz }, () => ({ col: 0, cc: false, ic: false, ec: false })),
+          hasAny: false,
+          usesCC: false,
+        }));
+
+        const rowSlice = new Uint8Array(sz);
+        for (let y = 0; y < sz; y++) {
+          const rowOff = (cy * sz + y) * W + cx * sz;
+          for (let x = 0; x < sz; x++) rowSlice[x] = (ms.pixels[rowOff + x] || 0) & 15;
+          const solved = solveRowForCell(rowSlice, maxLayers, useCC);
+          approxPixels += solved.approx;
+          if (solved.ccUsed) ccRowsUsed++;
+          for (let x = 0; x < sz; x++) hwPixels[rowOff + x] = solved.hwRow[x];
+
+          solved.layers.forEach((L, li) => {
+            const ld = layerData[li];
+            ld.rowColors[y] = { col: L.col & 15, cc: !!L.cc, ic: false, ec: false };
+            if (L.cc) ld.usesCC = true;
+            for (let x = 0; x < sz; x++) {
+              if (L.bits[x]) {
+                ld.pixels[y * sz + x] = 1;
+                ld.hasAny = true;
+              }
+            }
+          });
+        }
+
+        // Emit active layers for this cell in strict layer order (0, 1, 2) so CC=1 follows its base!
+        let cellCnt = 0;
+        for (let li = 0; li < maxLayers; li++) {
+          const ld = layerData[li];
+          if (!ld.hasAny) continue;
+          const pIdx = planes.length;
+          if (cellFirstPlane[cy * cols + cx] < 0) cellFirstPlane[cy * cols + cx] = pIdx;
+          cellCnt++;
+          const pat = encodeSpritePattern(ld, sz);
+          const colBytes = encodeSpriteColors(ld, sz);
+          planes.push({
+            planeIdx: pIdx,
+            cellX: cx,
+            cellY: cy,
+            dx: cx * sz * mag - (ms.anchorX || 0),
+            dy: cy * sz * mag - (ms.anchorY || 0),
+            layer: li,
+            usesCC: ld.usesCC,
+            pattern: pat,
+            colors: colBytes,
+            rawPixels: ld.pixels,
+            rowColors: ld.rowColors,
+          });
+          // Every hardware plane covers all sz scanlines of its row band
+          for (let y = 0; y < sz; y++) scanCounts[cy * sz + y]++;
+        }
+        cellPlaneCounts[cy * cols + cx] = cellCnt;
+      }
+    }
+
+    let maxPerScanline = 0;
+    for (let y = 0; y < H; y++) if (scanCounts[y] > maxPerScanline) maxPerScanline = scanCounts[y];
+
+    return {
+      width: W,
+      height: H,
+      physW: W * mag,
+      physH: H * mag,
+      mag,
+      planes,
+      planeCount: planes.length,
+      maxPerScanline,
+      scanCounts,
+      cellPlaneCounts,
+      cellFirstPlane,
+      hwPixels,
+      approxPixels,
+      ccRowsUsed,
+      usesAnyCC: planes.some(p => p.usesCC),
+    };
+  }
+
+  // Global compilation across all metasprite frames with pattern & SCT deduplication!
+  function compileAllMetasprites(metasprites, spriteSize) {
+    const sz = spriteSize === 16 ? 16 : 8;
+    const patStep = sz === 16 ? 4 : 1;
+    const patMap = new Map();
+    const sctMap = new Map();
+    const uniquePatterns = [];
+    const uniqueScts = [];
+    let totalRawPlanes = 0;
+    let maxPlanesInFrame = 0;
+    let maxScanlineAny = 0;
+    let anyCC = false;
+
+    const frames = (metasprites || []).map((ms, fi) => {
+      const comp = compileMetasprite(ms, sz);
+      totalRawPlanes += comp.planeCount;
+      if (comp.planeCount > maxPlanesInFrame) maxPlanesInFrame = comp.planeCount;
+      if (comp.maxPerScanline > maxScanlineAny) maxScanlineAny = comp.maxPerScanline;
+      if (comp.usesAnyCC) anyCC = true;
+
+      comp.planes.forEach(p => {
+        const pKey = p.pattern.join(',');
+        let uPatIdx = patMap.get(pKey);
+        if (uPatIdx === undefined) {
+          uPatIdx = uniquePatterns.length;
+          patMap.set(pKey, uPatIdx);
+          uniquePatterns.push(p.pattern);
+        }
+        p.uniquePatIdx = uPatIdx;
+        p.vramPat = uPatIdx * patStep;
+
+        const sKey = p.colors.join(',');
+        let uSctIdx = sctMap.get(sKey);
+        if (uSctIdx === undefined) {
+          uSctIdx = uniqueScts.length;
+          sctMap.set(sKey, uSctIdx);
+          uniqueScts.push(p.colors);
+        }
+        p.uniqueSctIdx = uSctIdx;
+      });
+      comp.frameIdx = fi;
+      comp.name = ms.name;
+      return comp;
+    });
+
+    return {
+      spriteSize: sz,
+      patStep,
+      frames,
+      uniquePatterns,
+      uniqueScts,
+      totalRawPlanes,
+      savedPatterns: Math.max(0, totalRawPlanes - uniquePatterns.length),
+      maxPlanesInFrame,
+      maxScanlineAny,
+      anyCC,
+      maxAllowedPats: sz === 16 ? 63 : 255,
+    };
+  }
+
+  // Render a Metasprite onto an HTML5 Canvas (1:1 logical pixels, hw or painted)
+  function renderMetaspriteToCanvas(canvas, ms, compiled, spriteSize, palette, opts) {
+    const sz = spriteSize === 16 ? 16 : 8;
+    const W = ms.cols * sz, H = ms.rows * sz;
+    if (canvas.width !== W || canvas.height !== H) {
+      canvas.width = W; canvas.height = H;
+    }
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(W, H);
+    const d = img.data;
+    const useHw = opts && opts.hwView && compiled;
+    const src = useHw ? compiled.hwPixels : ms.pixels;
+    const bgRgb = (opts && opts.bgRgb) || [0, 0, 0, 0];
+
+    for (let i = 0; i < W * H; i++) {
+      const ci = (src[i] || 0) & 15;
+      if (ci === 0) {
+        d[i * 4] = bgRgb[0]; d[i * 4 + 1] = bgRgb[1]; d[i * 4 + 2] = bgRgb[2]; d[i * 4 + 3] = bgRgb[3];
+      } else {
+        const c = palette[ci];
+        d[i * 4]     = v9938ToRgb8(c[0]);
+        d[i * 4 + 1] = v9938ToRgb8(c[1]);
+        d[i * 4 + 2] = v9938ToRgb8(c[2]);
+        d[i * 4 + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // ==========================================================================
+  // Binary Asset Builders (.ATL, .RAW, .MAP, .SPT, .SCT, .MSP)
+  // ==========================================================================
+  function buildVramAtlas4bpp(tiles, tileSize) {
+    const sz = tileSize === 16 ? 16 : 8;
+    const tilesPerRow = 256 / sz;
+    const count = tiles.length;
+    const tileRows = Math.max(1, Math.ceil(count / tilesPerRow));
+    const totalLines = tileRows * sz;
+    const buf = new Uint8Array(totalLines * 128);
+
+    for (let id = 0; id < count; id++) {
+      const t = tiles[id];
+      const tx = (id % tilesPerRow) * sz;
+      const ty = Math.floor(id / tilesPerRow) * sz;
+      for (let y = 0; y < sz; y++) {
+        const lineOff = (ty + y) * 128 + (tx >> 1);
+        for (let x = 0; x < sz; x += 2) {
+          const pL = (t.pixels[y * sz + x] || 0) & 0x0F;
+          const pR = (t.pixels[y * sz + x + 1] || 0) & 0x0F;
+          buf[lineOff + (x >> 1)] = (pL << 4) | pR;
+        }
+      }
+    }
+    return buf;
+  }
+
+  function buildSeqTiles4bpp(tiles, tileSize) {
+    const sz = tileSize === 16 ? 16 : 8;
+    const bytesPerTile = (sz * sz) >> 1;
+    const buf = new Uint8Array(tiles.length * bytesPerTile);
+    for (let id = 0; id < tiles.length; id++) {
+      const t = tiles[id];
+      let off = id * bytesPerTile;
+      for (let y = 0; y < sz; y++) {
+        for (let x = 0; x < sz; x += 2) {
+          const pL = (t.pixels[y * sz + x] || 0) & 0x0F;
+          const pR = (t.pixels[y * sz + x + 1] || 0) & 0x0F;
+          buf[off++] = (pL << 4) | pR;
+        }
+      }
+    }
+    return buf;
+  }
+
+  function buildMapBinary(mapData) {
+    const buf = new Uint8Array(mapData.length);
+    for (let i = 0; i < mapData.length; i++) buf[i] = mapData[i] & 0xFF;
+    return buf;
+  }
+
+  function buildSpritesSptBinary(sprites, spriteSize) {
+    const bpt = spriteSize === 16 ? 32 : 8;
+    const buf = new Uint8Array(sprites.length * bpt);
+    sprites.forEach((s, i) => {
+      const pat = encodeSpritePattern(s, spriteSize);
+      for (let k = 0; k < bpt; k++) buf[i * bpt + k] = pat[k];
+    });
+    return buf;
+  }
+
+  function buildSpritesSctBinary(sprites, spriteSize) {
+    const buf = new Uint8Array(sprites.length * 16);
+    sprites.forEach((s, i) => {
+      const cols = encodeSpriteColors(s, spriteSize);
+      for (let k = 0; k < 16; k++) buf[i * 16 + k] = cols[k];
+    });
+    return buf;
+  }
+
+  function buildMetaspritesSptBinary(compiledAll) {
+    const bpt = compiledAll.spriteSize === 16 ? 32 : 8;
+    const buf = new Uint8Array(compiledAll.uniquePatterns.length * bpt);
+    compiledAll.uniquePatterns.forEach((pat, i) => {
+      for (let k = 0; k < bpt; k++) buf[i * bpt + k] = pat[k];
+    });
+    return buf;
+  }
+
+  function buildMetaspritesSctBinary(compiledAll) {
+    const buf = new Uint8Array(compiledAll.uniqueScts.length * 16);
+    compiledAll.uniqueScts.forEach((cols, i) => {
+      for (let k = 0; k < 16; k++) buf[i * 16 + k] = cols[k];
+    });
+    return buf;
+  }
+
+  // Structured .MSP binary: [Header 8B] + [Frames descriptor] + [SPT patterns] + [SCT tables]
+  function buildMetaspritesMspBinary(proj, compiledAll) {
+    const out = [];
+    const mag = (proj.metasprites[0]?.mag === 2) ? 2 : 1;
+    // Header: 'M','S','P',1, sprSz, mag, numFrames, numUniquePats, numUniqueScts
+    out.push(0x4D, 0x53, 0x50, 0x01, compiledAll.spriteSize, mag,
+             compiledAll.frames.length & 0xFF,
+             compiledAll.uniquePatterns.length & 0xFF,
+             compiledAll.uniqueScts.length & 0xFF);
+    compiledAll.frames.forEach(fr => {
+      const n = Math.min(32, fr.planes.length);
+      out.push(n & 0xFF);
+      for (let i = 0; i < n; i++) {
+        const p = fr.planes[i];
+        out.push(p.dx & 0xFF, p.dy & 0xFF, p.vramPat & 0xFF, p.uniqueSctIdx & 0xFF);
+      }
+    });
+    const spt = buildMetaspritesSptBinary(compiledAll);
+    const sct = buildMetaspritesSctBinary(compiledAll);
+    const full = new Uint8Array(out.length + spt.length + sct.length);
+    full.set(out, 0);
+    full.set(spt, out.length);
+    full.set(sct, out.length + spt.length);
+    return full;
+  }
+
+  // ==========================================================================
+  // Software Renderers for 1x1 Tiles & Sprites
+  // ==========================================================================
+  function renderTileToCanvas(canvas, tile, tileSize, palette) {
+    const sz = tileSize === 16 ? 16 : 8;
+    if (canvas.width !== sz || canvas.height !== sz) {
+      canvas.width = sz; canvas.height = sz;
+    }
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(sz, sz);
+    const d = img.data;
+    for (let i = 0; i < sz * sz; i++) {
+      const c = palette[(tile.pixels[i] || 0) & 15];
+      d[i * 4]     = v9938ToRgb8(c[0]);
+      d[i * 4 + 1] = v9938ToRgb8(c[1]);
+      d[i * 4 + 2] = v9938ToRgb8(c[2]);
+      d[i * 4 + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function renderSpriteToCanvas(canvas, spr, overlaySpr, spriteSize, palette, bgHex) {
+    const sz = spriteSize === 16 ? 16 : 8;
+    if (canvas.width !== sz || canvas.height !== sz) {
+      canvas.width = sz; canvas.height = sz;
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = bgHex || '#000000';
+    ctx.fillRect(0, 0, sz, sz);
+
+    for (let y = 0; y < sz; y++) {
+      const rc1 = spr.rowColors[y] || { col: 15, cc: false };
+      const rc2 = overlaySpr ? (overlaySpr.rowColors[y] || { col: 10, cc: true }) : null;
+      for (let x = 0; x < sz; x++) {
+        const b1 = spr.pixels[y * sz + x] ? 1 : 0;
+        const b2 = (overlaySpr && overlaySpr.pixels[y * sz + x]) ? 1 : 0;
+        if (!b1 && !b2) continue;
+        let colIdx = 0;
+        if (b1 && b2) {
+          colIdx = (rc2 && rc2.cc) ? ((rc1.col | rc2.col) & 15) : (rc2 ? rc2.col & 15 : rc1.col & 15);
+        } else if (b1) {
+          colIdx = rc1.col & 15;
+        } else {
+          colIdx = rc2.col & 15;
+        }
+        if (colIdx === 0) continue;
+        const c = palette[colIdx];
+        ctx.fillStyle = rgb3ToHex(c[0], c[1], c[2]);
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  // ==========================================================================
+  // BBC BASIC V5 Code Generator (AGX.LIB v1.62 + GRX.LIB v2.6 + METASPRITES)
+  // ==========================================================================
+  function generateCode(proj, opts) {
+    const target = opts.target || 'agx_demo';
+    const startLine = Number(opts.startLine) || 10;
+    const step = Number(opts.step) || 10;
+    const includePal = opts.includePal !== false;
+    const atlasFile = (opts.atlasFile || 'ATLAS.ATL').toUpperCase();
+    const mapFile = (opts.mapFile || 'NIVEL1.MAP').toUpperCase();
+    const tileBaseId = Number(opts.tileBaseId) || 128;
+
+    const lines = [];
+    let ln = startLine;
+    const emit = (s) => { lines.push(`${ln} ${s}`); ln += step; };
+
+    const pal = proj.palette;
+    const modCols = [];
+    for (let i = 0; i < 16; i++) if (isPaletteModified(pal, i)) modCols.push(i);
+
+    const emitPaletteAgx = () => {
+      if (!includePal) return;
+      if (modCols.length === 0) {
+        emit('SYS G%, 24, 2, 0, 0, 1 : REM Paleta MSX2 estandar');
+      } else {
+        emit('SYS G%, 24, 2, 0, 0, 0');
+        for (const i of modCols) {
+          const [r, g, b] = pal[i];
+          emit(`SYS G%, 23, ${i}, ${r}, ${g}, ${b}, 0`);
+        }
+        emit('SYS G%, 25, 7, 0, 16, 0 : REM Volcar paleta al VDP');
+      }
+    };
+
+    const emitPaletteVdu = () => {
+      if (!includePal || modCols.length === 0) return;
+      for (const i of modCols) {
+        const [r, g, b] = pal[i];
+        emit(`VDU 19, ${i}, 255, ${r}, ${g}, ${b}`);
+      }
+    };
+
+    // ------------------------------------------------------------------------
+    // MODE 6 (NEW): Metasprites AGX.LIB v1.62 (Multi-Plano + Mover + Animar)
+    // ------------------------------------------------------------------------
+    if (target === 'metasprites_agx') {
+      const comp = compileAllMetasprites(proj.metasprites || [], proj.spriteSize);
+      const anyMag2 = (proj.metasprites || []).some(m => m.mag === 2);
+      const sprMode = (proj.spriteSize === 16 ? 2 : 0) + (anyMag2 ? 1 : 0);
+      const maxPl = Math.min(32, Math.max(1, comp.maxPlanesInFrame));
+      const rotMode = comp.maxScanlineAny > 8 ? 2 : 0;
+      const numFrames = comp.frames.length;
+      const totalRefs = comp.frames.reduce((acc, f) => acc + Math.min(32, f.planes.length), 0);
+      const numScts = Math.max(1, comp.uniqueScts.length);
+
+      emit('REM =============================================================');
+      emit(`REM ${proj.name} - Metasprites Multi-Plano AGX.LIB v1.62`);
+      emit(`REM Frames: ${numFrames} | Max planos: ${maxPl}/32 | Patrones unicos: ${comp.uniquePatterns.length}/${comp.maxAllowedPats} (ahorrados: ${comp.savedPatterns})`);
+      emit(`REM Max planos/scanline: ${comp.maxScanlineAny}/8 -> rot_mode=${rotMode}${comp.maxScanlineAny > 8 ? ' (rotacion SAT+SCT activa)' : ' (orden fijo CC=1 perfecto)'}`);
+      emit('REM Cargar antes en MSX-DOS 2: LD GRX.LIB : LD AGX.LIB : BBCBASIC');
+      emit('REM =============================================================');
+      emit('MODE 5 : OFF : G% = 153');
+      emit(`SYS G%, 1, ${maxPl}, ${rotMode} TO ver%, md%, scnt%`);
+      emitPaletteAgx();
+      emit(`VDU 23, 27, 7, ${sprMode}, 0,0,0,0,0,0 : REM ${proj.spriteSize}x${proj.spriteSize}${anyMag2 ? ' Zoom x2' : ''}`);
+      emit('PROC_cargar_mspr_agx');
+      emit('REM --- Demo interactiva: Cursores=Mover, ESPACIO=Frame, ESC=Salir ---');
+      emit('?&F3DB = 0 : mx% = 128 : my% = 100 : mf% = 0 : MS_CUR% = -1');
+      emit('PROC_mover_mspr(mf%, mx%, my%)');
+      emit('REPEAT');
+      emit('  SYS G%, 31, 0 TO cur%, trig%');
+      emit('  IF (cur% AND 1) THEN my% = my% - 2');
+      emit('  IF (cur% AND 2) THEN my% = my% + 2');
+      emit('  IF (cur% AND 4) THEN mx% = mx% - 2');
+      emit('  IF (cur% AND 8) THEN mx% = mx% + 2');
+      if (numFrames > 1) {
+        emit(`  IF (trig% AND 16) THEN mf% = (mf% + 1) MOD ${numFrames}`);
+      }
+      emit('  PROC_mover_mspr(mf%, mx%, my%)');
+      emit('  SYS G%, 2, 1, 1 TO dt%, jf%');
+      emit('UNTIL (cur% AND 128) <> 0');
+      emit('PROC_ocultar_mspr : ?&F3DB = 1 : ?&F3FA = ?&F3F8 : MODE 0 : ON : END');
+
+      // PROC_mover_mspr(id%, bx%, by%) — positions ALL sub-planes together!
+      emit('REM --- Posiciona todos los planos del metasprite id% juntos en (bx%, by%) ---');
+      emit('DEF PROC_mover_mspr(id%, bx%, by%)');
+      emit('LOCAL i%, n%, base%, k%, px%, py%');
+      emit('n% = MS_CNT%(id%) : base% = MS_OFF%(id%)');
+      emit('IF id% <> MS_CUR% THEN');
+      emit('  FOR i% = 0 TO n% - 1');
+      emit('    SYS G%, 6, i%, MS_SCT% + MS_SCTI%(base% + i%) * 16');
+      emit('  NEXT i%');
+      emit('  IF MS_PREV% > n% THEN');
+      emit('    FOR i% = n% TO MS_PREV% - 1 : SYS G%, 4, i% : NEXT i%');
+      emit('  ENDIF');
+      emit('  MS_CUR% = id% : MS_PREV% = n%');
+      emit('ENDIF');
+      emit('FOR i% = 0 TO n% - 1');
+      emit('  k% = base% + i%');
+      emit('  px% = bx% + MS_DX%(k%) : py% = by% + MS_DY%(k%)');
+      emit('  SYS G%, 3, i%, px%, py%, MS_PAT%(k%), 0');
+      emit('NEXT i%');
+      emit('ENDPROC');
+
+      emit('DEF PROC_ocultar_mspr');
+      emit('SYS G%, 4, -1 : SYS G%, 7, 0 : MS_CUR% = -1 : MS_PREV% = 0');
+      emit('ENDPROC');
+
+      // PROC_cargar_mspr_agx
+      emit('DEF PROC_cargar_mspr_agx');
+      emit('LOCAL i%, k%, c%, off%');
+      emit(`DIM MS_SCT% ${numScts * 16 - 1}`);
+      emit(`DIM MS_OFF%(${Math.max(0, numFrames - 1)}), MS_CNT%(${Math.max(0, numFrames - 1)})`);
+      emit(`DIM MS_DX%(${Math.max(0, totalRefs - 1)}), MS_DY%(${Math.max(0, totalRefs - 1)}), MS_PAT%(${Math.max(0, totalRefs - 1)}), MS_SCTI%(${Math.max(0, totalRefs - 1)})`);
+      emit('MS_CUR% = -1 : MS_PREV% = 0');
+      emit('REM 1) Subir patrones unicos deduplicados a VRAM SPT');
+      emit('VDU 23, 27, 4, 0, 0,0,0,0,0,0 : VDU 23, 27, 10, 0, 0,0,0,0,0,0');
+      comp.uniquePatterns.forEach((pat, idx) => {
+        emit(`REM Patron unico #${idx} (VRAM pat=${idx * comp.patStep})`);
+        for (let q = 0; q < pat.length; q += 8) {
+          emit(`VDU 23, 28, ${pat.slice(q, q + 8).map(hex2).join(',')}`);
+        }
+      });
+
+      emit(`REM 2) Cargar ${comp.uniqueScts.length} tablas SCT unicas en RAM (MS_SCT%)`);
+      const restIdxAgx = lines.length;
+      emit('RESTORE __DATA_LN__');
+      if (comp.uniqueScts.length > 0) emit(`FOR i% = 0 TO ${comp.uniqueScts.length * 16 - 1} : READ c% : MS_SCT%?i% = c% : NEXT i%`);
+      emit(`REM 3) Cargar descriptores (dx, dy, pat, sct_idx) de ${numFrames} metasprites`);
+      emit('off% = 0');
+      emit(`FOR i% = 0 TO ${Math.max(0, numFrames - 1)}`);
+      emit('  READ k% : MS_OFF%(i%) = off% : MS_CNT%(i%) = k%');
+      emit('  FOR c% = 0 TO k% - 1');
+      emit('    READ MS_DX%(off%), MS_DY%(off%), MS_PAT%(off%), MS_SCTI%(off%) : off% = off% + 1');
+      emit('  NEXT c%');
+      emit('NEXT i%');
+      emit('ENDPROC');
+      lines[restIdxAgx] = lines[restIdxAgx].replace('__DATA_LN__', String(ln));
+
+      // DATA: Unique SCTs
+      comp.uniqueScts.forEach((cols, idx) => {
+        emit(`REM SCT unica #${idx}`);
+        emit(`DATA ${cols.slice(0, 8).map(hex2).join(',')}`);
+        emit(`DATA ${cols.slice(8, 16).map(hex2).join(',')}`);
+      });
+      // DATA: Frame descriptors
+      comp.frames.forEach((fr, fi) => {
+        const usable = fr.planes.slice(0, 32);
+        emit(`REM Metasprite #${fi}: ${fr.name} (${fr.physW}x${fr.physH}, ${usable.length} planos)`);
+        emit(`DATA ${usable.length}`);
+        for (let i = 0; i < usable.length; i += 2) {
+          const chunk = usable.slice(i, i + 2).flatMap(p => [p.dx, p.dy, p.vramPat, p.uniqueSctIdx]);
+          emit(`DATA ${chunk.join(',')}`);
+        }
+      });
+      return { text: lines.join('\r\n'), lineCount: lines.length };
+    }
+
+    // ------------------------------------------------------------------------
+    // MODE 7 (NEW): Metasprites GRX.LIB v2.6 (VDU 23, 27..29 + Mover)
+    // ------------------------------------------------------------------------
+    if (target === 'metasprites_grx') {
+      const comp = compileAllMetasprites(proj.metasprites || [], proj.spriteSize);
+      const anyMag2 = (proj.metasprites || []).some(m => m.mag === 2);
+      const sprMode = (proj.spriteSize === 16 ? 2 : 0) + (anyMag2 ? 1 : 0);
+      const numFrames = comp.frames.length;
+      const totalRefs = comp.frames.reduce((acc, f) => acc + Math.min(31, f.planes.length), 0);
+
+      emit('REM =============================================================');
+      emit(`REM ${proj.name} - Metasprites Multi-Plano GRX.LIB v2.6 (VDU 23,27..29)`);
+      emit(`REM Frames: ${numFrames} | Max planos: ${Math.min(31, comp.maxPlanesInFrame)}/31 (Sprite 31 = cursor GRX)`);
+      emit(`REM Patrones unicos: ${comp.uniquePatterns.length}/${comp.maxAllowedPats} | SCT unicas: ${comp.uniqueScts.length}`);
+      emit('REM Cargar antes en MSX-DOS 2: LD GRX.LIB : BBCBASIC');
+      emit('REM =============================================================');
+      emit('MODE 5 : OFF');
+      emitPaletteVdu();
+      emit(`VDU 23, 27, 7, ${sprMode}, 0,0,0,0,0,0 : REM ${proj.spriteSize}x${proj.spriteSize}${anyMag2 ? ' Zoom x2' : ''}`);
+      emit('PROC_cargar_mspr_grx');
+      emit('mx% = 128 : my% = 100 : mf% = 0 : MS_CUR% = -1');
+      emit('PROC_mover_mspr_grx(mf%, mx%, my%)');
+      emit('REPEAT');
+      emit('  k% = INKEY(1)');
+      emit('  IF k% = 136 THEN mx% = mx% - 4');
+      emit('  IF k% = 137 THEN mx% = mx% + 4');
+      emit('  IF k% = 139 THEN my% = my% - 4');
+      emit('  IF k% = 138 THEN my% = my% + 4');
+      if (numFrames > 1) {
+        emit(`  IF k% = 32 THEN mf% = (mf% + 1) MOD ${numFrames}`);
+      }
+      emit('  IF k% <> -1 THEN PROC_mover_mspr_grx(mf%, mx%, my%)');
+      emit('UNTIL k% = 27');
+      emit('PROC_ocultar_mspr_grx : MODE 0 : ON : END');
+
+      emit('REM --- Mover metasprite id% en coordenadas fisicas MSX2 (0..255, 0..211) ---');
+      emit('DEF PROC_mover_mspr_grx(id%, bx%, by%)');
+      emit('LOCAL i%, n%, base%, k%, px%, py%, s0%');
+      emit('n% = MS_CNT%(id%) : base% = MS_OFF%(id%)');
+      emit('IF id% <> MS_CUR% THEN');
+      emit('  FOR i% = 0 TO n% - 1');
+      emit('    k% = base% + i% : s0% = MS_SCTI%(k%) * 16');
+      emit('    VDU 23, 27, 4, i%, 0,0,0,0,0,0');
+      emit('    VDU 23, 27, 10, MS_PAT%(k%), 0,0,0,0,0,0');
+      emit('    VDU 23, 29, MS_SCT%?s0%, MS_SCT%?(s0%+1), MS_SCT%?(s0%+2), MS_SCT%?(s0%+3), MS_SCT%?(s0%+4), MS_SCT%?(s0%+5), MS_SCT%?(s0%+6), MS_SCT%?(s0%+7)');
+      if (proj.spriteSize === 16) {
+        emit('    VDU 23, 29, MS_SCT%?(s0%+8), MS_SCT%?(s0%+9), MS_SCT%?(s0%+10), MS_SCT%?(s0%+11), MS_SCT%?(s0%+12), MS_SCT%?(s0%+13), MS_SCT%?(s0%+14), MS_SCT%?(s0%+15)');
+      }
+      emit('  NEXT i%');
+      emit('  IF MS_PREV% > n% THEN');
+      emit('    FOR i% = n% TO MS_PREV% - 1 : VDU 23, 27, 4, i%, 0,0,0,0,0,0 : VDU 23, 27, 12, 0,0,0,0,0,0,0 : NEXT i%');
+      emit('  ENDIF');
+      emit('  MS_CUR% = id% : MS_PREV% = n%');
+      emit('ENDIF');
+      emit('FOR i% = 0 TO n% - 1');
+      emit('  k% = base% + i%');
+      emit('  px% = bx% + MS_DX%(k%) : py% = by% + MS_DY%(k%)');
+      emit('  VDU 23, 27, 4, i%, 0,0,0,0,0,0');
+      emit('  IF px% < 0 OR px% > 255 OR py% < 0 OR py% > 211 THEN');
+      emit('    VDU 23, 27, 12, 0,0,0,0,0,0,0');
+      emit('  ELSE');
+      emit('    VDU 23, 27, 11, 0,0,0,0,0,0,0');
+      emit('    VDU 23, 27, 13, px% * 5; (211 - py%) * 5; 0,0,0');
+      emit('  ENDIF');
+      emit('NEXT i%');
+      emit('ENDPROC');
+
+      emit('DEF PROC_ocultar_mspr_grx');
+      emit('LOCAL i%');
+      emit('FOR i% = 0 TO 30 : VDU 23, 27, 4, i%, 0,0,0,0,0,0 : VDU 23, 27, 12, 0,0,0,0,0,0,0 : NEXT i%');
+      emit('MS_CUR% = -1 : MS_PREV% = 0');
+      emit('ENDPROC');
+
+      emit('DEF PROC_cargar_mspr_grx');
+      emit('LOCAL i%, k%, c%, off%');
+      emit(`DIM MS_SCT% ${Math.max(1, comp.uniqueScts.length) * 16 - 1}`);
+      emit(`DIM MS_OFF%(${Math.max(0, numFrames - 1)}), MS_CNT%(${Math.max(0, numFrames - 1)})`);
+      emit(`DIM MS_DX%(${Math.max(0, totalRefs - 1)}), MS_DY%(${Math.max(0, totalRefs - 1)}), MS_PAT%(${Math.max(0, totalRefs - 1)}), MS_SCTI%(${Math.max(0, totalRefs - 1)})`);
+      emit('MS_CUR% = -1 : MS_PREV% = 0');
+      emit('VDU 23, 27, 4, 0, 0,0,0,0,0,0 : VDU 23, 27, 10, 0, 0,0,0,0,0,0');
+      comp.uniquePatterns.forEach((pat, idx) => {
+        emit(`REM Patron unico #${idx} (VRAM pat=${idx * comp.patStep})`);
+        for (let q = 0; q < pat.length; q += 8) {
+          emit(`VDU 23, 28, ${pat.slice(q, q + 8).map(hex2).join(',')}`);
+        }
+      });
+      const restIdxGrx = lines.length;
+      emit('RESTORE __DATA_LN__');
+      if (comp.uniqueScts.length > 0) emit(`FOR i% = 0 TO ${comp.uniqueScts.length * 16 - 1} : READ c% : MS_SCT%?i% = c% : NEXT i%`);
+      emit('off% = 0');
+      emit(`FOR i% = 0 TO ${Math.max(0, numFrames - 1)}`);
+      emit('  READ k% : MS_OFF%(i%) = off% : MS_CNT%(i%) = k%');
+      emit('  FOR c% = 0 TO k% - 1');
+      emit('    READ MS_DX%(off%), MS_DY%(off%), MS_PAT%(off%), MS_SCTI%(off%) : off% = off% + 1');
+      emit('  NEXT c%');
+      emit('NEXT i%');
+      emit('ENDPROC');
+      lines[restIdxGrx] = lines[restIdxGrx].replace('__DATA_LN__', String(ln));
+
+      comp.uniqueScts.forEach((cols, idx) => {
+        emit(`REM SCT unica #${idx}`);
+        emit(`DATA ${cols.slice(0, 8).map(hex2).join(',')}`);
+        emit(`DATA ${cols.slice(8, 16).map(hex2).join(',')}`);
+      });
+      comp.frames.forEach((fr, fi) => {
+        const usable = fr.planes.slice(0, 31);
+        emit(`REM Metasprite #${fi}: ${fr.name} (${fr.physW}x${fr.physH}, ${usable.length} planos)`);
+        emit(`DATA ${usable.length}`);
+        for (let i = 0; i < usable.length; i += 2) {
+          const chunk = usable.slice(i, i + 2).flatMap(p => [p.dx, p.dy, p.vramPat, p.uniqueSctIdx]);
+          emit(`DATA ${chunk.join(',')}`);
+        }
+      });
+      return { text: lines.join('\r\n'), lineCount: lines.length };
+    }
+
+    // ------------------------------------------------------------------------
+    // MODE 1: Full Ready-to-Run AGX.LIB v1.62 Demo (Tiles + Scroll Map + Sprites)
+    // ------------------------------------------------------------------------
+    if (target === 'agx_demo') {
+      const szBit = proj.tileSize === 16 ? 1 : 0;
+      const atlasBytes = buildVramAtlas4bpp(proj.tiles, proj.tileSize).length;
+      const mapBytes = proj.mapW * proj.mapH;
+      const sprMode = proj.spriteSize === 16 ? 2 : 0;
+
+      emit('REM =============================================================');
+      emit(`REM ${proj.name} - Motor completo AGX.LIB v1.62 + GRX.LIB v2.6`);
+      emit(`REM Tiles: ${proj.tiles.length} (${proj.tileSize}x${proj.tileSize} ${proj.tileMode}) | Mapa: ${proj.mapW}x${proj.mapH} (${mapBytes}B) | Sprites: ${proj.sprites.length}`);
+      emit('REM Cargar antes en MSX-DOS 2: LD GRX.LIB : LD AGX.LIB : BBCBASIC');
+      emit('REM =============================================================');
+      emit('MODE 5 : OFF : G% = 153');
+      emit('SYS G%, 1, 32, 1 TO ver%, md%, scnt%');
+      emitPaletteAgx();
+
+      if (proj.tileMode === '1bpp' && proj.tileSize === 8) {
+        emit('REM --- Cargar tiles 1bpp en atlas Page 1 (VDU 23 + VDU 23,30) ---');
+        emit('PROC_load_tiles');
+      } else {
+        emit(`REM --- Streaming Atlas 4bpp (${atlasBytes}B) desde disco a Page 1 (&8000) ---`);
+        emit(`$&80 = "${atlasFile}"`);
+        emit(`SYS G%, 20, 0, &8000, 0, 0, ${atlasBytes} TO err%, nb%`);
+        emit('IF err% <> 0 THEN PRINT "ERROR cargando ' + atlasFile + '": END');
+      }
+
+      emit('REM --- Configurar mapa en buffer interno 8KB de AGX.LIB ---');
+      emit(`SYS G%, 9, 0, ${proj.mapW}, ${proj.mapH}, ${szBit}, 1, 0, ${proj.solidThr}`);
+      if (opts.embedMapInDemo) {
+        emit('PROC_load_map_data');
+      } else {
+        emit(`$&80 = "${mapFile}"`);
+        emit('SYS G%, 19, 0, 0, 0 TO err%, mb%');
+        emit('IF err% <> 0 THEN PRINT "ERROR cargando ' + mapFile + '": END');
+      }
+
+      if (proj.sprites.length > 0) {
+        emit('REM --- Subir patrones y colores de sprites (Mode 2) ---');
+        emit(`VDU 23, 27, 7, ${sprMode}, 0,0,0,0,0,0`);
+        emit('PROC_load_sprites');
+      }
+
+      if (proj.tileSize === 8) {
+        emit('REM --- Iniciar Scroll 2D unificado (Page 2 <-> Page 3, MSX2/MSX2+ auto) ---');
+        emit('?&F3DB = 0 : cx% = 0 : cy% = 0 : px% = 120 : py% = 96 : fr% = 0');
+        emit('SYS G%, 37, 2, 3, 26, cx%, cy%, 1 TO cx%, cy%, hm%');
+        emit('REPEAT');
+        emit('  SYS G%, 31, 0 TO cur%, trig%');
+        emit('  IF (cur% AND 1) THEN cy% = cy% - 2');
+        emit('  IF (cur% AND 2) THEN cy% = cy% + 2');
+        emit('  IF (cur% AND 4) THEN cx% = cx% - 2');
+        emit('  IF (cur% AND 8) THEN cx% = cx% + 2');
+        emit('  SYS G%, 38, cx%, cy% TO cx%, cy%');
+        if (proj.sprites.length > 0) {
+          const patMul = proj.spriteSize === 16 ? 4 : 1;
+          emit(`  fr% = (fr% + 1) AND 15 : pat% = (fr% DIV 8) * ${patMul}`);
+          emit('  SYS G%, 3, 0, px%, py%, pat%, 0');
+          emit('  SYS G%, 2, 1, 1 TO dt%, jf%');
+        } else {
+          emit('  SYS G%, 2, 1, 0 TO dt%, jf%');
+        }
+        emit('UNTIL (cur% AND 128) <> 0');
+        emit('SYS G%, 29, 0 : ?&F3DB = 1 : ?&F3FA = ?&F3F8 : MODE 0 : ON : END');
+      } else {
+        emit('REM --- Pintar ventana de mapa 16x16 y bucle de control ---');
+        emit('?&F3DB = 0 : cx% = 0 : cy% = 0 : SYS G%, 10, 0, 0, 0, 0, 16, 13');
+        emit('REPEAT');
+        emit('  SYS G%, 31, 0 TO cur%, trig%');
+        emit('  IF (trig% AND 4) AND cx% > 0 THEN cx% = cx% - 1 : SYS G%, 10, cx%, cy%, 0, 0, 16, 13');
+        emit('  IF (trig% AND 8) AND cx% < ' + Math.max(0, proj.mapW - 16) + ' THEN cx% = cx% + 1 : SYS G%, 10, cx%, cy%, 0, 0, 16, 13');
+        emit('  IF (trig% AND 1) AND cy% > 0 THEN cy% = cy% - 1 : SYS G%, 10, cx%, cy%, 0, 0, 16, 13');
+        emit('  IF (trig% AND 2) AND cy% < ' + Math.max(0, proj.mapH - 13) + ' THEN cy% = cy% + 1 : SYS G%, 10, cx%, cy%, 0, 0, 16, 13');
+        emit('  SYS G%, 2, 1, 1 TO dt%, jf%');
+        emit('UNTIL (cur% AND 128) <> 0');
+        emit('?&F3DB = 1 : ?&F3FA = ?&F3F8 : MODE 0 : ON : END');
+      }
+
+      if (proj.tileMode === '1bpp' && proj.tileSize === 8) {
+        emit('DEF PROC_load_tiles');
+        proj.tiles.forEach((t, idx) => {
+          const { pat, col } = encodeTile1bpp(t);
+          emit(`VDU 23, ${idx}, ${pat.map(hex2).join(',')}`);
+          emit(`VDU 23, 30, ${col.map(hex2).join(',')}`);
+        });
+        emit('ENDPROC');
+      }
+
+      if (opts.embedMapInDemo) {
+        emit('DEF PROC_load_map_data');
+        emit('LOCAL i%, n%, t0%, t1%, t2%, t3%, t4%, t5%, t6%');
+        emit('SYS G%, 17, 0, 0');
+        const total = proj.mapW * proj.mapH;
+        const restoreLn = ln + step * 6;
+        emit(`RESTORE ${restoreLn}`);
+        emit(`FOR i% = 0 TO ${total - 1} STEP 7`);
+        emit('  READ n%, t0%, t1%, t2%, t3%, t4%, t5%, t6%');
+        emit('  SYS G%, 18, n%, t0%, t1%, t2%, t3%, t4%, t5%, t6%');
+        emit('NEXT i%');
+        emit('ENDPROC');
+        for (let i = 0; i < total; i += 7) {
+          const cnt = Math.min(7, total - i);
+          const vals = [cnt];
+          for (let k = 0; k < 7; k++) vals.push(k < cnt ? (proj.mapData[i + k] & 0xFF) : 0);
+          emit(`DATA ${vals.join(',')}`);
+        }
+      }
+
+      if (proj.sprites.length > 0) {
+        emit('DEF PROC_load_sprites');
+        emit('LOCAL i%, c%');
+        emit('DIM SCOL% 15');
+        emit('VDU 23, 27, 4, 0, 0,0,0,0,0,0 : VDU 23, 27, 10, 0, 0,0,0,0,0,0');
+        proj.sprites.forEach((s, idx) => {
+          const pat = encodeSpritePattern(s, proj.spriteSize);
+          emit(`REM Sprite #${idx}: ${s.name}`);
+          for (let q = 0; q < pat.length; q += 8) {
+            emit(`VDU 23, 28, ${pat.slice(q, q + 8).map(hex2).join(',')}`);
+          }
+        });
+        const s0Cols = encodeSpriteColors(proj.sprites[0], proj.spriteSize);
+        emit('FOR i% = 0 TO 15 : READ c% : SCOL%?i% = c% : NEXT i%');
+        emit('SYS G%, 6, 0, SCOL%');
+        emit('ENDPROC');
+        emit(`DATA ${s0Cols.slice(0, 8).map(hex2).join(',')}`);
+        emit(`DATA ${s0Cols.slice(8, 16).map(hex2).join(',')}`);
+      }
+
+      return { text: lines.join('\r\n'), lineCount: lines.length };
+    }
+
+    // ------------------------------------------------------------------------
+    // MODE 2: Tileset Only
+    // ------------------------------------------------------------------------
+    if (target === 'tiles_basic') {
+      emit(`REM Tileset MSX2 (${proj.tiles.length} tiles ${proj.tileSize}x${proj.tileSize}, modo ${proj.tileMode})`);
+      emit('DEF PROC_cargar_tiles');
+      emitPaletteVdu();
+      if (proj.tileMode === '1bpp' && proj.tileSize === 8) {
+        proj.tiles.forEach((t, idx) => {
+          const code = Math.min(255, tileBaseId + idx);
+          const { pat, col } = encodeTile1bpp(t);
+          emit(`REM Tile ${idx} (codigo VDU ${code})`);
+          emit(`VDU 23, ${code}, ${pat.map(hex2).join(',')}`);
+          emit(`VDU 23, 30, ${col.map(hex2).join(',')}`);
+        });
+      } else {
+        const atlasBytes = buildVramAtlas4bpp(proj.tiles, proj.tileSize).length;
+        const rawBytes = buildSeqTiles4bpp(proj.tiles, proj.tileSize).length;
+        emit(`REM Opcion A (AGX.LIB - recomendada, 0 RAM): carga ${atlasFile} (${atlasBytes}B) a Page 1 (&8000)`);
+        emit(`$&80 = "${atlasFile}"`);
+        emit(`SYS 153, 20, 0, &8000, 0, 0, ${atlasBytes} TO err%, nb%`);
+        emit(`REM Opcion B (GRX.LIB HMMC): *LOAD TILES.RAW a BUF% (${rawBytes}B) y VDU 23,31,4,0,${proj.tiles.length},BUF% AND 255,BUF% DIV 256,${proj.tileSize === 16 ? 1 : 0},0,0`);
+      }
+      emit('ENDPROC');
+      return { text: lines.join('\r\n'), lineCount: lines.length };
+    }
+
+    // ------------------------------------------------------------------------
+    // MODE 3: Tilemap Only
+    // ------------------------------------------------------------------------
+    if (target === 'map_basic') {
+      const total = proj.mapW * proj.mapH;
+      const szBit = proj.tileSize === 16 ? 1 : 0;
+      emit(`REM Tilemap ${proj.mapW}x${proj.mapH} (${total} bytes, solid_thr=${proj.solidThr})`);
+      emit('DEF PROC_cargar_mapa');
+      emit('LOCAL i%, n%, t0%, t1%, t2%, t3%, t4%, t5%, t6%');
+      emit(`SYS 153, 9, 0, ${proj.mapW}, ${proj.mapH}, ${szBit}, 1, 0, ${proj.solidThr}`);
+      emit('SYS 153, 17, 0, 0');
+      const restoreLn = ln + step * 6;
+      emit(`RESTORE ${restoreLn}`);
+      emit(`FOR i% = 0 TO ${total - 1} STEP 7`);
+      emit('  READ n%, t0%, t1%, t2%, t3%, t4%, t5%, t6%');
+      emit('  SYS 153, 18, n%, t0%, t1%, t2%, t3%, t4%, t5%, t6%');
+      emit('NEXT i%');
+      emit('ENDPROC');
+      for (let i = 0; i < total; i += 7) {
+        const cnt = Math.min(7, total - i);
+        const vals = [cnt];
+        for (let k = 0; k < 7; k++) vals.push(k < cnt ? (proj.mapData[i + k] & 0xFF) : 0);
+        emit(`DATA ${vals.join(',')}`);
+      }
+      return { text: lines.join('\r\n'), lineCount: lines.length };
+    }
+
+    // ------------------------------------------------------------------------
+    // MODE 4: Sprites 1x1 GRX.LIB v2.6
+    // ------------------------------------------------------------------------
+    if (target === 'sprites_grx') {
+      const sprMode = proj.spriteSize === 16 ? 2 : 0;
+      const patStep = proj.spriteSize === 16 ? 4 : 1;
+      emit(`REM Sprites Hardware MSX2 Mode 2 para GRX.LIB (${proj.sprites.length} sprites ${proj.spriteSize}x${proj.spriteSize})`);
+      emit('DEF PROC_cargar_sprites_grx');
+      emitPaletteVdu();
+      emit(`VDU 23, 27, 7, ${sprMode}, 0,0,0,0,0,0 : REM ${proj.spriteSize}x${proj.spriteSize}`);
+      proj.sprites.forEach((s, idx) => {
+        const pat = encodeSpritePattern(s, proj.spriteSize);
+        const col = encodeSpriteColors(s, proj.spriteSize);
+        emit(`REM --- Sprite #${idx}: ${s.name} (patron ${idx * patStep}) ---`);
+        emit(`VDU 23, 27, 4, ${idx}, 0,0,0,0,0,0`);
+        emit(`VDU 23, 27, 10, ${idx * patStep}, 0,0,0,0,0,0`);
+        for (let q = 0; q < pat.length; q += 8) {
+          emit(`VDU 23, 28, ${pat.slice(q, q + 8).map(hex2).join(',')}`);
+        }
+        emit(`VDU 23, 29, ${col.slice(0, 8).map(hex2).join(',')}`);
+        if (proj.spriteSize === 16) {
+          emit(`VDU 23, 29, ${col.slice(8, 16).map(hex2).join(',')}`);
+        }
+        emit(`VDU 23, 27, 11, 0,0,0,0,0,0,0 : REM Mostrar sprite #${idx}`);
+      });
+      emit('ENDPROC');
+      return { text: lines.join('\r\n'), lineCount: lines.length };
+    }
+
+    // ------------------------------------------------------------------------
+    // MODE 5: Sprites 1x1 AGX.LIB v1.62
+    // ------------------------------------------------------------------------
+    const sprMode = proj.spriteSize === 16 ? 2 : 0;
+    const patStep = proj.spriteSize === 16 ? 4 : 1;
+    emit('REM Sprites Hardware MSX2 para AGX.LIB v1.62 (Shadow SAT/SCT con rotacion)');
+    emit('DEF PROC_cargar_sprites_agx');
+    emit('LOCAL i%, k%, c%');
+    emit('DIM SCT_TMP% 15');
+    emit('SYS 153, 1, 32, 2 TO ver%, md%, cnt% : REM rot_mode=2 (SAT+SCT sincronizados)');
+    emit(`VDU 23, 27, 7, ${sprMode}, 0,0,0,0,0,0`);
+    emit('VDU 23, 27, 4, 0, 0,0,0,0,0,0 : VDU 23, 27, 10, 0, 0,0,0,0,0,0');
+    proj.sprites.forEach((s, idx) => {
+      const pat = encodeSpritePattern(s, proj.spriteSize);
+      emit(`REM Patron Sprite #${idx}: ${s.name}`);
+      for (let q = 0; q < pat.length; q += 8) {
+        emit(`VDU 23, 28, ${pat.slice(q, q + 8).map(hex2).join(',')}`);
+      }
+    });
+    const restLn = ln + step * 8;
+    emit(`RESTORE ${restLn}`);
+    emit(`FOR i% = 0 TO ${proj.sprites.length - 1}`);
+    emit('  FOR k% = 0 TO 15 : READ c% : SCT_TMP%?k% = c% : NEXT k%');
+    emit('  SYS 153, 6, i%, SCT_TMP%');
+    emit(`  SYS 153, 3, i%, 40 + i% * 24, 96, i% * ${patStep}, 0`);
+    emit('NEXT i%');
+    emit('SYS 153, 7, 0 : REM Volcar Shadow SAT+SCT a VRAM');
+    emit('ENDPROC');
+    proj.sprites.forEach((s, idx) => {
+      const col = encodeSpriteColors(s, proj.spriteSize);
+      emit(`REM Colores SCT Sprite #${idx}: ${s.name}`);
+      emit(`DATA ${col.slice(0, 8).map(hex2).join(',')}`);
+      emit(`DATA ${col.slice(8, 16).map(hex2).join(',')}`);
+    });
+    return { text: lines.join('\r\n'), lineCount: lines.length };
+  }
+
+  // ==========================================================================
+  // Built-in Rich Demo Project + 3 Multi-Plane Boss Metasprites!
+  // ==========================================================================
+  function parseArtTile(rows, cmap) {
+    const t = createEmptyTile(8, 0);
+    for (let y = 0; y < 8; y++) {
+      const s = rows[y] || '........';
+      for (let x = 0; x < 8; x++) t.pixels[y * 8 + x] = cmap[s[x]] ?? 0;
+      const freq = {};
+      for (let x = 0; x < 8; x++) { const c = t.pixels[y * 8 + x]; freq[c] = (freq[c] || 0) + 1; }
+      const sorted = Object.entries(freq).sort((a, b) => b[1] - a[1]);
+      t.rowBg[y] = Number(sorted[0]?.[0] || 0);
+      t.rowFg[y] = Number(sorted[1]?.[0] ?? sorted[0]?.[0] ?? 15);
+    }
+    return t;
+  }
+
+  function parseArtSprite16(name, rows, rowCols, overlayIdx) {
+    const s = createEmptySprite(16, name, 15);
+    for (let y = 0; y < 16; y++) {
+      const line = rows[y] || '................';
+      for (let x = 0; x < 16; x++) s.pixels[y * 16 + x] = (line[x] && line[x] !== '.') ? 1 : 0;
+      const rc = rowCols[y];
+      if (typeof rc === 'number') s.rowColors[y] = { col: rc & 15, cc: (rc & 64) !== 0, ic: false, ec: false };
+      else if (rc) s.rowColors[y] = { col: rc.col & 15, cc: !!rc.cc, ic: !!rc.ic, ec: !!rc.ec };
+    }
+    s.overlayIdx = overlayIdx !== undefined ? overlayIdx : -1;
+    return s;
+  }
+
+  function buildDemoMetasprites() {
+    // 1) Dragon Boss F1 (48x32 = 3x2 sprites of 16x16, wings UP, multicolor!)
+    const drg1 = createEmptyMetasprite(3, 2, 16, 'Dragon Jefe F1', { maxLayers: 2, useCC: true });
+    // 2) Dragon Boss F2 (48x32 = 3x2 sprites of 16x16, wings DOWN + fire breath!)
+    const drg2 = createEmptyMetasprite(3, 2, 16, 'Dragon Jefe F2', { maxLayers: 2, useCC: true });
+
+    const drawEll = (ms, cx, cy, rx, ry, col) => {
+      const W = ms.cols * 16, H = ms.rows * 16;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const dx = (x - cx) / rx, dy = (y - cy) / ry;
+          if (dx * dx + dy * dy <= 1.0) ms.pixels[y * W + x] = col;
+        }
+      }
+    };
+    const drawRect = (ms, x0, y0, x1, y1, col) => {
+      const W = ms.cols * 16, H = ms.rows * 16;
+      for (let y = Math.max(0, y0); y <= Math.min(H - 1, y1); y++) {
+        for (let x = Math.max(0, x0); x <= Math.min(W - 1, x1); x++) ms.pixels[y * W + x] = col;
+      }
+    };
+    const drawTri = (ms, x0, y0, x1, y1, x2, y2, col) => {
+      const W = ms.cols * 16, H = ms.rows * 16;
+      const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
+      const maxX = Math.min(W - 1, Math.ceil(Math.max(x0, x1, x2)));
+      const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
+      const maxY = Math.min(H - 1, Math.ceil(Math.max(y0, y1, y2)));
+      const sign = (ax, ay, bx, by, cx, cy) => (ax - cx) * (by - cy) - (bx - cx) * (ay - cy);
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const d1 = sign(x, y, x0, y0, x1, y1);
+          const d2 = sign(x, y, x1, y1, x2, y2);
+          const d3 = sign(x, y, x2, y2, x0, y0);
+          if (!((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))) ms.pixels[y * W + x] = col;
+        }
+      }
+    };
+
+    const paintDragon = (ms, flapDown) => {
+      // Wings (crimson 14 + gold membrane 9)
+      if (!flapDown) {
+        drawTri(ms, 22, 16, 4, 1, 14, 17, 14);
+        drawTri(ms, 21, 15, 8, 4, 15, 16, 9);
+        drawTri(ms, 26, 16, 44, 1, 34, 17, 14);
+        drawTri(ms, 27, 15, 40, 4, 33, 16, 9);
+      } else {
+        drawTri(ms, 22, 16, 2, 24, 16, 20, 14);
+        drawTri(ms, 21, 17, 7, 22, 16, 19, 9);
+        drawTri(ms, 26, 16, 46, 24, 32, 20, 14);
+        drawTri(ms, 27, 17, 41, 22, 32, 19, 9);
+      }
+      // Body & Belly (red 14 + golden scales 10)
+      drawEll(ms, 24, 18, 9, 8, 14);
+      drawEll(ms, 24, 20, 5, 5, 10);
+      // Tail
+      drawTri(ms, 29, 22, 43, 28, 34, 26, 14);
+      drawTri(ms, 41, 26, 46, 29, 42, 30, 10);
+      // Head + horns + glowing white/gold eyes
+      drawEll(ms, 13, 11, 6, 5, 14);
+      drawRect(ms, 5, 10, 12, 14, 14);
+      drawTri(ms, 15, 7, 18, 2, 19, 8, 15);
+      drawRect(ms, 10, 9, 11, 10, 15); // eye
+      // Legs/claws
+      drawRect(ms, 18, 25, 21, 30, 14); drawRect(ms, 16, 29, 20, 30, 15);
+      drawRect(ms, 27, 25, 30, 30, 14); drawRect(ms, 28, 29, 32, 30, 15);
+      // Fire breath in frame 2!
+      if (flapDown) {
+        drawTri(ms, 6, 12, 0, 9, 0, 16, 9);
+        drawTri(ms, 5, 12, 1, 11, 1, 14, 10);
+      }
+    };
+    paintDragon(drg1, false);
+    paintDragon(drg2, true);
+
+    // 3) Mecha Boss 64x64 (4x4 = 16 cells of 16x16, showcasing up to 24-32 planes!)
+    const mecha = createEmptyMetasprite(4, 4, 16, 'Mecha Boss 64x64', { maxLayers: 2, useCC: true });
+    // Armored shoulders & torso (steel 4/5 + cyan visor 13 + gold core 10 + crimson cannons 14)
+    drawRect(mecha, 16, 14, 47, 42, 4);
+    drawRect(mecha, 20, 18, 43, 38, 5);
+    // Head dome + cyan visor
+    drawEll(mecha, 32, 12, 10, 8, 5);
+    drawRect(mecha, 25, 10, 38, 13, 13);
+    drawRect(mecha, 28, 11, 35, 12, 15);
+    // Shoulder pauldrons & cannons
+    drawRect(mecha, 4, 14, 16, 30, 14); drawRect(mecha, 7, 17, 13, 27, 9);
+    drawRect(mecha, 47, 14, 59, 30, 14); drawRect(mecha, 50, 17, 56, 27, 9);
+    drawRect(mecha, 2, 28, 10, 44, 3); drawRect(mecha, 3, 42, 9, 46, 10);
+    drawRect(mecha, 53, 28, 61, 44, 3); drawRect(mecha, 54, 42, 60, 46, 10);
+    // Glowing chest reactor
+    drawEll(mecha, 32, 28, 6, 6, 14);
+    drawEll(mecha, 32, 28, 4, 4, 10);
+    drawEll(mecha, 32, 28, 2, 2, 15);
+    // Legs & thrusters
+    drawRect(mecha, 16, 42, 27, 60, 4); drawRect(mecha, 14, 56, 28, 62, 5);
+    drawRect(mecha, 36, 42, 47, 60, 4); drawRect(mecha, 35, 56, 49, 62, 5);
+    drawRect(mecha, 19, 46, 24, 54, 13);
+    drawRect(mecha, 39, 46, 44, 54, 13);
+
+    return [drg1, drg2, mecha];
+  }
+
+  function migrateProject(raw) {
+    const p = JSON.parse(JSON.stringify(raw));
+    p.version = 2;
+    if (!Array.isArray(p.metasprites) || p.metasprites.length === 0) {
+      p.metasprites = [createEmptyMetasprite(2, 2, p.spriteSize || 16, 'Metasprite 1', { maxLayers: 2, useCC: true })];
+    }
+    return p;
+  }
+
+  function createDemoProject() {
+    const pal = PALETTE_PRESETS.dungeon.colors.map(c => c.slice());
+    const cm = {
+      '.': 1, '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7,
+      '8': 8, '9': 9, 'A': 10, 'B': 11, 'C': 12, 'D': 13, 'E': 14, 'F': 15,
+    };
+
+    const tiles = [
+      parseArtTile(['11111111','11121111','11111111','12111111','11111111','11111121','11111111','11111111'], cm),
+      parseArtTile(['22222222','21112111','21112111','22222222','11211121','11211121','11211121','22222222'], cm),
+      parseArtTile(['111A1111','119AA111','119FA111','11191111','11878111','11171111','11161111','11111111'], cm),
+      parseArtTile(['18111181','18888881','18111181','18111181','18888881','18111181','18111181','18888881'], cm),
+      parseArtTile(['11111111','11111111','D5DDD5DD','DDDDDDDD','D1DDDD1D','DDDDDDDD','DDD5DDDD','DDDDDDDD'], cm),
+      parseArtTile(['11111111','111EE111','11EFFE11','1EFFEE11','11EEEE11','111EE111','11111111','11111111'], cm),
+      parseArtTile(['11888811','18777781','18766781','18766781','1876A781','18766781','18766781','18766781'], cm),
+      parseArtTile(['11111111','11111111','11111111','15111151','15411541','55411544','54444444','44333333'], cm),
+      parseArtTile(['44444442','43333322','43333322','22222222','33244444','33243333','33243333','22222222'], cm),
+      parseArtTile(['CCCBCCBC','BBBCBBBB','44344344','33323332','32223222','22332233','22222222','21222122'], cm),
+      parseArtTile(['44434442','43313322','43133322','33132222','32213332','32231322','32222122','22222222'], cm),
+      parseArtTile(['88888886','87777776','87877876','87788776','87788776','87877876','87777776','66666666'], cm),
+      parseArtTile(['11111111','18888881','89999998','888AA888','877AA778','87777778','86666668','66666666'], cm),
+      parseArtTile(['15433211','15433211','15433211','15433211','15433211','15433211','15433211','15433211'], cm),
+      parseArtTile(['55555553','54444443','54544543','54444443','54444443','54544543','54444443','33333333'], cm),
+      parseArtTile(['AAAAAAAA','A9999998','A9777798','A9766798','A9766798','A9777798','A9999998','88888888'], cm),
+    ];
+
+    const mapW = 64, mapH = 32;
+    const mapData = createEmptyMap(mapW, mapH, 0);
+    const setM = (x, y, id) => { if (x >= 0 && x < mapW && y >= 0 && y < mapH) mapData[y * mapW + x] = id; };
+
+    for (let y = 2; y < mapH - 2; y++) {
+      for (let x = 1; x < mapW - 1; x++) {
+        if ((y % 6 === 0) || (x % 12 === 0)) setM(x, y, 1);
+      }
+    }
+    for (let x = 0; x < mapW; x++) { setM(x, 0, 8); setM(x, 1, 10); setM(x, mapH - 1, 8); setM(x, mapH - 2, 9); }
+    for (let y = 0; y < mapH; y++) { setM(0, y, 8); setM(mapW - 1, y, 8); }
+    for (let x = 6; x <= 18; x++) setM(x, 22, 9);
+    for (let x = 22; x <= 34; x++) setM(x, 17, 9);
+    for (let x = 38; x <= 54; x++) setM(x, 21, 9);
+    for (let x = 12; x <= 26; x++) setM(x, 11, 14);
+    for (let x = 42; x <= 56; x++) setM(x, 12, 9);
+    for (let y = 22; y <= 29; y++) setM(16, y, 3);
+    for (let y = 17; y <= 21; y++) setM(23, y, 3);
+    for (let y = 11; y <= 16; y++) setM(25, y, 3);
+    for (let y = 12; y <= 20; y++) setM(44, y, 3);
+    for (const px of [8, 20, 36, 52]) for (let y = 2; y < mapH - 2; y++) if (mapData[y * mapW + px] <= 1) setM(px, y, 13);
+    for (const [tx, ty] of [[5, 26], [12, 19], [28, 14], [46, 18], [50, 9], [58, 26]]) setM(tx, ty, 2);
+    for (let x = 22; x <= 32; x++) { setM(x, mapH - 2, 4); setM(x, mapH - 1, 4); }
+    for (let x = 46; x <= 50; x++) setM(x, mapH - 3, 7);
+    setM(10, 21, 11); setM(11, 21, 11); setM(10, 20, 11);
+    setM(30, 16, 12); setM(52, 11, 12);
+    for (const [gx, gy] of [[14, 10], [18, 10], [28, 15], [48, 20], [50, 20], [54, 11]]) setM(gx, gy, 5);
+    setM(60, mapH - 3, 6);
+
+    const sprites = [
+      parseArtSprite16('Caballero F1', [
+        '.....######.....','....########....','....##....##....','....########....',
+        '.....######.....','...##########...','..############..','..###.####.###..',
+        '..###.####.###..','..###.####.###..','....########....','....###..###....',
+        '...###....###...','...###....###...','..####....####..','................',
+      ], [5,5,15,5,4, 13,13,13,13,4, 4,3,3,3,7, 1], 2),
+      parseArtSprite16('Caballero F2', [
+        '.....######.....','....########....','....##....##....','....########....',
+        '.....######.....','...##########...','..############..','..###.####.###..',
+        '..###.####.###..','....########....','....########....','.....######.....',
+        '.....##..##.....','....###..###....','....###..###....','................',
+      ], [5,5,15,5,4, 13,13,13,13,4, 4,3,3,3,7, 1], 2),
+      parseArtSprite16('Capa CC=1 Oro', [
+        '.......##.......','......####......','......####......','................',
+        '................','.............##.','.............##.','............###.',
+        '............##..','............##..','......####......','................',
+        '................','................','................','................',
+      ], Array(16).fill(10 | 64), -1),
+      parseArtSprite16('Murcielago', [
+        '................','.##..........##.','####........####','#####..##..#####',
+        '################','.##############.','..####.##.####..','...##########...',
+        '....########....','.....######.....','......#..#......','................',
+        '................','................','................','................',
+      ], [1,14,14,14,14,14,15,14,6,6,15,1,1,1,1,1], -1),
+    ];
+
+    return {
+      version: 2,
+      name: 'Mazmorra MSX2',
+      palette: pal,
+      tileMode: '4bpp',
+      tileSize: 8,
+      solidThr: 8,
+      tiles,
+      mapW,
+      mapH,
+      mapData,
+      spriteSize: 16,
+      sprites,
+      metasprites: buildDemoMetasprites(),
+    };
+  }
+
+  global.MsxTileSpr = {
+    DEFAULT_MSX2_PALETTE,
+    PALETTE_PRESETS,
+    v9938ToRgb8,
+    rgb3ToHex,
+    isPaletteModified,
+    hex2,
+    createEmptyTile,
+    createEmptySprite,
+    createEmptyMap,
+    createEmptyMetasprite,
+    resizeMetasprite,
+    encodeTile1bpp,
+    enforceTile1bppRow,
+    encodeSpritePattern,
+    encodeSpriteColors,
+    solveRowForCell,
+    compileMetasprite,
+    compileAllMetasprites,
+    renderMetaspriteToCanvas,
+    buildVramAtlas4bpp,
+    buildSeqTiles4bpp,
+    buildMapBinary,
+    buildSpritesSptBinary,
+    buildSpritesSctBinary,
+    buildMetaspritesSptBinary,
+    buildMetaspritesSctBinary,
+    buildMetaspritesMspBinary,
+    renderTileToCanvas,
+    renderSpriteToCanvas,
+    generateCode,
+    migrateProject,
+    createDemoProject,
+  };
+})(window);
+
+</script>
+  <script>
+/* ============================================================================
+ * MSX2 Tile, Map & Metasprite Studio v2.0 — UI & Canvas Controller
+ * ============================================================================ */
+(function () {
+  'use strict';
+
+  const E = window.MsxTileSpr;
+  const $ = (id) => document.getElementById(id);
+
+  const TOOLS = [
+    { id: 'pen',    label: 'Lapiz',   key: 'B' },
+    { id: 'erase',  label: 'Borrar',  key: 'E' },
+    { id: 'fill',   label: 'Relleno', key: 'F' },
+    { id: 'line',   label: 'Linea',   key: 'L' },
+    { id: 'rect',   label: 'Rect',    key: 'R' },
+    { id: 'picker', label: 'Gotas',   key: 'I' },
+  ];
+
+  const state = {
+    proj: E.createDemoProject(),
+    activeStage: 'stageMetasprites', // 'stageTiles', 'stageMap', 'stageSprites', 'stageMetasprites'
+    tool: 'pen',
+    fgColor: 15,
+    bgColor: 1,
+    selTile: 8,
+    selSprite: 0,
+    selMspr: 0,
+    // View options
+    showGrid: true,
+    showSolidOverlay: false,
+    showCamFrame: true,
+    mapZoom: 2,
+    camTileX: 0,
+    camTileY: 6,
+    onionSkin: false,
+    showOverlayLayer: true,
+    // Metasprite editor options
+    msprHwView: true,
+    msprShowPlaneGrid: true,
+    msprShowAnchor: true,
+    msprOnion: false,
+    msprZoom: 0, // 0 = auto fit
+    msprPickAnchorMode: false,
+    msprTestX: 128,
+    msprTestY: 100,
+    msprStageDrag: false,
+    // 1x1 Sprite Animation preview
+    animPlaying: false,
+    animTimer: null,
+    animStart: 0,
+    animEnd: 1,
+    animCur: 0,
+    // Metasprite Animation preview
+    msprAnimPlaying: false,
+    msprAnimTimer: null,
+    msprAnimStart: 0,
+    msprAnimEnd: 1,
+    msprAnimCur: 0,
+    // Drag state
+    drawing: false,
+    drawBtn: 0,
+    dragStart: null,
+    dragCur: null,
+    // History
+    history: [],
+    redoStack: [],
+    // Cached global metasprite compilation
+    lastCompiledAll: null,
+    // Export options
+    exportOpts: {
+      target: 'metasprites_agx',
+      startLine: 10,
+      step: 10,
+      includePal: true,
+      embedMapInDemo: false,
+      atlasFile: 'ATLAS.ATL',
+      mapFile: 'NIVEL1.MAP',
+      tileBaseId: 128,
+    },
+  };
+
+  // ==========================================================================
+  // History (Undo / Redo)
+  // ==========================================================================
+  function pushHistory() {
+    state.history.push(JSON.stringify(state.proj));
+    if (state.history.length > 50) state.history.shift();
+    state.redoStack = [];
+    updateHistoryBtns();
+  }
+
+  function undo() {
+    if (!state.history.length) return;
+    state.redoStack.push(JSON.stringify(state.proj));
+    state.proj = E.migrateProject(JSON.parse(state.history.pop()));
+    clampSelections();
+    syncAll();
+  }
+
+  function redo() {
+    if (!state.redoStack.length) return;
+    state.history.push(JSON.stringify(state.proj));
+    state.proj = E.migrateProject(JSON.parse(state.redoStack.pop()));
+    clampSelections();
+    syncAll();
+  }
+
+  function updateHistoryBtns() {
+    $('btnUndo').disabled = state.history.length === 0;
+    $('btnRedo').disabled = state.redoStack.length === 0;
+  }
+
+  function clampSelections() {
+    if (state.selTile >= state.proj.tiles.length) state.selTile = Math.max(0, state.proj.tiles.length - 1);
+    if (state.selSprite >= state.proj.sprites.length) state.selSprite = Math.max(0, state.proj.sprites.length - 1);
+    if (!state.proj.metasprites || !state.proj.metasprites.length) {
+      state.proj.metasprites = [E.createEmptyMetasprite(2, 2, state.proj.spriteSize, 'Metasprite 0')];
+    }
+    if (state.selMspr >= state.proj.metasprites.length) state.selMspr = Math.max(0, state.proj.metasprites.length - 1);
+  }
+
+  function colHex(idx) {
+    const c = state.proj.palette[(idx || 0) & 15];
+    return E.rgb3ToHex(c[0], c[1], c[2]);
+  }
+
+  // ==========================================================================
+  // Drawing Helpers (Bresenham line, Rect, Flood Fill, Rectangular 2D Transform)
+  // ==========================================================================
+  function bresenhamPts(x0, y0, x1, y1) {
+    const pts = [];
+    let dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
+    let sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy, x = x0, y = y0;
+    while (true) {
+      pts.push([x, y]);
+      if (x === x1 && y === y1) break;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x += sx; }
+      if (e2 <= dx) { err += dx; y += sy; }
+    }
+    return pts;
+  }
+
+  function floodFillGrid(arr, w, h, sx, sy, newVal) {
+    const target = arr[sy * w + sx];
+    if (target === newVal) return;
+    const stack = [[sx, sy]];
+    while (stack.length) {
+      const [x, y] = stack.pop();
+      if (x < 0 || x >= w || y < 0 || y >= h) continue;
+      const idx = y * w + x;
+      if (arr[idx] !== target) continue;
+      arr[idx] = newVal;
+      stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+    }
+  }
+
+  function transform2DRect(arr, w, h, op) {
+    if (op === 'rot90') {
+      const nw = h, nh = w;
+      const out = new Array(nw * nh).fill(0);
+      for (let y = 0; y < nh; y++) {
+        for (let x = 0; x < nw; x++) {
+          // 90 deg clockwise: (x, y) in new gets (y, h - 1 - x) from old
+          const ox = y;
+          const oy = h - 1 - x;
+          out[y * nw + x] = arr[oy * w + ox];
+        }
+      }
+      return { pixels: out, w: nw, h: nh };
+    }
+    const out = arr.slice();
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let sx = x, sy = y;
+        if (op === 'fliph') sx = w - 1 - x;
+        else if (op === 'flipv') sy = h - 1 - y;
+        else if (op === 'shl') sx = (x + 1) % w;
+        else if (op === 'shr') sx = (x + w - 1) % w;
+        else if (op === 'shu') sy = (y + 1) % h;
+        else if (op === 'shd') sy = (y + h - 1) % h;
+        out[y * w + x] = arr[sy * w + sx];
+      }
+    }
+    return { pixels: out, w, h };
+  }
+
+  // ==========================================================================
+  // Stage Switching Helper
+  // ==========================================================================
+  function switchStage(stageId) {
+    state.activeStage = stageId;
+    document.querySelectorAll('.stage-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.stage === stageId));
+    document.querySelectorAll('.stage-pane').forEach(p => p.classList.toggle('active', p.id === stageId));
+    if (stageId === 'stageTiles') renderTileEditor();
+    if (stageId === 'stageMap') renderMapCanvas();
+    if (stageId === 'stageSprites') renderSpriteEditor();
+    if (stageId === 'stageMetasprites') renderMetaspriteEditor();
+  }
+
+  // ==========================================================================
+  // Left Sidebar: Tools, Palette & Banks (Metasprites + Sprites 1x1 + Tiles)
+  // ==========================================================================
+  function buildToolGrid() {
+    const g = $('toolGrid');
+    g.innerHTML = '';
+    for (const t of TOOLS) {
+      const b = document.createElement('button');
+      b.className = 'tool-btn' + (state.tool === t.id ? ' active' : '');
+      b.dataset.tool = t.id;
+      b.innerHTML = `<span>${t.label}</span><span class="k">${t.key}</span>`;
+      b.addEventListener('click', () => selectTool(t.id));
+      g.appendChild(b);
+    }
+  }
+
+  function selectTool(id) {
+    state.tool = id;
+    state.msprPickAnchorMode = false;
+    $('btnMsprPickAnchor').classList.remove('active');
+    document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === id));
+  }
+
+  function renderPaletteUI() {
+    $('fgChip').style.background = colHex(state.fgColor);
+    $('fgLbl').textContent = `FG:${state.fgColor}${state.fgColor === 0 ? ' (Tr)' : ''}`;
+    $('bgChip').style.background = colHex(state.bgColor);
+    $('bgLbl').textContent = `BG:${state.bgColor}`;
+
+    const g = $('paletteGrid');
+    g.innerHTML = '';
+    for (let i = 0; i < 16; i++) {
+      const sw = document.createElement('div');
+      sw.className = 'swatch';
+      if (i === state.fgColor) sw.classList.add('sel-fg');
+      if (i === state.bgColor) sw.classList.add('sel-bg');
+      if (E.isPaletteModified(state.proj.palette, i)) sw.classList.add('modified');
+      const [r, gr, b] = state.proj.palette[i];
+      sw.style.background = E.rgb3ToHex(r, gr, b);
+      sw.textContent = i.toString(16).toUpperCase();
+      sw.title = `Color ${i}${i === 0 ? ' (Transparente en sprites)' : ''} — RGB(${r},${gr},${b})\nClic izq: FG | Clic der: BG`;
+      sw.addEventListener('click', () => { state.fgColor = i; renderPaletteUI(); });
+      sw.addEventListener('contextmenu', (e) => { e.preventDefault(); state.bgColor = i; renderPaletteUI(); });
+      g.appendChild(sw);
+    }
+
+    const [r, gr, b] = state.proj.palette[state.fgColor];
+    $('palEditLbl').textContent = `Color ${state.fgColor} (SYS 153,23,${state.fgColor},${r},${gr},${b})`;
+    $('palR').value = r; $('palRVal').textContent = r;
+    $('palG').value = gr; $('palGVal').textContent = gr;
+    $('palB').value = b; $('palBVal').textContent = b;
+  }
+
+  function renderTilesetBank() {
+    const g = $('tileBankGrid');
+    g.innerHTML = '';
+    const sz = state.proj.tileSize;
+    state.proj.tiles.forEach((tile, idx) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'tile-thumb' + (idx === state.selTile ? ' selected' : '') + (idx >= state.proj.solidThr ? ' solid' : '');
+      wrap.title = `Tile #${idx}${idx >= state.proj.solidThr ? ' (SOLIDO)' : ' (pasable)'}`;
+      const c = document.createElement('canvas');
+      E.renderTileToCanvas(c, tile, sz, state.proj.palette);
+      const idLbl = document.createElement('span');
+      idLbl.className = 'tid';
+      idLbl.textContent = String(idx);
+      wrap.appendChild(c);
+      wrap.appendChild(idLbl);
+      wrap.addEventListener('click', () => {
+        state.selTile = idx;
+        renderTilesetBank();
+        renderTileEditor();
+      });
+      g.appendChild(wrap);
+    });
+    $('tileBankCount').textContent = `${state.proj.tiles.length}`;
+  }
+
+  function renderSpriteBank() {
+    const g = $('spriteBankGrid');
+    g.innerHTML = '';
+    const sz = state.proj.spriteSize;
+    state.proj.sprites.forEach((spr, idx) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'tile-thumb' + (idx === state.selSprite ? ' selected' : '');
+      wrap.title = `Sprite 1x1 #${idx}: ${spr.name}`;
+      const c = document.createElement('canvas');
+      const ov = (spr.overlayIdx >= 0 && spr.overlayIdx < state.proj.sprites.length) ? state.proj.sprites[spr.overlayIdx] : null;
+      E.renderSpriteToCanvas(c, spr, ov, sz, state.proj.palette, '#0c1220');
+      const idLbl = document.createElement('span');
+      idLbl.className = 'tid';
+      idLbl.textContent = `#${idx}`;
+      wrap.appendChild(c);
+      wrap.appendChild(idLbl);
+      wrap.addEventListener('click', () => {
+        state.selSprite = idx;
+        renderSpriteBank();
+        switchStage('stageSprites');
+      });
+      g.appendChild(wrap);
+    });
+    $('sprBankCount').textContent = `${state.proj.sprites.length}`;
+  }
+
+  function renderMetaspriteBank() {
+    const g = $('msprBankGrid');
+    g.innerHTML = '';
+    const sz = state.proj.spriteSize;
+    const compAll = state.lastCompiledAll || E.compileAllMetasprites(state.proj.metasprites, sz);
+    state.proj.metasprites.forEach((ms, idx) => {
+      const fr = compAll.frames[idx];
+      const wrap = document.createElement('div');
+      wrap.className = 'mspr-thumb' + (idx === state.selMspr ? ' selected' : '');
+      wrap.title = `Metasprite #${idx}: ${ms.name} (${fr.physW}x${fr.physH}, ${fr.planeCount} planos, max ${fr.maxPerScanline}/scanline)`;
+      const c = document.createElement('canvas');
+      E.renderMetaspriteToCanvas(c, ms, fr, sz, state.proj.palette, { hwView: true, bgRgb: [10, 14, 24, 255] });
+      const mtag = document.createElement('span');
+      mtag.className = 'mtag';
+      mtag.textContent = `#${idx} ${fr.physW}×${fr.physH}`;
+      const ptag = document.createElement('span');
+      ptag.className = 'ptag' + (fr.planeCount > 32 || fr.maxPerScanline > 8 ? ' over' : (fr.planeCount > 24 ? ' warn' : ''));
+      ptag.textContent = `${fr.planeCount}p`;
+      wrap.appendChild(c);
+      wrap.appendChild(mtag);
+      wrap.appendChild(ptag);
+      wrap.addEventListener('click', () => {
+        state.selMspr = idx;
+        renderMetaspriteBank();
+        switchStage('stageMetasprites');
+      });
+      g.appendChild(wrap);
+    });
+    $('msprBankCount').textContent = `${state.proj.metasprites.length}`;
+  }
+
+  // ==========================================================================
+  // STAGE 1: TILE PIXEL EDITOR
+  // ==========================================================================
+  function renderTileEditor(previewPts, previewCol) {
+    const tile = state.proj.tiles[state.selTile];
+    if (!tile) return;
+    const sz = state.proj.tileSize;
+    const cellPx = sz === 8 ? 36 : 22;
+    const c = $('tileCanvas');
+    c.width = sz * cellPx;
+    c.height = sz * cellPx;
+    const ctx = c.getContext('2d');
+
+    for (let y = 0; y < sz; y++) {
+      for (let x = 0; x < sz; x++) {
+        ctx.fillStyle = colHex(tile.pixels[y * sz + x] & 15);
+        ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx);
+      }
+    }
+
+    if (previewPts && previewPts.length) {
+      ctx.fillStyle = colHex(previewCol);
+      for (const [px, py] of previewPts) {
+        if (px >= 0 && px < sz && py >= 0 && py < sz) {
+          ctx.fillRect(px * cellPx + 2, py * cellPx + 2, cellPx - 4, cellPx - 4);
+        }
+      }
+    }
+
+    if (state.showGrid) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= sz; i++) {
+        const p = i * cellPx + 0.5;
+        ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, c.height); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(c.width, p); ctx.stroke();
+      }
+    }
+
+    const pc = $('tileRepeatCanvas');
+    const pScale = sz === 8 ? 3 : 2;
+    pc.width = sz * 3 * pScale;
+    pc.height = sz * 3 * pScale;
+    const pctx = pc.getContext('2d');
+    const tmp = document.createElement('canvas');
+    E.renderTileToCanvas(tmp, tile, sz, state.proj.palette);
+    pctx.imageSmoothingEnabled = false;
+    for (let ty = 0; ty < 3; ty++) {
+      for (let tx = 0; tx < 3; tx++) {
+        pctx.drawImage(tmp, tx * sz * pScale, ty * sz * pScale, sz * pScale, sz * pScale);
+      }
+    }
+
+    const attrBox = $('tile1bppPanel');
+    const is1bpp = state.proj.tileMode === '1bpp' && sz === 8;
+    attrBox.style.display = is1bpp ? 'flex' : 'none';
+    if (is1bpp) {
+      let html = '<div class="row-attr-hdr"><span>Fila</span><span>FG / BG (&amp;TF)</span></div>';
+      for (let y = 0; y < 8; y++) {
+        const fg = tile.rowFg[y] & 15, bg = tile.rowBg[y] & 15;
+        html += `<div class="row-attr-item">
+          <span class="rn">Y${y}</span>
+          <span class="mini-sw" data-trow-fg="${y}" style="background:${colHex(fg)}">${fg.toString(16).toUpperCase()}</span>
+          <span class="mini-sw" data-trow-bg="${y}" style="background:${colHex(bg)}">${bg.toString(16).toUpperCase()}</span>
+          <span style="margin-left:auto;color:var(--muted);">${E.hex2((fg << 4) | bg)}</span>
+        </div>`;
+      }
+      attrBox.innerHTML = html;
+      attrBox.querySelectorAll('[data-trow-fg]').forEach(el => {
+        el.addEventListener('click', () => {
+          const y = Number(el.dataset.trowFg); pushHistory();
+          tile.rowFg[y] = state.fgColor; E.enforceTile1bppRow(tile, y); syncVisualsAndCode();
+        });
+      });
+      attrBox.querySelectorAll('[data-trow-bg]').forEach(el => {
+        el.addEventListener('click', () => {
+          const y = Number(el.dataset.trowBg); pushHistory();
+          tile.rowBg[y] = state.bgColor; E.enforceTile1bppRow(tile, y); syncVisualsAndCode();
+        });
+      });
+    }
+
+    $('tileInfoLbl').textContent = `Tile #${state.selTile} (${sz}x${sz} ${state.proj.tileMode}) · ${state.selTile >= state.proj.solidThr ? 'SOLIDO (colision)' : 'Pasable'}`;
+  }
+
+  function paintTilePixel(x, y, col, isRightBtn) {
+    const tile = state.proj.tiles[state.selTile];
+    const sz = state.proj.tileSize;
+    if (!tile || x < 0 || x >= sz || y < 0 || y >= sz) return;
+    if (state.proj.tileMode === '1bpp' && sz === 8) {
+      if (state.tool === 'erase' || isRightBtn) tile.pixels[y * 8 + x] = tile.rowBg[y] & 15;
+      else { tile.rowFg[y] = col & 15; tile.pixels[y * 8 + x] = col & 15; E.enforceTile1bppRow(tile, y); }
+    } else {
+      tile.pixels[y * sz + x] = col & 15;
+    }
+  }
+
+  function bindTileCanvasEvents() {
+    const c = $('tileCanvas');
+    c.addEventListener('contextmenu', e => e.preventDefault());
+    const getPos = (e) => {
+      const r = c.getBoundingClientRect();
+      const sz = state.proj.tileSize;
+      return {
+        x: Math.max(0, Math.min(sz - 1, Math.floor(((e.clientX - r.left) / r.width) * sz))),
+        y: Math.max(0, Math.min(sz - 1, Math.floor(((e.clientY - r.top) / r.height) * sz))),
+      };
+    };
+
+    c.addEventListener('mousedown', (e) => {
+      const pos = getPos(e);
+      const tile = state.proj.tiles[state.selTile];
+      const sz = state.proj.tileSize;
+      const isRight = e.button === 2;
+      const col = state.tool === 'erase' ? state.bgColor : (isRight ? state.bgColor : state.fgColor);
+
+      if (state.tool === 'picker') {
+        const picked = tile.pixels[pos.y * sz + pos.x];
+        if (isRight) state.bgColor = picked; else state.fgColor = picked;
+        renderPaletteUI(); return;
+      }
+      if (state.tool === 'fill') {
+        pushHistory();
+        floodFillGrid(tile.pixels, sz, sz, pos.x, pos.y, col);
+        if (state.proj.tileMode === '1bpp' && sz === 8) {
+          for (let y = 0; y < 8; y++) { tile.rowFg[y] = state.fgColor; E.enforceTile1bppRow(tile, y); }
+        }
+        syncVisualsAndCode(); return;
+      }
+      pushHistory();
+      state.drawing = true; state.drawBtn = e.button; state.dragStart = pos; state.dragCur = pos;
+      if (state.tool === 'pen' || state.tool === 'erase') {
+        paintTilePixel(pos.x, pos.y, col, isRight);
+        renderTileEditor(); renderTilesetBank();
+      } else {
+        renderTileEditor([[pos.x, pos.y]], col);
+      }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!state.drawing || state.activeStage !== 'stageTiles') return;
+      const pos = getPos(e); state.dragCur = pos;
+      const isRight = state.drawBtn === 2;
+      const col = state.tool === 'erase' ? state.bgColor : (isRight ? state.bgColor : state.fgColor);
+      $('statusCoords').innerHTML = `Tile #${state.selTile} | px: <strong>(${pos.x}, ${pos.y})</strong>`;
+
+      if (state.tool === 'pen' || state.tool === 'erase') {
+        paintTilePixel(pos.x, pos.y, col, isRight); renderTileEditor();
+      } else if (state.tool === 'line' && state.dragStart) {
+        renderTileEditor(bresenhamPts(state.dragStart.x, state.dragStart.y, pos.x, pos.y), col);
+      } else if (state.tool === 'rect' && state.dragStart) {
+        const pts = [];
+        const x0 = Math.min(state.dragStart.x, pos.x), x1 = Math.max(state.dragStart.x, pos.x);
+        const y0 = Math.min(state.dragStart.y, pos.y), y1 = Math.max(state.dragStart.y, pos.y);
+        for (let x = x0; x <= x1; x++) pts.push([x, y0], [x, y1]);
+        for (let y = y0; y <= y1; y++) pts.push([x0, y], [x1, y]);
+        renderTileEditor(pts, col);
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!state.drawing || state.activeStage !== 'stageTiles') return;
+      const isRight = state.drawBtn === 2;
+      const col = state.tool === 'erase' ? state.bgColor : (isRight ? state.bgColor : state.fgColor);
+      if ((state.tool === 'line' || state.tool === 'rect') && state.dragStart && state.dragCur) {
+        if (state.tool === 'line') {
+          for (const [px, py] of bresenhamPts(state.dragStart.x, state.dragStart.y, state.dragCur.x, state.dragCur.y)) paintTilePixel(px, py, col, isRight);
+        } else {
+          const x0 = Math.min(state.dragStart.x, state.dragCur.x), x1 = Math.max(state.dragStart.x, state.dragCur.x);
+          const y0 = Math.min(state.dragStart.y, state.dragCur.y), y1 = Math.max(state.dragStart.y, state.dragCur.y);
+          for (let x = x0; x <= x1; x++) { paintTilePixel(x, y0, col, isRight); paintTilePixel(x, y1, col, isRight); }
+          for (let y = y0; y <= y1; y++) { paintTilePixel(x0, y, col, isRight); paintTilePixel(x1, y, col, isRight); }
+        }
+      }
+      state.drawing = false; state.dragStart = null;
+      syncVisualsAndCode();
+    });
+  }
+
+  // ==========================================================================
+  // STAGE 2: TILEMAP EDITOR
+  // ==========================================================================
+  function renderMapCanvas(previewRect) {
+    const c = $('mapCanvas');
+    const sz = state.proj.tileSize;
+    const scale = state.mapZoom;
+    const cell = sz * scale;
+    const W = state.proj.mapW * cell;
+    const H = state.proj.mapH * cell;
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+
+    const cache = state.proj.tiles.map(t => {
+      const tc = document.createElement('canvas');
+      E.renderTileToCanvas(tc, t, sz, state.proj.palette);
+      return tc;
+    });
+
+    for (let y = 0; y < state.proj.mapH; y++) {
+      for (let x = 0; x < state.proj.mapW; x++) {
+        const tid = state.proj.mapData[y * state.proj.mapW + x] || 0;
+        const tc = cache[tid];
+        if (tc) ctx.drawImage(tc, x * cell, y * cell, cell, cell);
+        else { ctx.fillStyle = '#000'; ctx.fillRect(x * cell, y * cell, cell, cell); }
+        if (state.showSolidOverlay && tid >= state.proj.solidThr) {
+          ctx.fillStyle = 'rgba(246, 173, 85, 0.32)'; ctx.fillRect(x * cell, y * cell, cell, cell);
+          ctx.strokeStyle = 'rgba(246, 173, 85, 0.85)'; ctx.strokeRect(x * cell + 0.5, y * cell + 0.5, cell - 1, cell - 1);
+        }
+      }
+    }
+
+    if (previewRect) {
+      const [x0, y0, x1, y1] = previewRect;
+      ctx.fillStyle = 'rgba(74, 163, 255, 0.35)';
+      ctx.fillRect(x0 * cell, y0 * cell, (x1 - x0 + 1) * cell, (y1 - y0 + 1) * cell);
+      ctx.strokeStyle = '#73bdff';
+      ctx.strokeRect(x0 * cell + 0.5, y0 * cell + 0.5, (x1 - x0 + 1) * cell - 1, (y1 - y0 + 1) * cell - 1);
+    }
+
+    if (state.showGrid && cell >= 8) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1;
+      for (let x = 0; x <= state.proj.mapW; x++) { ctx.beginPath(); ctx.moveTo(x * cell + 0.5, 0); ctx.lineTo(x * cell + 0.5, H); ctx.stroke(); }
+      for (let y = 0; y <= state.proj.mapH; y++) { ctx.beginPath(); ctx.moveTo(0, y * cell + 0.5); ctx.lineTo(W, y * cell + 0.5); ctx.stroke(); }
+    }
+
+    if (state.showCamFrame) {
+      const vw = sz === 8 ? 32 : 16, vh = sz === 8 ? 26 : 13;
+      const cx = Math.max(0, Math.min(Math.max(0, state.proj.mapW - vw), state.camTileX));
+      const cy = Math.max(0, Math.min(Math.max(0, state.proj.mapH - vh), state.camTileY));
+      state.camTileX = cx; state.camTileY = cy;
+      ctx.save();
+      ctx.strokeStyle = '#68d391'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+      ctx.strokeRect(cx * cell + 1, cy * cell + 1, Math.min(vw, state.proj.mapW) * cell - 2, Math.min(vh, state.proj.mapH) * cell - 2);
+      ctx.fillStyle = 'rgba(15, 25, 20, 0.85)'; ctx.fillRect(cx * cell + 4, cy * cell + 4, 152, 16);
+      ctx.fillStyle = '#68d391'; ctx.font = 'bold 10px monospace';
+      ctx.fillText(`Cam MSX2 (${cx},${cy}) [Flechas]`, cx * cell + 8, cy * cell + 15);
+      ctx.restore();
+    }
+  }
+
+  function bindMapCanvasEvents() {
+    const c = $('mapCanvas');
+    c.addEventListener('contextmenu', e => e.preventDefault());
+    const getTilePos = (e) => {
+      const r = c.getBoundingClientRect();
+      const cell = state.proj.tileSize * state.mapZoom;
+      return {
+        x: Math.max(0, Math.min(state.proj.mapW - 1, Math.floor((e.clientX - r.left) / cell))),
+        y: Math.max(0, Math.min(state.proj.mapH - 1, Math.floor((e.clientY - r.top) / cell))),
+      };
+    };
+
+    c.addEventListener('mousedown', (e) => {
+      const pos = getTilePos(e);
+      if (e.button === 2 || state.tool === 'picker') {
+        state.selTile = state.proj.mapData[pos.y * state.proj.mapW + pos.x] || 0;
+        renderTilesetBank(); renderTileEditor(); return;
+      }
+      const tid = state.tool === 'erase' ? 0 : state.selTile;
+      if (state.tool === 'fill') {
+        pushHistory();
+        floodFillGrid(state.proj.mapData, state.proj.mapW, state.proj.mapH, pos.x, pos.y, tid);
+        renderMapCanvas(); refreshCode(); return;
+      }
+      pushHistory();
+      state.drawing = true; state.dragStart = pos; state.dragCur = pos;
+      if (state.tool === 'rect') renderMapCanvas([pos.x, pos.y, pos.x, pos.y]);
+      else { state.proj.mapData[pos.y * state.proj.mapW + pos.x] = tid; renderMapCanvas(); }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (state.activeStage !== 'stageMap') return;
+      const r = c.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+        const pos = getTilePos(e);
+        const curTid = state.proj.mapData[pos.y * state.proj.mapW + pos.x] || 0;
+        $('statusCoords').innerHTML = `Mapa (${state.proj.mapW}x${state.proj.mapH}) | Celda: <strong>(${pos.x}, ${pos.y})</strong> | Tile: <strong>#${curTid}</strong>${curTid >= state.proj.solidThr ? ' [SOLIDO]' : ''}`;
+      }
+      if (!state.drawing) return;
+      const pos = getTilePos(e); state.dragCur = pos;
+      const tid = state.tool === 'erase' ? 0 : state.selTile;
+      if (state.tool === 'rect' && state.dragStart) {
+        renderMapCanvas([Math.min(state.dragStart.x, pos.x), Math.min(state.dragStart.y, pos.y), Math.max(state.dragStart.x, pos.x), Math.max(state.dragStart.y, pos.y)]);
+      } else {
+        state.proj.mapData[pos.y * state.proj.mapW + pos.x] = tid; renderMapCanvas();
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!state.drawing || state.activeStage !== 'stageMap') return;
+      if (state.tool === 'rect' && state.dragStart && state.dragCur) {
+        const tid = state.selTile;
+        const x0 = Math.min(state.dragStart.x, state.dragCur.x), x1 = Math.max(state.dragStart.x, state.dragCur.x);
+        const y0 = Math.min(state.dragStart.y, state.dragCur.y), y1 = Math.max(state.dragStart.y, state.dragCur.y);
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) state.proj.mapData[y * state.proj.mapW + x] = tid;
+      }
+      state.drawing = false; state.dragStart = null;
+      renderMapCanvas(); refreshCode();
+    });
+  }
+
+  // ==========================================================================
+  // STAGE 3: 1x1 SPRITE EDITOR (MODE 2, 8x8 / 16x16, SCT + CC=1)
+  // ==========================================================================
+  function renderSpriteEditor(previewPts, previewBit) {
+    const spr = state.proj.sprites[state.selSprite];
+    if (!spr) return;
+    const sz = state.proj.spriteSize;
+    const cellPx = sz === 8 ? 36 : 22;
+    const c = $('spriteCanvas');
+    c.width = sz * cellPx; c.height = sz * cellPx;
+    const ctx = c.getContext('2d');
+
+    for (let y = 0; y < sz; y++) {
+      for (let x = 0; x < sz; x++) {
+        ctx.fillStyle = ((x + y) & 1) ? '#111622' : '#0b0f18';
+        ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx);
+      }
+    }
+
+    if (state.onionSkin && state.selSprite > 0) {
+      const prev = state.proj.sprites[state.selSprite - 1];
+      ctx.fillStyle = 'rgba(115, 189, 255, 0.22)';
+      for (let y = 0; y < sz; y++) for (let x = 0; x < sz; x++) if (prev.pixels[y * sz + x]) ctx.fillRect(x * cellPx + 2, y * cellPx + 2, cellPx - 4, cellPx - 4);
+    }
+
+    const ov = (state.showOverlayLayer && spr.overlayIdx >= 0 && spr.overlayIdx < state.proj.sprites.length && spr.overlayIdx !== state.selSprite)
+      ? state.proj.sprites[spr.overlayIdx] : null;
+
+    for (let y = 0; y < sz; y++) {
+      const rc1 = spr.rowColors[y] || { col: 15, cc: false };
+      const rc2 = ov ? (ov.rowColors[y] || { col: 10, cc: true }) : null;
+      for (let x = 0; x < sz; x++) {
+        const b1 = spr.pixels[y * sz + x] ? 1 : 0;
+        const b2 = (ov && ov.pixels[y * sz + x]) ? 1 : 0;
+        if (!b1 && !b2) continue;
+        const colIdx = (b1 && b2) ? ((rc2 && rc2.cc) ? ((rc1.col | rc2.col) & 15) : (rc2 ? rc2.col : rc1.col)) : (b1 ? rc1.col : rc2.col);
+        ctx.fillStyle = colHex(colIdx);
+        ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx);
+        if (!b1 && b2) { ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.strokeRect(x * cellPx + 2, y * cellPx + 2, cellPx - 4, cellPx - 4); }
+      }
+    }
+
+    if (previewPts && previewPts.length) {
+      ctx.fillStyle = previewBit ? 'rgba(255,255,255,0.65)' : 'rgba(229,83,83,0.65)';
+      for (const [px, py] of previewPts) if (px >= 0 && px < sz && py >= 0 && py < sz) ctx.fillRect(px * cellPx + 3, py * cellPx + 3, cellPx - 6, cellPx - 6);
+    }
+
+    if (state.showGrid) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1;
+      for (let i = 0; i <= sz; i++) {
+        const p = i * cellPx + 0.5;
+        ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, c.height); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(c.width, p); ctx.stroke();
+      }
+      if (sz === 16) {
+        ctx.strokeStyle = 'rgba(183, 148, 244, 0.55)';
+        ctx.beginPath();
+        ctx.moveTo(8 * cellPx + 0.5, 0); ctx.lineTo(8 * cellPx + 0.5, c.height);
+        ctx.moveTo(0, 8 * cellPx + 0.5); ctx.lineTo(c.width, 8 * cellPx + 0.5);
+        ctx.stroke();
+      }
+    }
+
+    const strip = $('sprRowColors');
+    let html = '<div class="row-attr-hdr"><span>Fila</span><span>SCT Color + Flags</span></div>';
+    for (let y = 0; y < sz; y++) {
+      const rc = spr.rowColors[y] || { col: 15, cc: false, ic: false, ec: false };
+      html += `<div class="row-attr-item">
+        <span class="rn">${String(y).padStart(2, '0')}</span>
+        <span class="mini-sw" data-srow-col="${y}" style="background:${colHex(rc.col)}">${rc.col.toString(16).toUpperCase()}</span>
+        <button class="flag-pill${rc.cc ? ' on' : ''}" data-srow-cc="${y}">CC</button>
+        <button class="flag-pill${rc.ic ? ' on' : ''}" data-srow-ic="${y}">IC</button>
+        <button class="flag-pill${rc.ec ? ' on' : ''}" data-srow-ec="${y}">EC</button>
+      </div>`;
+    }
+    strip.innerHTML = html;
+    strip.querySelectorAll('[data-srow-col]').forEach(el => el.addEventListener('click', () => { pushHistory(); spr.rowColors[Number(el.dataset.srowCol)].col = state.fgColor; syncVisualsAndCode(); }));
+    strip.querySelectorAll('[data-srow-cc]').forEach(el => el.addEventListener('click', () => { pushHistory(); const y = Number(el.dataset.srowCc); spr.rowColors[y].cc = !spr.rowColors[y].cc; syncVisualsAndCode(); }));
+    strip.querySelectorAll('[data-srow-ic]').forEach(el => el.addEventListener('click', () => { pushHistory(); const y = Number(el.dataset.srowIc); spr.rowColors[y].ic = !spr.rowColors[y].ic; syncVisualsAndCode(); }));
+    strip.querySelectorAll('[data-srow-ec]').forEach(el => el.addEventListener('click', () => { pushHistory(); const y = Number(el.dataset.srowEc); spr.rowColors[y].ec = !spr.rowColors[y].ec; syncVisualsAndCode(); }));
+
+    $('sprNameInp').value = spr.name || '';
+    const ovSel = $('sprOverlaySel');
+    ovSel.innerHTML = '<option value="-1">Sin capa CC=1</option>';
+    state.proj.sprites.forEach((os, idx) => {
+      if (idx === state.selSprite) return;
+      const o = document.createElement('option');
+      o.value = String(idx); o.textContent = `#${idx} ${os.name}`;
+      if (idx === spr.overlayIdx) o.selected = true;
+      ovSel.appendChild(o);
+    });
+    renderSpriteAnimPreview(state.selSprite);
+  }
+
+  function renderSpriteAnimPreview(idx) {
+    const spr = state.proj.sprites[idx];
+    if (!spr) return;
+    const sz = state.proj.spriteSize;
+    const ov = (state.showOverlayLayer && spr.overlayIdx >= 0 && spr.overlayIdx < state.proj.sprites.length && spr.overlayIdx !== idx)
+      ? state.proj.sprites[spr.overlayIdx] : null;
+    const tmp = document.createElement('canvas');
+    E.renderSpriteToCanvas(tmp, spr, ov, sz, state.proj.palette, '#0c1220');
+    const pc = $('sprAnimCanvas');
+    const pScale = sz === 16 ? 4 : 8;
+    pc.width = sz * pScale; pc.height = sz * pScale;
+    const ctx = pc.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tmp, 0, 0, pc.width, pc.height);
+  }
+
+  function bindSpriteCanvasEvents() {
+    const c = $('spriteCanvas');
+    c.addEventListener('contextmenu', e => e.preventDefault());
+    const getPos = (e) => {
+      const r = c.getBoundingClientRect();
+      const sz = state.proj.spriteSize;
+      return {
+        x: Math.max(0, Math.min(sz - 1, Math.floor(((e.clientX - r.left) / r.width) * sz))),
+        y: Math.max(0, Math.min(sz - 1, Math.floor(((e.clientY - r.top) / r.height) * sz))),
+      };
+    };
+
+    c.addEventListener('mousedown', (e) => {
+      const pos = getPos(e);
+      const spr = state.proj.sprites[state.selSprite];
+      const sz = state.proj.spriteSize;
+      const bit = (e.button === 2 || state.tool === 'erase') ? 0 : 1;
+      if (state.tool === 'picker') { state.fgColor = (spr.rowColors[pos.y]?.col) ?? 15; renderPaletteUI(); return; }
+      if (state.tool === 'fill') { pushHistory(); floodFillGrid(spr.pixels, sz, sz, pos.x, pos.y, bit); syncVisualsAndCode(); return; }
+      pushHistory();
+      state.drawing = true; state.drawBtn = e.button; state.dragStart = pos; state.dragCur = pos;
+      if (state.tool === 'pen' || state.tool === 'erase') { spr.pixels[pos.y * sz + pos.x] = bit; renderSpriteEditor(); }
+      else renderSpriteEditor([[pos.x, pos.y]], bit);
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!state.drawing || state.activeStage !== 'stageSprites') return;
+      const pos = getPos(e); state.dragCur = pos;
+      const spr = state.proj.sprites[state.selSprite];
+      const sz = state.proj.spriteSize;
+      const bit = (state.drawBtn === 2 || state.tool === 'erase') ? 0 : 1;
+      $('statusCoords').innerHTML = `Sprite 1x1 #${state.selSprite} | px: <strong>(${pos.x}, ${pos.y})</strong>`;
+      if (state.tool === 'pen' || state.tool === 'erase') { spr.pixels[pos.y * sz + pos.x] = bit; renderSpriteEditor(); }
+      else if (state.tool === 'line' && state.dragStart) renderSpriteEditor(bresenhamPts(state.dragStart.x, state.dragStart.y, pos.x, pos.y), bit);
+      else if (state.tool === 'rect' && state.dragStart) {
+        const pts = [];
+        const x0 = Math.min(state.dragStart.x, pos.x), x1 = Math.max(state.dragStart.x, pos.x);
+        const y0 = Math.min(state.dragStart.y, pos.y), y1 = Math.max(state.dragStart.y, pos.y);
+        for (let x = x0; x <= x1; x++) pts.push([x, y0], [x, y1]);
+        for (let y = y0; y <= y1; y++) pts.push([x0, y], [x1, y]);
+        renderSpriteEditor(pts, bit);
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!state.drawing || state.activeStage !== 'stageSprites') return;
+      const spr = state.proj.sprites[state.selSprite];
+      const sz = state.proj.spriteSize;
+      const bit = (state.drawBtn === 2 || state.tool === 'erase') ? 0 : 1;
+      if ((state.tool === 'line' || state.tool === 'rect') && state.dragStart && state.dragCur) {
+        if (state.tool === 'line') {
+          for (const [px, py] of bresenhamPts(state.dragStart.x, state.dragStart.y, state.dragCur.x, state.dragCur.y)) spr.pixels[py * sz + px] = bit;
+        } else {
+          const x0 = Math.min(state.dragStart.x, state.dragCur.x), x1 = Math.max(state.dragStart.x, state.dragCur.x);
+          const y0 = Math.min(state.dragStart.y, state.dragCur.y), y1 = Math.max(state.dragStart.y, state.dragCur.y);
+          for (let x = x0; x <= x1; x++) { spr.pixels[y0 * sz + x] = bit; spr.pixels[y1 * sz + x] = bit; }
+          for (let y = y0; y <= y1; y++) { spr.pixels[y * sz + x0] = bit; spr.pixels[y * sz + x1] = bit; }
+        }
+      }
+      state.drawing = false; state.dragStart = null;
+      syncVisualsAndCode();
+    });
+  }
+
+  // ==========================================================================
+  // STAGE 4 (NEW v2.0): MULTI-PLANE METASPRITE EDITOR + SCANLINE METER + TESTER
+  // ==========================================================================
+  function getMsprCellPx(W, H) {
+    if (state.msprZoom > 0) return state.msprZoom;
+    const maxDim = Math.max(W, H);
+    if (maxDim <= 32) return 10;
+    if (maxDim <= 48) return 8;
+    if (maxDim <= 64) return 6;
+    if (maxDim <= 96) return 4;
+    return 3;
+  }
+
+  function renderMetaspriteEditor(previewPts, previewCol) {
+    const ms = state.proj.metasprites[state.selMspr];
+    if (!ms) return;
+    const sz = state.proj.spriteSize;
+    const W = ms.cols * sz, H = ms.rows * sz;
+    const cellPx = getMsprCellPx(W, H);
+
+    // Compile live for hardware preview & plane badges
+    const compAll = state.lastCompiledAll || E.compileAllMetasprites(state.proj.metasprites, sz);
+    const fr = compAll.frames[state.selMspr] || E.compileMetasprite(ms, sz);
+
+    const c = $('msprCanvas');
+    c.width = W * cellPx;
+    c.height = H * cellPx;
+    const ctx = c.getContext('2d');
+
+    // 1. Dark checkerboard (every 2x2 or 1x1 logical pixel)
+    const chkStep = cellPx >= 6 ? 1 : 2;
+    for (let y = 0; y < H; y += chkStep) {
+      for (let x = 0; x < W; x += chkStep) {
+        ctx.fillStyle = (((x / chkStep) + (y / chkStep)) & 1) ? '#111724' : '#0a0e17';
+        ctx.fillRect(x * cellPx, y * cellPx, chkStep * cellPx, chkStep * cellPx);
+      }
+    }
+
+    // 2. Onion skin (previous metasprite frame)
+    if (state.msprOnion && state.selMspr > 0) {
+      const prev = state.proj.metasprites[state.selMspr - 1];
+      if (prev) {
+        const pW = prev.cols * sz, pH = prev.rows * sz;
+        ctx.fillStyle = 'rgba(115, 189, 255, 0.22)';
+        for (let y = 0; y < Math.min(H, pH); y++) {
+          for (let x = 0; x < Math.min(W, pW); x++) {
+            if ((prev.pixels[y * pW + x] || 0) > 0) {
+              ctx.fillRect(x * cellPx + 1, y * cellPx + 1, Math.max(1, cellPx - 2), Math.max(1, cellPx - 2));
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Pixels (Hardware V9938 compiled OR raw painted)
+    const srcPx = state.msprHwView ? fr.hwPixels : ms.pixels;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const ci = (srcPx[y * W + x] || 0) & 15;
+        if (ci === 0) continue;
+        ctx.fillStyle = colHex(ci);
+        ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx);
+      }
+    }
+
+    // 4. Drag preview (line / rect)
+    if (previewPts && previewPts.length) {
+      ctx.fillStyle = previewCol === 0 ? 'rgba(229,83,83,0.75)' : colHex(previewCol);
+      for (const [px, py] of previewPts) {
+        if (px >= 0 && px < W && py >= 0 && py < H) {
+          ctx.fillRect(px * cellPx + 1, py * cellPx + 1, Math.max(1, cellPx - 2), Math.max(1, cellPx - 2));
+        }
+      }
+    }
+
+    // 5. Pixel grid (only when cellPx >= 6)
+    if (state.showGrid && cellPx >= 6) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x <= W; x++) { ctx.beginPath(); ctx.moveTo(x * cellPx + 0.5, 0); ctx.lineTo(x * cellPx + 0.5, c.height); ctx.stroke(); }
+      for (let y = 0; y <= H; y++) { ctx.beginPath(); ctx.moveTo(0, y * cellPx + 0.5); ctx.lineTo(c.width, y * cellPx + 0.5); ctx.stroke(); }
+    }
+
+    // 6. Hardware sub-sprite cell grid & per-cell plane count badges!
+    if (state.msprShowPlaneGrid) {
+      ctx.strokeStyle = 'rgba(255, 153, 102, 0.72)';
+      ctx.lineWidth = 1.5;
+      for (let cx = 0; cx <= ms.cols; cx++) {
+        const px = cx * sz * cellPx + 0.5;
+        ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, c.height); ctx.stroke();
+      }
+      for (let cy = 0; cy <= ms.rows; cy++) {
+        const py = cy * sz * cellPx + 0.5;
+        ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(c.width, py); ctx.stroke();
+      }
+      ctx.font = 'bold 9px monospace';
+      for (let cy = 0; cy < ms.rows; cy++) {
+        for (let cx = 0; cx < ms.cols; cx++) {
+          const pCnt = fr.cellPlaneCounts[cy * ms.cols + cx];
+          const firstP = fr.cellFirstPlane[cy * ms.cols + cx];
+          const x0 = cx * sz * cellPx + 3, y0 = cy * sz * cellPx + 3;
+          if (pCnt > 0) {
+            const lbl = `P${firstP}${pCnt > 1 ? '+' + (pCnt - 1) : ''}`;
+            ctx.fillStyle = 'rgba(13,17,23,0.78)';
+            ctx.fillRect(x0 - 1, y0 - 1, lbl.length * 6 + 4, 11);
+            ctx.fillStyle = pCnt >= 3 ? '#d8b4fe' : (pCnt === 2 ? '#ffd599' : '#7ee2b8');
+            ctx.fillText(lbl, x0 + 1, y0 + 8);
+          }
+        }
+      }
+    }
+
+    // 7. Anchor crosshair (logical pixel = anchorX / mag, anchorY / mag)
+    if (state.msprShowAnchor) {
+      const ax = Math.round(((ms.anchorX || 0) / (ms.mag || 1)) * cellPx) + 0.5;
+      const ay = Math.round(((ms.anchorY || 0) / (ms.mag || 1)) * cellPx) + 0.5;
+      ctx.strokeStyle = '#38c172';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(ax - 8, ay); ctx.lineTo(ax + 8, ay);
+      ctx.moveTo(ax, ay - 8); ctx.lineTo(ax, ay + 8);
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(ax, ay, 4, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // 8. Scanline 8-plane meter bar (right of canvas)
+    const sc = $('msprScanCanvas');
+    sc.width = 18;
+    sc.height = c.height;
+    const sctx = sc.getContext('2d');
+    sctx.fillStyle = '#0a0e16';
+    sctx.fillRect(0, 0, sc.width, sc.height);
+    for (let y = 0; y < H; y++) {
+      const cnt = fr.scanCounts[y] || 0;
+      if (cnt === 0) continue;
+      sctx.fillStyle = cnt > 8 ? '#e55353' : (cnt >= 7 ? '#f6ad55' : '#38c172');
+      const bw = Math.min(16, Math.max(2, Math.round((cnt / 8) * 14)));
+      sctx.fillRect(1, y * cellPx, bw, cellPx);
+    }
+    // Cell row divider ticks + numbers on scanline meter
+    sctx.fillStyle = '#ffffff';
+    sctx.font = 'bold 9px monospace';
+    sctx.textAlign = 'center';
+    for (let cy = 0; cy < ms.rows; cy++) {
+      const cnt = fr.scanCounts[cy * sz] || 0;
+      const py = cy * sz * cellPx + Math.floor((sz * cellPx) / 2) + 3;
+      sctx.fillText(String(cnt), 9, py);
+    }
+    sctx.textAlign = 'left';
+
+    // 9. Update Controls & Hardware Metrics
+    $('msprNameInp').value = ms.name || '';
+    $('msprColsSel').value = String(ms.cols);
+    $('msprRowsSel').value = String(ms.rows);
+    $('msprMagSel').value = String(ms.mag || 1);
+    $('msprLayersSel').value = String(ms.maxLayers || 2);
+    $('chkMsprCC').checked = ms.useCC !== false;
+    $('msprDimLbl').textContent = `${fr.physW}×${fr.physH} px${ms.mag === 2 ? ' (2×)' : ''}`;
+
+    const mPl = $('mMetPlanes');
+    mPl.className = 'hw-metric' + (fr.planeCount > 32 ? ' over' : (fr.planeCount > 31 ? ' warn' : ''));
+    mPl.innerHTML = `Planos HW<strong>${fr.planeCount} / 32</strong>`;
+
+    const mSc = $('mMetScan');
+    mSc.className = 'hw-metric' + (fr.maxPerScanline > 8 ? ' over' : (fr.maxPerScanline >= 7 ? ' warn' : ''));
+    mSc.innerHTML = `Max/Scanline<strong>${fr.maxPerScanline} / 8</strong>`;
+
+    const mPt = $('mMetPats');
+    mPt.className = 'hw-metric' + (compAll.uniquePatterns.length > compAll.maxAllowedPats ? ' over' : '');
+    mPt.innerHTML = `Patrones SPT<strong>${compAll.uniquePatterns.length} / ${compAll.maxAllowedPats}</strong>`;
+
+    const mAp = $('mMetApprox');
+    mAp.className = 'hw-metric' + (fr.approxPixels > 0 ? ' warn' : '');
+    mAp.innerHTML = `Fidelidad<strong>${fr.approxPixels === 0 ? '100% Exacta' : fr.approxPixels + ' px aprox'}</strong>`;
+
+    // 10. Compiled Hardware Plane List
+    const plist = $('msprPlaneList');
+    if (fr.planes.length === 0) {
+      plist.innerHTML = '<div style="color:var(--muted);text-align:center;padding:6px;">Sin pixeles (0 planos)</div>';
+    } else {
+      plist.innerHTML = fr.planes.map(p => {
+        const dxS = (p.dx >= 0 ? '+' : '') + p.dx;
+        const dyS = (p.dy >= 0 ? '+' : '') + p.dy;
+        return `<div class="mspr-plane-row">
+          <span><strong>P${p.planeIdx}</strong> [${p.cellX},${p.cellY}] L${p.layer}</span>
+          <span style="color:var(--muted);">${dxS},${dyS}</span>
+          <span>PT:${p.vramPat} ${p.usesCC ? '<span class="cc-b">CC</span>' : ''}</span>
+        </div>`;
+      }).join('');
+    }
+
+    renderMsprStagePreview(state.msprAnimPlaying ? state.msprAnimCur : state.selMspr);
+  }
+
+  function renderMsprStagePreview(frameIdx) {
+    const idx = Math.max(0, Math.min(state.proj.metasprites.length - 1, frameIdx));
+    const ms = state.proj.metasprites[idx];
+    if (!ms) return;
+    const sz = state.proj.spriteSize;
+    const compAll = state.lastCompiledAll || E.compileAllMetasprites(state.proj.metasprites, sz);
+    const fr = compAll.frames[idx] || E.compileMetasprite(ms, sz);
+
+    const sc = $('msprStageCanvas');
+    const ctx = sc.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#0c152b';
+    ctx.fillRect(0, 0, 256, 212);
+
+    // Subtle MSX2 16px background grid
+    ctx.strokeStyle = 'rgba(74, 163, 255, 0.12)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < 256; x += 16) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, 212); ctx.stroke(); }
+    for (let y = 0; y < 212; y += 16) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(256, y + 0.5); ctx.stroke(); }
+
+    // Render metasprite at (msprTestX - anchorX, msprTestY - anchorY) with MAG scale!
+    const tmp = document.createElement('canvas');
+    E.renderMetaspriteToCanvas(tmp, ms, fr, sz, state.proj.palette, { hwView: true });
+    const mag = ms.mag === 2 ? 2 : 1;
+    const drawX = Math.round(state.msprTestX - (ms.anchorX || 0));
+    const drawY = Math.round(state.msprTestY - (ms.anchorY || 0));
+    ctx.drawImage(tmp, drawX, drawY, fr.width * mag, fr.height * mag);
+
+    // Draw anchor dot
+    ctx.fillStyle = '#38c172';
+    ctx.fillRect(state.msprTestX - 1, state.msprTestY - 1, 3, 3);
+    $('msprPosLbl').textContent = `(${state.msprTestX},${state.msprTestY})`;
+  }
+
+  function bindMetaspriteCanvasEvents() {
+    const c = $('msprCanvas');
+    c.addEventListener('contextmenu', e => e.preventDefault());
+
+    const getPos = (e) => {
+      const r = c.getBoundingClientRect();
+      const ms = state.proj.metasprites[state.selMspr];
+      const sz = state.proj.spriteSize;
+      const W = ms.cols * sz, H = ms.rows * sz;
+      return {
+        x: Math.max(0, Math.min(W - 1, Math.floor(((e.clientX - r.left) / r.width) * W))),
+        y: Math.max(0, Math.min(H - 1, Math.floor(((e.clientY - r.top) / r.height) * H))),
+        W, H,
+      };
+    };
+
+    c.addEventListener('mousedown', (e) => {
+      const pos = getPos(e);
+      const ms = state.proj.metasprites[state.selMspr];
+      if (!ms) return;
+
+      if (state.msprPickAnchorMode) {
+        pushHistory();
+        const mag = ms.mag === 2 ? 2 : 1;
+        ms.anchorX = pos.x * mag;
+        ms.anchorY = pos.y * mag;
+        state.msprPickAnchorMode = false;
+        $('btnMsprPickAnchor').classList.remove('active');
+        syncVisualsAndCode();
+        return;
+      }
+
+      const isRight = e.button === 2;
+      const col = (state.tool === 'erase' || isRight) ? 0 : state.fgColor;
+
+      if (state.tool === 'picker') {
+        const picked = ms.pixels[pos.y * pos.W + pos.x] || 0;
+        if (isRight) state.bgColor = picked; else state.fgColor = picked;
+        renderPaletteUI();
+        return;
+      }
+      if (state.tool === 'fill') {
+        pushHistory();
+        floodFillGrid(ms.pixels, pos.W, pos.H, pos.x, pos.y, col);
+        syncVisualsAndCode();
+        return;
+      }
+
+      pushHistory();
+      state.drawing = true; state.drawBtn = e.button; state.dragStart = pos; state.dragCur = pos;
+      if (state.tool === 'pen' || state.tool === 'erase') {
+        ms.pixels[pos.y * pos.W + pos.x] = col;
+        state.lastCompiledAll = E.compileAllMetasprites(state.proj.metasprites, state.proj.spriteSize);
+        renderMetaspriteEditor();
+      } else {
+        renderMetaspriteEditor([[pos.x, pos.y]], col);
+      }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (state.activeStage === 'stageMetasprites') {
+        const r = c.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+          const pos = getPos(e);
+          const sz = state.proj.spriteSize;
+          $('statusCoords').innerHTML = `Metasprite #${state.selMspr} | px: <strong>(${pos.x}, ${pos.y})</strong> | Celda: <strong>[${Math.floor(pos.x / sz)}, ${Math.floor(pos.y / sz)}]</strong>`;
+        }
+      }
+      if (!state.drawing || state.activeStage !== 'stageMetasprites') return;
+      const pos = getPos(e); state.dragCur = pos;
+      const ms = state.proj.metasprites[state.selMspr];
+      const isRight = state.drawBtn === 2;
+      const col = (state.tool === 'erase' || isRight) ? 0 : state.fgColor;
+
+      if (state.tool === 'pen' || state.tool === 'erase') {
+        ms.pixels[pos.y * pos.W + pos.x] = col;
+        state.lastCompiledAll = E.compileAllMetasprites(state.proj.metasprites, state.proj.spriteSize);
+        renderMetaspriteEditor();
+      } else if (state.tool === 'line' && state.dragStart) {
+        renderMetaspriteEditor(bresenhamPts(state.dragStart.x, state.dragStart.y, pos.x, pos.y), col);
+      } else if (state.tool === 'rect' && state.dragStart) {
+        const pts = [];
+        const x0 = Math.min(state.dragStart.x, pos.x), x1 = Math.max(state.dragStart.x, pos.x);
+        const y0 = Math.min(state.dragStart.y, pos.y), y1 = Math.max(state.dragStart.y, pos.y);
+        for (let x = x0; x <= x1; x++) pts.push([x, y0], [x, y1]);
+        for (let y = y0; y <= y1; y++) pts.push([x0, y], [x1, y]);
+        renderMetaspriteEditor(pts, col);
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!state.drawing || state.activeStage !== 'stageMetasprites') return;
+      const ms = state.proj.metasprites[state.selMspr];
+      const W = ms.cols * state.proj.spriteSize;
+      const isRight = state.drawBtn === 2;
+      const col = (state.tool === 'erase' || isRight) ? 0 : state.fgColor;
+      if ((state.tool === 'line' || state.tool === 'rect') && state.dragStart && state.dragCur) {
+        if (state.tool === 'line') {
+          for (const [px, py] of bresenhamPts(state.dragStart.x, state.dragStart.y, state.dragCur.x, state.dragCur.y)) ms.pixels[py * W + px] = col;
+        } else {
+          const x0 = Math.min(state.dragStart.x, state.dragCur.x), x1 = Math.max(state.dragStart.x, state.dragCur.x);
+          const y0 = Math.min(state.dragStart.y, state.dragCur.y), y1 = Math.max(state.dragStart.y, state.dragCur.y);
+          for (let x = x0; x <= x1; x++) { ms.pixels[y0 * W + x] = col; ms.pixels[y1 * W + x] = col; }
+          for (let y = y0; y <= y1; y++) { ms.pixels[y * W + x0] = col; ms.pixels[y * W + x1] = col; }
+        }
+      }
+      state.drawing = false; state.dragStart = null;
+      syncVisualsAndCode();
+    });
+
+    // Live MSX2 256x212 Stage Dragging (moves all compiled planes together!)
+    const stg = $('msprStageCanvas');
+    const moveOnStage = (e) => {
+      const r = stg.getBoundingClientRect();
+      state.msprTestX = Math.max(0, Math.min(255, Math.round(((e.clientX - r.left) / r.width) * 256)));
+      state.msprTestY = Math.max(0, Math.min(211, Math.round(((e.clientY - r.top) / r.height) * 212)));
+      renderMsprStagePreview(state.msprAnimPlaying ? state.msprAnimCur : state.selMspr);
+    };
+    stg.addEventListener('mousedown', (e) => { state.msprStageDrag = true; moveOnStage(e); });
+    window.addEventListener('mousemove', (e) => { if (state.msprStageDrag) moveOnStage(e); });
+    window.addEventListener('mouseup', () => { state.msprStageDrag = false; });
+  }
+
+  // ==========================================================================
+  // Right Panel: Stats & Live BBC BASIC Code Export
+  // ==========================================================================
+  function refreshCode() {
+    state.lastCompiledAll = E.compileAllMetasprites(state.proj.metasprites, state.proj.spriteSize);
+    const res = E.generateCode(state.proj, state.exportOpts);
+    $('codeArea').value = res.text;
+    const mapB = state.proj.mapW * state.proj.mapH;
+    const comp = state.lastCompiledAll;
+
+    $('statTiles').innerHTML = `Tiles: <strong>${state.proj.tiles.length}</strong>`;
+    $('statMap').className = 'stat-chip' + (mapB > 8192 ? ' over' : (mapB > 6144 ? ' warn' : ''));
+    $('statMap').innerHTML = `Map: <strong>${mapB}</strong>/8K`;
+    $('statSpr').innerHTML = `Mspr: <strong>${state.proj.metasprites.length}</strong>`;
+    $('statAtlas').className = 'stat-chip' + (comp.uniquePatterns.length > comp.maxAllowedPats ? ' over' : '');
+    $('statAtlas').innerHTML = `Pats: <strong>${comp.uniquePatterns.length}</strong>/${comp.maxAllowedPats}`;
+    $('codeStats').textContent = `${res.lineCount} lineas | ASCII 7-bit CRLF`;
+  }
+
+  function syncVisualsAndCode() {
+    refreshCode();
+    renderTilesetBank();
+    renderSpriteBank();
+    renderMetaspriteBank();
+    renderTileEditor();
+    renderMapCanvas();
+    renderSpriteEditor();
+    renderMetaspriteEditor();
+    updateHistoryBtns();
+  }
+
+  function syncAll() {
+    $('tileModeSel').value = state.proj.tileMode;
+    $('tileSizeSel').value = String(state.proj.tileSize);
+    $('solidThrInp').value = state.proj.solidThr;
+    $('mapDimSel').value = `${state.proj.mapW}x${state.proj.mapH}`;
+    $('sprSizeSel').value = String(state.proj.spriteSize);
+    renderPaletteUI();
+    syncVisualsAndCode();
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+  }
+
+  // ==========================================================================
+  // Sprite 1x1 & Metasprite Animation Playback
+  // ==========================================================================
+  function stopAnim() {
+    if (state.animTimer) clearInterval(state.animTimer);
+    state.animTimer = null; state.animPlaying = false;
+    $('btnAnimPlay').textContent = '▶ Animar';
+    renderSpriteAnimPreview(state.selSprite);
+  }
+
+  function toggleAnim() {
+    if (state.animPlaying) { stopAnim(); return; }
+    const s = Math.max(0, Math.min(state.proj.sprites.length - 1, Number($('animStartInp').value) || 0));
+    const e = Math.max(s, Math.min(state.proj.sprites.length - 1, Number($('animEndInp').value) || s));
+    const fps = Math.max(1, Math.min(30, Number($('animFpsInp').value) || 6));
+    state.animStart = s; state.animEnd = e; state.animCur = s; state.animPlaying = true;
+    $('btnAnimPlay').textContent = '■ Detener';
+    state.animTimer = setInterval(() => {
+      renderSpriteAnimPreview(state.animCur);
+      state.animCur = state.animCur >= state.animEnd ? state.animStart : state.animCur + 1;
+    }, Math.round(1000 / fps));
+  }
+
+  function stopMsprAnim() {
+    if (state.msprAnimTimer) clearInterval(state.msprAnimTimer);
+    state.msprAnimTimer = null; state.msprAnimPlaying = false;
+    $('btnMsprAnim').textContent = '▶ Animar';
+    renderMsprStagePreview(state.selMspr);
+  }
+
+  function toggleMsprAnim() {
+    if (state.msprAnimPlaying) { stopMsprAnim(); return; }
+    const maxI = state.proj.metasprites.length - 1;
+    const s = Math.max(0, Math.min(maxI, Number($('msprAnimStart').value) || 0));
+    const e = Math.max(s, Math.min(maxI, Number($('msprAnimEnd').value) || s));
+    const fps = Math.max(1, Math.min(30, Number($('msprAnimFps').value) || 5));
+    state.msprAnimStart = s; state.msprAnimEnd = e; state.msprAnimCur = s; state.msprAnimPlaying = true;
+    $('btnMsprAnim').textContent = '■ Detener';
+    state.msprAnimTimer = setInterval(() => {
+      renderMsprStagePreview(state.msprAnimCur);
+      state.msprAnimCur = state.msprAnimCur >= state.msprAnimEnd ? state.msprAnimStart : state.msprAnimCur + 1;
+    }, Math.round(1000 / fps));
+  }
+
+  // ==========================================================================
+  // Bind All Controls
+  // ==========================================================================
+  function bindControls() {
+    document.querySelectorAll('.stage-tab-btn').forEach(b => {
+      b.addEventListener('click', () => switchStage(b.dataset.stage));
+    });
+
+    $('btnUndo').addEventListener('click', undo);
+    $('btnRedo').addEventListener('click', redo);
+    $('btnDemo').addEventListener('click', () => {
+      pushHistory();
+      state.proj = E.createDemoProject();
+      state.selTile = 8; state.selSprite = 0; state.selMspr = 0;
+      syncAll();
+    });
+    $('btnNew').addEventListener('click', () => {
+      if (!window.confirm('Crear proyecto vacio?')) return;
+      pushHistory();
+      state.proj = {
+        version: 2, name: 'Nuevo Juego MSX2',
+        palette: E.DEFAULT_MSX2_PALETTE.map(c => c.slice()),
+        tileMode: '4bpp', tileSize: 8, solidThr: 128,
+        tiles: Array.from({ length: 16 }, () => E.createEmptyTile(8, 1)),
+        mapW: 32, mapH: 24, mapData: E.createEmptyMap(32, 24, 0),
+        spriteSize: 16,
+        sprites: [E.createEmptySprite(16, 'Jugador', 15)],
+        metasprites: [E.createEmptyMetasprite(2, 2, 16, 'Jefe 32x32', { maxLayers: 2, useCC: true })],
+      };
+      state.selTile = 0; state.selSprite = 0; state.selMspr = 0;
+      syncAll();
+    });
+    $('btnSaveJson').addEventListener('click', () => {
+      downloadBlob(new Blob([JSON.stringify(state.proj, null, 2)], { type: 'application/json' }), 'tiles-metasprites-msx2.json');
+    });
+    $('projFile').addEventListener('change', (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => {
+        try {
+          pushHistory();
+          state.proj = E.migrateProject(JSON.parse(rd.result));
+          clampSelections();
+          syncAll();
+        } catch (err) { window.alert('JSON invalido: ' + err.message); }
+      };
+      rd.readAsText(f); e.target.value = '';
+    });
+
+    // Transforms (works on Tile, Sprite 1x1, AND Multi-Plane Metasprites!)
+    const applyXform = (op) => {
+      pushHistory();
+      if (state.activeStage === 'stageMetasprites') {
+        const ms = state.proj.metasprites[state.selMspr];
+        const sz = state.proj.spriteSize;
+        const res = transform2DRect(ms.pixels, ms.cols * sz, ms.rows * sz, op);
+        ms.pixels = res.pixels;
+        if (op === 'rot90') {
+          const tmp = ms.cols; ms.cols = ms.rows; ms.rows = tmp;
+          const ax = ms.anchorX; ms.anchorX = ms.anchorY; ms.anchorY = ax;
+        }
+      } else if (state.activeStage === 'stageSprites') {
+        const spr = state.proj.sprites[state.selSprite];
+        spr.pixels = transform2DRect(spr.pixels, state.proj.spriteSize, state.proj.spriteSize, op).pixels;
+      } else {
+        const tile = state.proj.tiles[state.selTile];
+        tile.pixels = transform2DRect(tile.pixels, state.proj.tileSize, state.proj.tileSize, op).pixels;
+      }
+      syncVisualsAndCode();
+    };
+    $('btnFlipH').addEventListener('click', () => applyXform('fliph'));
+    $('btnFlipV').addEventListener('click', () => applyXform('flipv'));
+    $('btnRot90').addEventListener('click', () => applyXform('rot90'));
+    $('btnShL').addEventListener('click', () => applyXform('shl'));
+    $('btnShR').addEventListener('click', () => applyXform('shr'));
+    $('btnShU').addEventListener('click', () => applyXform('shu'));
+    $('btnShD').addEventListener('click', () => applyXform('shd'));
+    $('btnClearCur').addEventListener('click', () => {
+      pushHistory();
+      if (state.activeStage === 'stageMetasprites') state.proj.metasprites[state.selMspr].pixels.fill(0);
+      else if (state.activeStage === 'stageSprites') state.proj.sprites[state.selSprite].pixels.fill(0);
+      else state.proj.tiles[state.selTile].pixels.fill(state.bgColor);
+      syncVisualsAndCode();
+    });
+
+    // Palette
+    const palSel = $('palPresetSel');
+    Object.keys(E.PALETTE_PRESETS).forEach(k => {
+      const o = document.createElement('option');
+      o.value = k; o.textContent = E.PALETTE_PRESETS[k].name;
+      palSel.appendChild(o);
+    });
+    palSel.value = 'dungeon';
+    palSel.addEventListener('change', () => {
+      const pr = E.PALETTE_PRESETS[palSel.value]; if (!pr) return;
+      pushHistory(); state.proj.palette = pr.colors.map(c => c.slice()); syncAll();
+    });
+    $('btnResetPal').addEventListener('click', () => {
+      pushHistory(); state.proj.palette = E.DEFAULT_MSX2_PALETTE.map(c => c.slice()); palSel.value = 'msx2'; syncAll();
+    });
+    const onPalSlide = () => {
+      state.proj.palette[state.fgColor] = [Number($('palR').value), Number($('palG').value), Number($('palB').value)];
+      renderPaletteUI(); syncVisualsAndCode();
+    };
+    ['palR', 'palG', 'palB'].forEach(id => {
+      $(id).addEventListener('mousedown', pushHistory);
+      $(id).addEventListener('input', onPalSlide);
+    });
+
+    // Metasprite bank & editor controls
+    $('btnAddMspr').addEventListener('click', () => {
+      pushHistory();
+      const cur = state.proj.metasprites[state.selMspr];
+      const c = cur ? cur.cols : 2, r = cur ? cur.rows : 2;
+      state.proj.metasprites.push(E.createEmptyMetasprite(c, r, state.proj.spriteSize, `Metasprite ${state.proj.metasprites.length}`, { maxLayers: cur ? cur.maxLayers : 2, mag: cur ? cur.mag : 1 }));
+      state.selMspr = state.proj.metasprites.length - 1;
+      switchStage('stageMetasprites');
+      syncVisualsAndCode();
+    });
+    $('btnDupMspr').addEventListener('click', () => {
+      pushHistory();
+      const copy = JSON.parse(JSON.stringify(state.proj.metasprites[state.selMspr]));
+      copy.name += ' F2';
+      state.proj.metasprites.splice(state.selMspr + 1, 0, copy);
+      state.selMspr++;
+      switchStage('stageMetasprites');
+      syncVisualsAndCode();
+    });
+    $('btnDelMspr').addEventListener('click', () => {
+      if (state.proj.metasprites.length <= 1) return;
+      pushHistory();
+      state.proj.metasprites.splice(state.selMspr, 1);
+      clampSelections();
+      syncVisualsAndCode();
+    });
+    $('msprNameInp').addEventListener('change', (e) => {
+      state.proj.metasprites[state.selMspr].name = e.target.value || 'Metasprite';
+      renderMetaspriteBank(); refreshCode();
+    });
+    const onResizeMspr = () => {
+      const ms = state.proj.metasprites[state.selMspr];
+      const nc = Number($('msprColsSel').value) || ms.cols;
+      const nr = Number($('msprRowsSel').value) || ms.rows;
+      if (nc === ms.cols && nr === ms.rows) return;
+      pushHistory();
+      E.resizeMetasprite(ms, nc, nr, state.proj.spriteSize, state.proj.spriteSize);
+      syncVisualsAndCode();
+    };
+    $('msprColsSel').addEventListener('change', onResizeMspr);
+    $('msprRowsSel').addEventListener('change', onResizeMspr);
+    $('msprPresetSel').addEventListener('change', (e) => {
+      if (!e.target.value) return;
+      const [nc, nr] = e.target.value.split('x').map(Number);
+      const ms = state.proj.metasprites[state.selMspr];
+      pushHistory();
+      E.resizeMetasprite(ms, nc, nr, state.proj.spriteSize, state.proj.spriteSize);
+      ms.anchorX = Math.floor((ms.cols * state.proj.spriteSize * (ms.mag || 1)) / 2);
+      ms.anchorY = Math.floor((ms.rows * state.proj.spriteSize * (ms.mag || 1)) / 2);
+      e.target.value = '';
+      syncVisualsAndCode();
+    });
+    $('msprMagSel').addEventListener('change', (e) => {
+      const ms = state.proj.metasprites[state.selMspr];
+      const oldMag = ms.mag || 1;
+      const newMag = Number(e.target.value) === 2 ? 2 : 1;
+      if (oldMag === newMag) return;
+      pushHistory();
+      ms.mag = newMag;
+      ms.anchorX = Math.round((ms.anchorX / oldMag) * newMag);
+      ms.anchorY = Math.round((ms.anchorY / oldMag) * newMag);
+      syncVisualsAndCode();
+    });
+    $('msprLayersSel').addEventListener('change', (e) => {
+      pushHistory();
+      state.proj.metasprites[state.selMspr].maxLayers = Number(e.target.value) || 2;
+      syncVisualsAndCode();
+    });
+    $('chkMsprCC').addEventListener('change', (e) => {
+      pushHistory();
+      state.proj.metasprites[state.selMspr].useCC = e.target.checked;
+      syncVisualsAndCode();
+    });
+    $('chkMsprHwView').addEventListener('change', (e) => { state.msprHwView = e.target.checked; renderMetaspriteEditor(); });
+    $('chkMsprPlaneGrid').addEventListener('change', (e) => { state.msprShowPlaneGrid = e.target.checked; renderMetaspriteEditor(); });
+    $('chkMsprAnchor').addEventListener('change', (e) => { state.msprShowAnchor = e.target.checked; renderMetaspriteEditor(); });
+    $('chkMsprOnion').addEventListener('change', (e) => { state.msprOnion = e.target.checked; renderMetaspriteEditor(); });
+    $('msprZoomSel').addEventListener('change', (e) => { state.msprZoom = Number(e.target.value) || 0; renderMetaspriteEditor(); });
+    $('btnMsprPickAnchor').addEventListener('click', () => {
+      state.msprPickAnchorMode = !state.msprPickAnchorMode;
+      $('btnMsprPickAnchor').classList.toggle('active', state.msprPickAnchorMode);
+    });
+    $('btnMsprCenterAnchor').addEventListener('click', () => {
+      const ms = state.proj.metasprites[state.selMspr];
+      pushHistory();
+      ms.anchorX = Math.floor((ms.cols * state.proj.spriteSize * (ms.mag || 1)) / 2);
+      ms.anchorY = Math.floor((ms.rows * state.proj.spriteSize * (ms.mag || 1)) / 2);
+      syncVisualsAndCode();
+    });
+
+    // Live MSX2 Stage D-pad & Animation
+    const nudgeStage = (dx, dy) => {
+      state.msprTestX = Math.max(0, Math.min(255, state.msprTestX + dx));
+      state.msprTestY = Math.max(0, Math.min(211, state.msprTestY + dy));
+      renderMsprStagePreview(state.msprAnimPlaying ? state.msprAnimCur : state.selMspr);
+    };
+    $('btnMsprUp').addEventListener('click', () => nudgeStage(0, -8));
+    $('btnMsprDown').addEventListener('click', () => nudgeStage(0, 8));
+    $('btnMsprLeft').addEventListener('click', () => nudgeStage(-8, 0));
+    $('btnMsprRight').addEventListener('click', () => nudgeStage(8, 0));
+    $('btnMsprCenter').addEventListener('click', () => { state.msprTestX = 128; state.msprTestY = 100; renderMsprStagePreview(state.selMspr); });
+    $('btnMsprAnim').addEventListener('click', toggleMsprAnim);
+
+    // Tile bank controls
+    $('tileModeSel').addEventListener('change', (e) => {
+      pushHistory();
+      state.proj.tileMode = e.target.value;
+      if (state.proj.tileMode === '1bpp' && state.proj.tileSize === 16) {
+        state.proj.tileSize = 8;
+        state.proj.tiles = state.proj.tiles.map(() => E.createEmptyTile(8, 1));
+      }
+      if (state.proj.tileMode === '1bpp') state.proj.tiles.forEach(t => { for (let y = 0; y < 8; y++) E.enforceTile1bppRow(t, y); });
+      syncAll();
+    });
+    $('tileSizeSel').addEventListener('change', (e) => {
+      const ns = Number(e.target.value);
+      if (ns === state.proj.tileSize) return;
+      if (!window.confirm(`Cambiar tamano de tiles a ${ns}x${ns}?`)) { e.target.value = String(state.proj.tileSize); return; }
+      pushHistory();
+      const oldSz = state.proj.tileSize; state.proj.tileSize = ns;
+      if (ns === 16) state.proj.tileMode = '4bpp';
+      state.proj.tiles = state.proj.tiles.map(t => {
+        const nt = E.createEmptyTile(ns, 0);
+        for (let y = 0; y < ns; y++) for (let x = 0; x < ns; x++) nt.pixels[y * ns + x] = t.pixels[Math.floor((y * oldSz) / ns) * oldSz + Math.floor((x * oldSz) / ns)] || 0;
+        return nt;
+      });
+      syncAll();
+    });
+    $('solidThrInp').addEventListener('change', (e) => { pushHistory(); state.proj.solidThr = Math.max(0, Math.min(255, Number(e.target.value) || 0)); syncVisualsAndCode(); });
+    $('btnAddTile').addEventListener('click', () => { if (state.proj.tiles.length >= 256) return; pushHistory(); state.proj.tiles.push(E.createEmptyTile(state.proj.tileSize, state.bgColor)); state.selTile = state.proj.tiles.length - 1; syncVisualsAndCode(); });
+    $('btnDupTile').addEventListener('click', () => { if (state.proj.tiles.length >= 256) return; pushHistory(); state.proj.tiles.splice(state.selTile + 1, 0, JSON.parse(JSON.stringify(state.proj.tiles[state.selTile]))); state.selTile++; syncVisualsAndCode(); });
+    $('btnDelTile').addEventListener('click', () => { if (state.proj.tiles.length <= 1) return; pushHistory(); state.proj.tiles.splice(state.selTile, 1); clampSelections(); syncVisualsAndCode(); });
+
+    // Map controls
+    $('mapDimSel').addEventListener('change', (e) => {
+      const [nw, nh] = e.target.value.split('x').map(Number);
+      if (nw === state.proj.mapW && nh === state.proj.mapH) return;
+      pushHistory();
+      const nd = E.createEmptyMap(nw, nh, 0);
+      for (let y = 0; y < Math.min(nh, state.proj.mapH); y++) for (let x = 0; x < Math.min(nw, state.proj.mapW); x++) nd[y * nw + x] = state.proj.mapData[y * state.proj.mapW + x];
+      state.proj.mapW = nw; state.proj.mapH = nh; state.proj.mapData = nd;
+      syncVisualsAndCode();
+    });
+    $('mapZoomSel').addEventListener('change', (e) => { state.mapZoom = Number(e.target.value); renderMapCanvas(); });
+    $('chkGrid').addEventListener('change', (e) => { state.showGrid = e.target.checked; renderTileEditor(); renderMapCanvas(); renderSpriteEditor(); renderMetaspriteEditor(); });
+    $('chkSolid').addEventListener('change', (e) => { state.showSolidOverlay = e.target.checked; renderMapCanvas(); });
+    $('chkCam').addEventListener('change', (e) => { state.showCamFrame = e.target.checked; renderMapCanvas(); });
+    $('btnFillMap').addEventListener('click', () => { pushHistory(); state.proj.mapData.fill(state.selTile); renderMapCanvas(); refreshCode(); });
+
+    // Sprite 1x1 & global hardware sprite size (8x8 / 16x16)
+    $('sprSizeSel').addEventListener('change', (e) => {
+      const ns = Number(e.target.value);
+      if (ns === state.proj.spriteSize) return;
+      if (!window.confirm(`Cambiar sprites base de hardware a ${ns}x${ns}? (Aplica a Sprites 1x1 y Metasprites)`)) { e.target.value = String(state.proj.spriteSize); return; }
+      pushHistory();
+      const oldSz = state.proj.spriteSize;
+      state.proj.spriteSize = ns;
+      state.proj.sprites = state.proj.sprites.map(s => {
+        const nspr = E.createEmptySprite(ns, s.name, 15);
+        for (let y = 0; y < ns; y++) {
+          nspr.rowColors[y] = s.rowColors[Math.min(oldSz - 1, y)] ? { ...s.rowColors[Math.min(oldSz - 1, y)] } : { col: 15, cc: false, ic: false, ec: false };
+          for (let x = 0; x < ns; x++) nspr.pixels[y * ns + x] = (x < oldSz && y < oldSz) ? s.pixels[y * oldSz + x] : 0;
+        }
+        return nspr;
+      });
+      state.proj.metasprites.forEach(ms => E.resizeMetasprite(ms, ms.cols, ms.rows, oldSz, ns));
+      syncAll();
+    });
+    $('btnAddSpr').addEventListener('click', () => { if (state.proj.sprites.length >= 32) return; pushHistory(); state.proj.sprites.push(E.createEmptySprite(state.proj.spriteSize, `Sprite ${state.proj.sprites.length}`, state.fgColor)); state.selSprite = state.proj.sprites.length - 1; syncVisualsAndCode(); });
+    $('btnDupSpr').addEventListener('click', () => { if (state.proj.sprites.length >= 32) return; pushHistory(); const copy = JSON.parse(JSON.stringify(state.proj.sprites[state.selSprite])); copy.name += ' (2)'; state.proj.sprites.splice(state.selSprite + 1, 0, copy); state.selSprite++; syncVisualsAndCode(); });
+    $('btnDelSpr').addEventListener('click', () => { if (state.proj.sprites.length <= 1) return; pushHistory(); state.proj.sprites.splice(state.selSprite, 1); clampSelections(); syncVisualsAndCode(); });
+    $('sprNameInp').addEventListener('change', (e) => { state.proj.sprites[state.selSprite].name = e.target.value || 'Sprite'; renderSpriteBank(); refreshCode(); });
+    $('sprOverlaySel').addEventListener('change', (e) => { pushHistory(); state.proj.sprites[state.selSprite].overlayIdx = Number(e.target.value); renderSpriteEditor(); renderSpriteBank(); });
+    $('chkOnion').addEventListener('change', (e) => { state.onionSkin = e.target.checked; renderSpriteEditor(); });
+    $('chkShowOv').addEventListener('change', (e) => { state.showOverlayLayer = e.target.checked; renderSpriteEditor(); });
+    $('btnSprAllColor').addEventListener('click', () => { pushHistory(); state.proj.sprites[state.selSprite].rowColors.forEach(rc => { rc.col = state.fgColor; }); syncVisualsAndCode(); });
+    $('btnSprAllCC').addEventListener('click', () => { pushHistory(); const spr = state.proj.sprites[state.selSprite]; const allOn = spr.rowColors.every(rc => rc.cc); spr.rowColors.forEach(rc => { rc.cc = !allOn; }); syncVisualsAndCode(); });
+    $('btnAnimPlay').addEventListener('click', toggleAnim);
+
+    // Export controls & downloads
+    $('expTarget').addEventListener('change', (e) => { state.exportOpts.target = e.target.value; refreshCode(); });
+    $('expStartLine').addEventListener('change', (e) => { state.exportOpts.startLine = Number(e.target.value) || 10; refreshCode(); });
+    $('expStep').addEventListener('change', (e) => { state.exportOpts.step = Number(e.target.value) || 10; refreshCode(); });
+    $('expIncPal').addEventListener('change', (e) => { state.exportOpts.includePal = e.target.checked; refreshCode(); });
+    $('expEmbedMap').addEventListener('change', (e) => { state.exportOpts.embedMapInDemo = e.target.checked; refreshCode(); });
+    $('expAtlasFile').addEventListener('change', (e) => { state.exportOpts.atlasFile = e.target.value || 'ATLAS.ATL'; refreshCode(); });
+    $('expMapFile').addEventListener('change', (e) => { state.exportOpts.mapFile = e.target.value || 'NIVEL1.MAP'; refreshCode(); });
+
+    $('btnCopyCode').addEventListener('click', () => {
+      const txt = $('codeArea').value;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(txt).then(() => {
+          $('btnCopyCode').textContent = 'Copiado!';
+          setTimeout(() => { $('btnCopyCode').textContent = 'Copiar'; }, 1200);
+        });
+      } else { $('codeArea').select(); document.execCommand('copy'); }
+    });
+    $('btnDlTxt').addEventListener('click', () => {
+      const res = E.generateCode(state.proj, state.exportOpts);
+      const fname = state.exportOpts.target.startsWith('metasprites') ? 'MSPRITES.TXT' : 'JUEGO.TXT';
+      downloadBlob(new Blob([res.text + '\r\n'], { type: 'text/plain' }), fname);
+    });
+    $('btnDlMsp').addEventListener('click', () => {
+      const comp = state.lastCompiledAll || E.compileAllMetasprites(state.proj.metasprites, state.proj.spriteSize);
+      const bin = E.buildMetaspritesMspBinary(state.proj, comp);
+      downloadBlob(new Blob([bin], { type: 'application/octet-stream' }), 'BOSS.MSP');
+    });
+    $('btnDlSpt').addEventListener('click', () => {
+      const isMspr = state.exportOpts.target.startsWith('metasprites') || state.activeStage === 'stageMetasprites';
+      if (isMspr) {
+        const comp = state.lastCompiledAll || E.compileAllMetasprites(state.proj.metasprites, state.proj.spriteSize);
+        downloadBlob(new Blob([E.buildMetaspritesSptBinary(comp)], { type: 'application/octet-stream' }), 'MSPR.SPT');
+      } else {
+        downloadBlob(new Blob([E.buildSpritesSptBinary(state.proj.sprites, state.proj.spriteSize)], { type: 'application/octet-stream' }), 'SPRITES.SPT');
+      }
+    });
+    $('btnDlSct').addEventListener('click', () => {
+      const isMspr = state.exportOpts.target.startsWith('metasprites') || state.activeStage === 'stageMetasprites';
+      if (isMspr) {
+        const comp = state.lastCompiledAll || E.compileAllMetasprites(state.proj.metasprites, state.proj.spriteSize);
+        downloadBlob(new Blob([E.buildMetaspritesSctBinary(comp)], { type: 'application/octet-stream' }), 'MSPR.SCT');
+      } else {
+        downloadBlob(new Blob([E.buildSpritesSctBinary(state.proj.sprites, state.proj.spriteSize)], { type: 'application/octet-stream' }), 'SPRITES.SCT');
+      }
+    });
+    $('btnDlAtl').addEventListener('click', () => { downloadBlob(new Blob([E.buildVramAtlas4bpp(state.proj.tiles, state.proj.tileSize)], { type: 'application/octet-stream' }), state.exportOpts.atlasFile); });
+    $('btnDlRaw').addEventListener('click', () => { downloadBlob(new Blob([E.buildSeqTiles4bpp(state.proj.tiles, state.proj.tileSize)], { type: 'application/octet-stream' }), 'TILES.RAW'); });
+    $('btnDlMap').addEventListener('click', () => { downloadBlob(new Blob([E.buildMapBinary(state.proj.mapData)], { type: 'application/octet-stream' }), state.exportOpts.mapFile); });
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+
+      if (state.activeStage === 'stageMap' && state.showCamFrame) {
+        if (e.key === 'ArrowRight') { e.preventDefault(); state.camTileX++; renderMapCanvas(); return; }
+        if (e.key === 'ArrowLeft')  { e.preventDefault(); state.camTileX--; renderMapCanvas(); return; }
+        if (e.key === 'ArrowDown')  { e.preventDefault(); state.camTileY++; renderMapCanvas(); return; }
+        if (e.key === 'ArrowUp')    { e.preventDefault(); state.camTileY--; renderMapCanvas(); return; }
+      }
+      if (state.activeStage === 'stageMetasprites') {
+        if (e.key === 'ArrowRight') { e.preventDefault(); nudgeStage(4, 0); return; }
+        if (e.key === 'ArrowLeft')  { e.preventDefault(); nudgeStage(-4, 0); return; }
+        if (e.key === 'ArrowDown')  { e.preventDefault(); nudgeStage(0, 4); return; }
+        if (e.key === 'ArrowUp')    { e.preventDefault(); nudgeStage(0, -4); return; }
+      }
+
+      const k = e.key.toUpperCase();
+      const found = TOOLS.find(t => t.key === k);
+      if (found) { e.preventDefault(); selectTool(found.id); }
+    });
+  }
+
+  function init() {
+    buildToolGrid();
+    bindTileCanvasEvents();
+    bindMapCanvasEvents();
+    bindSpriteCanvasEvents();
+    bindMetaspriteCanvasEvents();
+    bindControls();
+    syncAll();
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
+
+</script>
+</body>
+</html>
