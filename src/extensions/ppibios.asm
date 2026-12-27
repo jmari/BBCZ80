@@ -1,7 +1,12 @@
 ; ==============================================================================
-; ppibios.asm (PPI.LIB) v1.3 - Driver de Perifericos MSX y MSX-USB (UNAPI)
+; ppibios.asm (PPI.LIB) v1.3.5 - Driver de Perifericos MSX y MSX-USB (UNAPI)
 ;   Soporta: Joystick, Arkanoid Vaus, Teclado NEWKEY, Raton MSX,
 ;            Raton USB, Gamepad USB, Teclado USB, HID Custom y USB-Serie
+;   Cambios v1.3.5:
+;     - Ejecuta los stubs completos de 8 bytes de USB_JUMPTABLE (con cambio
+;       de slot Y segmento ROM via NXT_DIRECT) desde la pila en Pagina 3.
+;     - Corrige el cuelgue de v1.3.4 al llamar via CALSLT sin conmutar el
+;       segmento de la ROM MSX-USB.
 ; Ensamblado objetivo: z88dk-z80asm (ORG 4000h, Pagina 1) cargado con ld.com
 ; ==============================================================================
 
@@ -21,23 +26,26 @@ NEWKEY          EQU 0FBE5h      ; Matriz de teclado MSX (11 filas, logica negati
 MOUSE_MAX_X     EQU 1279
 MOUSE_MAX_Y     EQU 1023
 
-; Configuracion de funciones UNAPI MSX-USB (ajustar segun version de ROM USB)
-UNAPI_FN_INFO   EQU 0           ; Obtener info de implementacion UNAPI
-UNAPI_FN_DATAIN EQU 3           ; Transferencia Interrupt/Bulk IN  (HL=buf P3, B=len, C=ep, D=dev)
-UNAPI_FN_DATAOUT EQU 4          ; Transferencia Interrupt/Bulk OUT (HL=buf P3, B=len, C=ep, D=dev)
+; Funciones UNAPI MSXUSB (segun msxusbunapi.asm)
+UNAPI_FN_INFO    EQU 0          ; USB_INFO
+UNAPI_FN_CHECK   EQU 1          ; USB_CHECK
+UNAPI_FN_CONNECT EQU 2          ; USB_CONNECT
+UNAPI_FN_CTRL    EQU 4          ; USB_CONTROL_TRANSFER
+UNAPI_FN_DATAIN  EQU 5          ; USB_DATA_IN_TRANSFER
+UNAPI_FN_DATAOUT EQU 6          ; USB_DATA_OUT_TRANSFER
+UNAPI_FN_SYNC    EQU 7          ; USB_SYNC_MODE
+UNAPI_FN_CTRLPKT EQU 8          ; USB_CONTROL_PACKET
+UNAPI_FN_JUMPTBL EQU 9          ; USB_JUMPTABLE (8 entradas x 8 bytes)
 
-; Direcciones/Endpoints por defecto para dispositivos HID / Serie
-USB_DEV_MOUSE   EQU 1
-USB_EP_MOUSE    EQU 81h         ; Endpoint 1 IN
-USB_DEV_PAD     EQU 1
-USB_EP_PAD      EQU 81h
-USB_DEV_KBD     EQU 1
-USB_EP_KBD      EQU 81h
-USB_DEV_CUSTOM  EQU 1
-USB_EP_CUSTOM   EQU 81h
-USB_DEV_SER     EQU 1
-USB_EP_SER_IN   EQU 81h
-USB_EP_SER_OUT  EQU 02h
+CH_USB_INT_SUCCESS EQU 14h      ; Codigo de exito CH376s
+
+; Empaquetado E = DDDDEEEE (nibble alto = Dev 1, nibble bajo = Endpoint)
+USB_EP_MOUSE     EQU 11h        ; Dev 1, EP 1 IN
+USB_EP_PAD       EQU 11h        ; Dev 1, EP 1 IN
+USB_EP_KBD       EQU 11h        ; Dev 1, EP 1 IN
+USB_EP_CUSTOM    EQU 11h        ; Dev 1, EP 1 IN
+USB_EP_SER_IN    EQU 11h        ; Dev 1, EP 1 IN
+USB_EP_SER_OUT   EQU 12h        ; Dev 1, EP 2 OUT
 
     ORG 4000h
 
@@ -45,7 +53,7 @@ START_OF_DEVICE_HANDLER:
                 JR      EXEC_PPI_FUNCTION_ABS   ; +0 (4000h..4001h)
 DEVICE_ID:      DEFB    152                     ; +2 (4002h) VDU=150, AUDIO=151
 DEVICE_NAME:    DEFM    "BBC PPI Driver", 0     ; +3..+11h (15 bytes, < 16)
-DEVICE_VERSION: DEFW    0013h                   ; +12h..+13h (Version 1.3)
+DEVICE_VERSION: DEFW    0015h                   ; +12h..+13h (Version 1.3.5)
 EXEC_PPI_FUNCTION_ABS:
                 JP      EXEC_PPI_FUNCTION       ; +14h..+16h
 
@@ -237,7 +245,7 @@ PPI_ADVAL:
                 CP      32
                 JP      Z, PA_MCFG2             ; 32: Centrar raton
                 CP      33
-                JP      Z, PA_MCFG3             ; 33: Raton USB (HID Boot)
+                JP      Z, PA_MCFG3             ; 33: Raton USB (HID)
                 CP      34
                 JP      Z, PA_MWHEEL            ; 34: Rueda raton USB
                 CP      40
@@ -250,6 +258,8 @@ PPI_ADVAL:
                 JP      Z, PA_UPAD_Y            ; 43: Gamepad USB Eje Y
                 CP      44
                 JP      Z, PA_UPAD_BTN          ; 44: Gamepad USB Botones 16b
+                CP      45
+                JP      Z, PA_USB_RECONN        ; 45: Reconexion USB en caliente
                 CP      50
                 JP      Z, PA_UKBD_KEY          ; 50: Teclado USB codigo HID
                 CP      51
@@ -500,6 +510,11 @@ PA_MCFG2:
 PA_MCFG3:
                 CALL    USB_ENSURE_INIT
                 JP      C, PA_ZERO              ; Sin UNAPI USB -> devuelve 0
+                XOR     A
+                LD      (USB_DEV_READY), A      ; Reconfigura dispositivo USB al leer
+                LD      (USB_KBD_BOOT), A
+                LD      (MOUSE_BTN), A
+                LD      (MOUSE_WHEEL), A
                 LD      A, 3
                 CALL    PPI_MOUSE_CFG_A
                 JP      PA_TRUE                 ; OK -> devuelve -1
@@ -514,11 +529,27 @@ PA_MWHEEL:
                 LD      (MOUSE_WHEEL), A        ; Reset tras leer
                 RET
 
-; --- Canales USB: Estado, Gamepad, Teclado, HID Custom, Serie ---
+; --- Canales USB: Estado, Gamepad, Reconexion, Teclado, HID Custom, Serie ---
 PA_USB_STAT:
                 CALL    USB_ENSURE_INIT
                 JP      C, PA_ZERO
                 JP      PA_TRUE
+
+PA_USB_RECONN:
+                XOR     A
+                LD      (USB_DEV_READY), A
+                LD      (USB_KBD_BOOT), A
+                LD      (USB_DEV_COUNT), A
+                LD      (MOUSE_BTN), A
+                LD      (MOUSE_WHEEL), A
+                LD      (UKBD_MOD), A
+                LD      (UKBD_KEY), A
+                CALL    USB_ENSURE_DEV
+                JP      C, PA_ZERO              ; Sin dispositivo -> devuelve 0
+                LD      A, (USB_DEV_COUNT)      ; Devuelve num. dispositivos (1..)
+                LD      L, A
+                LD      H, 0
+                RET
 
 PA_UPAD_DIR:
                 CALL    USB_POLL_GAMEPAD
@@ -577,11 +608,8 @@ PA_UHID_CH3:
                 RET
 
 PA_USER_RX:
-                CALL    USB_ENSURE_INIT
-                JP      C, PA_TRUE              ; -1 = sin datos / error
-                LD      D, USB_DEV_SER
-                LD      C, USB_EP_SER_IN
-                LD      B, 1
+                LD      E, USB_EP_SER_IN
+                LD      C, 1
                 CALL    USB_XFER_IN_P3
                 JP      C, PA_TRUE              ; Sin datos -> -1
                 LD      A, (USB_RX_BUF)
@@ -590,7 +618,7 @@ PA_USER_RX:
                 RET
 
 ; ==============================================================================
-; TRAMPOLIN EFIMERO EN PILA (Pagina 3) Y CAPA UNAPI MSX-USB
+; TRAMPOLIN EFIMERO EN PILA (Pagina 3) Y CAPA UNAPI MSXUSB
 ; ==============================================================================
 
 ; Invoca CALSLT (001Ch) desde Pagina 3 preservando todos los registros y flags
@@ -635,21 +663,61 @@ USB_TRAMP_RET:
                 INC     SP
                 RET
 
+; Ejecuta el stub de 8 bytes de USB_JUMPTABLE (DATA_IN) desde la pila (P3)
+; Preserva BC, DE, HL y AF (incluido Carry = data toggle) en entrada y salida
+USB_CALL_JT_IN:
+                EX      AF, AF'
+                LD      (USB_TMP_HL), HL
+                LD      HL, (USB_JT_DATAIN + 6)
+                PUSH    HL
+                LD      HL, (USB_JT_DATAIN + 4)
+                PUSH    HL
+                LD      HL, (USB_JT_DATAIN + 2)
+                PUSH    HL
+                LD      HL, (USB_JT_DATAIN + 0)
+                PUSH    HL
+                JR      USB_CALL_JT_GO
+
+; Ejecuta el stub de 8 bytes de USB_JUMPTABLE (DATA_OUT) desde la pila (P3)
+USB_CALL_JT_OUT:
+                EX      AF, AF'
+                LD      (USB_TMP_HL), HL
+                LD      HL, (USB_JT_DATAOUT + 6)
+                PUSH    HL
+                LD      HL, (USB_JT_DATAOUT + 4)
+                PUSH    HL
+                LD      HL, (USB_JT_DATAOUT + 2)
+                PUSH    HL
+                LD      HL, (USB_JT_DATAOUT + 0)
+                PUSH    HL
+
+USB_CALL_JT_GO:
+                LD      HL, 0
+                ADD     HL, SP                  ; HL = direccion del stub en P3
+                CALL    USB_TRAMP_EXEC          ; Invoca stub preservando Carry/regs
+                INC     SP                      ; Libera los 8 bytes del stub
+                INC     SP
+                INC     SP
+                INC     SP
+                INC     SP
+                INC     SP
+                INC     SP
+                INC     SP
+                RET
+
 ; ------------------------------------------------------------------------------
-; USB_ENSURE_INIT: Descubre la ROM MSX-USB UNAPI (una sola vez)
+; USB_ENSURE_INIT: Descubre la ROM MSXUSB UNAPI (una sola vez)
 ;   Salida: Carry = 0 si lista, Carry = 1 si no encontrada
 ; ------------------------------------------------------------------------------
 USB_ENSURE_INIT:
                 LD      A, (USB_READY)
                 OR      A
-                RET     NZ                      ; Ya inicializada (Carry = 0)
+                RET     NZ                      ; Ya descubierta (Carry = 0)
 
-                ; Copiar identificador UNAPI a ARG (Pagina 3)
                 LD      HL, USB_UNAPI_ID
                 LD      DE, ARG
                 CALL    COPY_STR
 
-                ; Consultar numero de implementaciones (EXTBIO DE=2222h, HL=0, A=0)
                 LD      DE, 2222h
                 LD      HL, 0
                 XOR     A
@@ -660,45 +728,212 @@ USB_ENSURE_INIT:
                 SCF
                 RET     Z                       ; 0 implementaciones -> Carry = 1
 
-                ; Obtener slot y direccion de entrada de la implementacion #1
                 LD      DE, 2222h
                 LD      HL, 0
-                LD      A, 1
+                LD      A, B                    ; Usar ultima implementacion
                 CALL    USB_CALL_EXTBIO         ; Salida: A=slot, B=seg, HL=entry
                 LD      (USB_SLOT), A
                 LD      (USB_ENTRY), HL
+
+                ; Obtener tabla de saltos (64 bytes en pila P3) para extraer
+                ; direcciones directas de DATA_IN (+37..+38) y DATA_OUT (+45..+46)
+                ; y llamar sin pasar por el despachador UNAPI (que borra Carry)
+                LD      HL, -64
+                ADD     HL, SP
+                LD      SP, HL                  ; HL = buffer 64 bytes en P3
+                LD      A, (USB_SLOT)
+                LD      IYH, A
+                LD      IX, (USB_ENTRY)
+                LD      A, UNAPI_FN_JUMPTBL
+                CALL    USB_CALL_CALSLT
+
+                LD      HL, 32                  ; Entrada 4 (FN_DATA_IN, 8 bytes)
+                ADD     HL, SP
+                LD      DE, USB_JT_DATAIN
+                LD      BC, 8
+                LDIR
+
+                LD      HL, 40                  ; Entrada 5 (FN_DATA_OUT, 8 bytes)
+                ADD     HL, SP
+                LD      DE, USB_JT_DATAOUT
+                LD      BC, 8
+                LDIR
+
+                LD      HL, 64
+                ADD     HL, SP
+                LD      SP, HL
+
                 LD      A, 1
                 LD      (USB_READY), A
                 OR      A                       ; Carry = 0
                 RET
 
 ; ------------------------------------------------------------------------------
-; USB_XFER_IN_P3: Lee B bytes (max 8) desde endpoint C del dispositivo D
-;   Usa buffer temporal en Pila (Pagina 3) y copia resultado a USB_RX_BUF (P1)
-;   Salida: Carry = 0 si OK, Carry = 1 si error/sin datos
+; USB_SEND_SET_IDLE: Envia CMD_SET_IDLE (duration=08h ~32ms, report=0, iface=0)
 ; ------------------------------------------------------------------------------
-USB_XFER_IN_P3:
-                CALL    USB_ENSURE_INIT
-                RET     C
-
-                ; Reservar 8 bytes en la pila (Pagina 3) para el buffer USB
-                LD      HL, -8
-                ADD     HL, SP
-                LD      SP, HL                  ; HL = puntero buffer en P3
-
-                PUSH    BC                      ; Guardar longitud en B
+USB_SEND_SET_IDLE:
                 LD      A, (USB_SLOT)
                 LD      IYH, A
                 LD      IX, (USB_ENTRY)
-                LD      A, UNAPI_FN_DATAIN
+                LD      BC, 56                  ; 7*8 = CMD_SET_IDLE
+                LD      A, UNAPI_FN_CTRLPKT
                 CALL    USB_CALL_CALSLT
-                POP     BC
-                ; Asumimos A = 0 o Carry = 0 en exito
-                JR      C, UXIN_ERR
-                OR      A
-                JR      NZ, UXIN_ERR
+                PUSH    HL
+                INC     HL
+                INC     HL
+                LD      (HL), 0                 ; +2: report_id = 0
+                INC     HL
+                LD      (HL), 08h               ; +3: duration = 08h (~32 ms)
+                INC     HL
+                LD      (HL), 0                 ; +4: interface_id = 0
+                POP     HL
+                LD      A, (USB_SLOT)
+                LD      IYH, A
+                LD      IX, (USB_ENTRY)
+                LD      B, 8
+                LD      C, 1
+                LD      A, UNAPI_FN_CTRL
+                JP      USB_CALL_CALSLT
 
-                ; Copiar 8 bytes desde [SP] (P3) a USB_RX_BUF (P1)
+; ------------------------------------------------------------------------------
+; USB_ENSURE_DEV: Conecta dispositivo, fija modo no bloqueante, config 1 e idle
+;   Salida: Carry = 0 si dispositivo listo, Carry = 1 si no hay dispositivo
+; ------------------------------------------------------------------------------
+USB_ENSURE_DEV:
+                CALL    USB_ENSURE_INIT
+                RET     C
+                LD      A, (USB_DEV_READY)
+                OR      A
+                RET     NZ                      ; Ya configurado (Carry = 0)
+
+                ; 1. USB_CONNECT (fn 2) -> A = numero de dispositivos conectados
+                LD      A, (USB_SLOT)
+                LD      IYH, A
+                LD      IX, (USB_ENTRY)
+                LD      A, UNAPI_FN_CONNECT
+                CALL    USB_CALL_CALSLT
+                LD      (USB_DEV_COUNT), A
+                OR      A
+                SCF
+                RET     Z                       ; Sin dispositivo conectado
+
+                ; 2. USB_SYNC_MODE (fn 7): B = 01h -> no reintentar NAKs
+                LD      A, (USB_SLOT)
+                LD      IYH, A
+                LD      IX, (USB_ENTRY)
+                LD      B, 01h
+                LD      A, UNAPI_FN_SYNC
+                CALL    USB_CALL_CALSLT
+
+                ; 3. SET_CONFIGURATION = 1 (dev 1, maxpkt 8)
+                ;    No se fuerza SET_PROTOCOL=0 aqui para mantener Report Protocol
+                ;    en el raton (rueda 4 bytes). Teclado envia SET_PROTOCOL=0 + SET_IDLE.
+                LD      A, (USB_SLOT)
+                LD      IYH, A
+                LD      IX, (USB_ENTRY)
+                LD      BC, 16                  ; 2*8 = CMD_SET_CONFIGURATION
+                LD      A, UNAPI_FN_CTRLPKT
+                CALL    USB_CALL_CALSLT         ; HL = puntero comando en P3
+                PUSH    HL
+                INC     HL
+                INC     HL
+                LD      (HL), 1                 ; configuration_id = 1
+                POP     HL
+                LD      A, (USB_SLOT)
+                LD      IYH, A
+                LD      IX, (USB_ENTRY)
+                LD      B, 8                    ; MaxPacketSize0 = 8
+                LD      C, 1                    ; Device address = 1
+                LD      A, UNAPI_FN_CTRL
+                CALL    USB_CALL_CALSLT
+
+                ; 4. SET_IDLE (duration=08h ~32ms) para refresco de botones en raton
+                CALL    USB_SEND_SET_IDLE
+
+                XOR     A
+                LD      (USB_IN_TOGGLE), A
+                LD      (USB_OUT_TOGGLE), A
+                LD      (USB_KBD_BOOT), A
+                LD      A, 1
+                LD      (USB_DEV_READY), A
+                OR      A                       ; Carry = 0
+                RET
+
+; ------------------------------------------------------------------------------
+; USB_SET_BOOT_PROTO: Envia SET_PROTOCOL = 0 seguido de SET_IDLE (teclado HID)
+; ------------------------------------------------------------------------------
+USB_SET_BOOT_PROTO:
+                LD      A, (USB_SLOT)
+                LD      IYH, A
+                LD      IX, (USB_ENTRY)
+                LD      BC, 64                  ; 8*8 = CMD_SET_PROTOCOL
+                LD      A, UNAPI_FN_CTRLPKT
+                CALL    USB_CALL_CALSLT         ; HL = puntero comando en P3
+                PUSH    HL
+                INC     HL
+                INC     HL
+                LD      (HL), 0                 ; +2: protocol_id = 0 (BOOT)
+                INC     HL
+                INC     HL
+                LD      (HL), 0                 ; +4: interface_id = 0
+                POP     HL
+                LD      A, (USB_SLOT)
+                LD      IYH, A
+                LD      IX, (USB_ENTRY)
+                LD      B, 8                    ; MaxPacketSize0 = 8
+                LD      C, 1                    ; Device address = 1
+                LD      A, UNAPI_FN_CTRL
+                CALL    USB_CALL_CALSLT
+
+                ; Reaplicar SET_IDLE tras cambiar a Boot Protocol (orden estandar HID)
+                CALL    USB_SEND_SET_IDLE
+
+                XOR     A
+                LD      (USB_IN_TOGGLE), A
+                LD      A, 1
+                LD      (USB_KBD_BOOT), A
+                RET
+
+; ------------------------------------------------------------------------------
+; USB_XFER_IN_P3: Lee C bytes (max 8) desde E = DDDDEEEE
+;   Usa buffer temporal de 8 bytes puesto a 0 en Pila (Pagina 3)
+;   Salida: Carry = 0 si paquete valido (14h, BC>0) en USB_RX_BUF; Carry = 1 si no
+; ------------------------------------------------------------------------------
+USB_XFER_IN_P3:
+                PUSH    BC
+                PUSH    DE
+                CALL    USB_ENSURE_DEV
+                POP     DE
+                POP     BC
+                RET     C
+
+                ; Reservar 8 bytes en la pila inicializados a 0 (Pagina 3)
+                LD      HL, 0
+                PUSH    HL                      ; [SP+6..+7] = 0
+                PUSH    HL                      ; [SP+4..+5] = 0
+                PUSH    HL                      ; [SP+2..+3] = 0
+                PUSH    HL                      ; [SP+0..+1] = 0
+                ADD     HL, SP                  ; HL = buffer 8 bytes en P3
+
+                LD      B, 0                    ; BC = longitud solicitada (C)
+                LD      D, 8                    ; D = MaxPacketSize
+                LD      A, (USB_IN_TOGGLE)
+                RLA                             ; Bit 7 -> Carry (data toggle)
+                CALL    USB_CALL_JT_IN          ; Ejecuta stub P3 (slot+seg+Carry)
+
+                ; Guardar nuevo toggle (Carry) sin destruir A ni BC
+                PUSH    AF
+                LD      A, 0
+                RRA
+                LD      (USB_IN_TOGGLE), A
+                POP     AF
+
+                CP      CH_USB_INT_SUCCESS      ; 14h = exito
+                JR      NZ, UXIN_ERR
+                LD      A, B
+                OR      C
+                JR      Z, UXIN_ERR             ; 0 bytes recibidos -> ignorar
+
                 LD      HL, 0
                 ADD     HL, SP
                 LD      DE, USB_RX_BUF
@@ -708,7 +943,7 @@ USB_XFER_IN_P3:
                 LD      HL, 8
                 ADD     HL, SP
                 LD      SP, HL
-                OR      A                       ; Carry = 0 (OK)
+                OR      A                       ; Carry = 0
                 RET
 
 UXIN_ERR:
@@ -719,33 +954,39 @@ UXIN_ERR:
                 RET
 
 ; ------------------------------------------------------------------------------
-; USB_SER_TX: Envia 1 byte (en A) por USB-Serie OUT usando buffer en Pila (P3)
+; USB_SER_TX: Envia 1 byte (en A) por USB_EP_SER_OUT usando buffer en Pila (P3)
 ;   Salida: HL = 0 (OK) o HL = 0FFFFh (-1, error)
 ; ------------------------------------------------------------------------------
 USB_SER_TX:
                 PUSH    AF
-                CALL    USB_ENSURE_INIT
+                CALL    USB_ENSURE_DEV
                 JR      C, USTX_FAIL_POP
                 POP     AF
 
-                ; Meter el byte en la pila (Pagina 3)
-                PUSH    AF                      ; [SP+1] = A (o usar LD (HL), A)
+                PUSH    AF
                 LD      HL, 0
                 ADD     HL, SP
-                LD      (HL), A                 ; [SP] = byte a transmitir
+                LD      (HL), A                 ; [SP] = byte TX en P3
 
-                LD      A, (USB_SLOT)
-                LD      IYH, A
-                LD      IX, (USB_ENTRY)
-                LD      D, USB_DEV_SER
-                LD      C, USB_EP_SER_OUT
-                LD      B, 1
-                LD      A, UNAPI_FN_DATAOUT
-                CALL    USB_CALL_CALSLT
+                LD      BC, 1
+                LD      D, 8
+                LD      E, USB_EP_SER_OUT
+                LD      A, (USB_OUT_TOGGLE)
+                RLA                             ; Bit 7 -> Carry (data toggle)
+                CALL    USB_CALL_JT_OUT         ; Ejecuta stub P3 (slot+seg+Carry)
+
+                PUSH    AF
+                LD      A, 0
+                RRA
+                LD      (USB_OUT_TOGGLE), A
+                POP     AF
                 POP     DE                      ; Limpiar pila
-                JR      C, USTX_FAIL
+
                 OR      A
+                JR      Z, USTX_OK
+                CP      CH_USB_INT_SUCCESS
                 JR      NZ, USTX_FAIL
+USTX_OK:
                 LD      HL, 0
                 RET
 
@@ -759,9 +1000,8 @@ USTX_FAIL:
 ; Polling de dispositivos HID USB
 ; ------------------------------------------------------------------------------
 USB_POLL_GAMEPAD:
-                LD      D, USB_DEV_PAD
-                LD      C, USB_EP_PAD
-                LD      B, 8
+                LD      E, USB_EP_PAD
+                LD      C, 8
                 CALL    USB_XFER_IN_P3
                 RET     C
                 ; Reporte HID generico: [0]=X, [1]=Y, [2..3]=Botones
@@ -809,9 +1049,13 @@ UPG_SV:
                 RET
 
 USB_POLL_KBD:
-                LD      D, USB_DEV_KBD
-                LD      C, USB_EP_KBD
-                LD      B, 8
+                CALL    USB_ENSURE_DEV
+                RET     C
+                LD      A, (USB_KBD_BOOT)
+                OR      A
+                CALL    Z, USB_SET_BOOT_PROTO   ; SET_PROTOCOL=0 + SET_IDLE
+                LD      E, USB_EP_KBD
+                LD      C, 8
                 CALL    USB_XFER_IN_P3
                 RET     C
                 ; Reporte HID Boot Keyboard: [0]=modificadores, [2]=tecla 1
@@ -822,9 +1066,8 @@ USB_POLL_KBD:
                 RET
 
 USB_POLL_CUSTOM:
-                LD      D, USB_DEV_CUSTOM
-                LD      C, USB_EP_CUSTOM
-                LD      B, 8
+                LD      E, USB_EP_CUSTOM
+                LD      C, 8
                 JP      USB_XFER_IN_P3
 
 ; ==============================================================================
@@ -947,7 +1190,7 @@ VAUS_NO_EI:
                 RET
 
 ; ==============================================================================
-; PPI_MOUSE_CFG_A / PPI_READ_MOUSE: Raton MSX (P1/P2) y Raton USB (HID Boot)
+; PPI_MOUSE_CFG_A / PPI_READ_MOUSE: Raton MSX (P1/P2) y Raton USB (HID)
 ; ==============================================================================
 PPI_MOUSE_CFG_A:
                 CP      2
@@ -1065,11 +1308,10 @@ MR_BOK:
                 RET     Z
                 JR      MR_ACCUM
 
-; --- Lectura Raton USB (HID Boot: [0]=btn, [1]=dX, [2]=dY, [3]=wheel) ---
+; --- Lectura Raton USB (HID: [0]=btn, [1]=dX, [2]=dY, [3]=wheel) ---
 MR_USB_READ:
-                LD      D, USB_DEV_MOUSE
-                LD      C, USB_EP_MOUSE
-                LD      B, 4
+                LD      E, USB_EP_MOUSE
+                LD      C, 4
                 CALL    USB_XFER_IN_P3
                 RET     C                       ; Sin paquete nuevo
 
@@ -1098,8 +1340,12 @@ MRU_BOK:
                 LD      A, (USB_RX_BUF + 2)
                 NEG                             ; En BBC BASIC +Y es arriba
                 LD      (MOUSE_DY), A
+
+                ; Acumular delta de rueda hasta que BASIC lea ADVAL(34)
                 LD      A, (USB_RX_BUF + 3)
-                LD      (MOUSE_WHEEL), A
+                LD      HL, MOUSE_WHEEL
+                ADD     A, (HL)
+                LD      (HL), A
 
 MR_ACCUM:
                 LD      A, (MOUSE_DX)
@@ -1171,7 +1417,7 @@ MSR_DLY:
 ; Tablas y variables internas del driver (Pagina 1)
 ; ------------------------------------------------------------------------------
 BIT_MASK_TBL:   DEFB    01h, 02h, 04h, 08h, 10h, 20h, 40h, 80h
-USB_UNAPI_ID:   DEFM    "USB_HOST", 0
+USB_UNAPI_ID:   DEFM    "MSXUSB", 0
 
 VAUS_BTN1:      DEFB    0
 VAUS_BTN2:      DEFB    0
@@ -1185,8 +1431,15 @@ MOUSE_Y:        DEFW    512
 
 ; Variables de estado USB
 USB_READY:      DEFB    0
+USB_DEV_READY:  DEFB    0
+USB_DEV_COUNT:  DEFB    0
+USB_KBD_BOOT:   DEFB    0
 USB_SLOT:       DEFB    0
 USB_ENTRY:      DEFW    0
+USB_JT_DATAIN:    DEFS  8
+USB_JT_DATAOUT:   DEFS  8
+USB_IN_TOGGLE:  DEFB    0
+USB_OUT_TOGGLE: DEFB    0
 USB_TMP_HL:     DEFW    0
 USB_TMP_DST:    DEFW    0
 USB_RX_BUF:     DEFS    8

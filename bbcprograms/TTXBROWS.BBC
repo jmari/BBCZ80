@@ -1,4 +1,4 @@
-10 REM =============================================================
+   10 REM =============================================================
    20 REM TTXNAV.BAS - Navegador Teletexto/Viewdata para BBC BASIC MSX
    30 REM Requiere: TTX.LIB v1.04 (EXTBIO ID 154) + net.asm (INL/UNAPI)
    40 REM =============================================================
