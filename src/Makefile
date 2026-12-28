@@ -17,6 +17,12 @@ SRCSF = ./extensions/ttxbios.asm
 #msx music
 SRCSG = ./extensions/fmbios.asm 
 
+SRCSH = ./extensions/dosbios.asm
+
+dos.lib: $(SRCSH)
+	$(AS) -s -m -l -mz80 -b $(SRCSH) -o$@
+	mv ./$@ $(BINFOLDER)
+
 bbcbasic.com: $(SRCS)
 	$(AS) -s -m -l -mz80 -b $(SRCS) -o$@ 
 	mv ./$@ $(BINFOLDER)

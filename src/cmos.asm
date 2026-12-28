@@ -64,6 +64,9 @@
 ; --- MSX-DOS 2 / Nextor BDOS Function Numbers ---
 CPM		EQU	0005H
 DSKBUF		EQU	0080H
+HOKVLD		EQU	0FB20H		; Bit 0 = Extended BIOS activa
+EXTBIO		EQU	0FFCAH		; Vector Extended BIOS
+DOS_ID		EQU	155		; DEVICE_ID de DOS.LIB (9Bh)
 BSLASH		EQU	5CH		; Backslash (5Ch evita escape en z80asm)
 ;
 DOS_SELDSK	EQU	0EH		; Select default drive (E=0..7)
@@ -989,7 +992,7 @@ OSCLI0:
 	CALL	UPPRC
 	CP	(HL)
 	JR	Z,OSCLI2
-	JP	C,HUH
+	JP	C,OSCLI_EXT
 OSCLI1:
 	BIT	7,(HL)
 	INC	HL
@@ -1173,6 +1176,35 @@ REN:
 	RET	Z
 	JP	DOSERR
 ;
+OSCLI_EXT:
+	; Delegar comandos '*' desconocidos a DOS.LIB (EXTBIO ID=155, E=1)
+	LD	A,(HOKVLD)
+	BIT	0,A
+	JR	Z,HUH
+	CALL	DOS_SYNC_HOOK		; Registrar CAP_FLAG/BDOS0 una sola vez (SP ya en P3)
+	LD	HL,DSKBUF		; Copiar linea a 0080h (Pagina 0, visible para DOS.LIB)
+	LD	B,126
+@OCE_CP:
+	LD	A,(DE)
+	CP	CR
+	JR	Z,@OCE_END
+	LD	(HL),A
+	INC	HL
+	INC	DE
+	DJNZ	@OCE_CP
+@OCE_END:
+	LD	(HL),0
+	PUSH	IX
+	PUSH	IY
+	LD	HL,DSKBUF
+	LD	BC,BDOS0
+	LD	DE,09B01H		; D=155 (DOS.LIB), E=1 (DOS_OSCLI)
+	LD	A,0FFH			; Centinela != 0 si DOS.LIB no esta cargado
+	CALL	EXTBIO
+	POP	IY
+	POP	IX
+	OR	A			; A=0 -> ejecutado por DOS.LIB; !=0 -> desconocido/no cargado
+	RET	Z
 HUH:
 	LD	A,254
 	CALL	EXTERR
@@ -1549,8 +1581,10 @@ OSINIT:
 	INC	HL
 	DJNZ	@INI_V
 	; Guardar y silenciar FNKSTR (F1..F10) para evitar inyeccion en KEYBUF
+	; (NO llamar a EXTBIO aqui: en COLD, SP apunta a STAVAR en Pagina 1)
 	CALL	MUTE_FNKSTR
 	XOR	A
+	LD	B,A			; B=0 para LDIR tras leer C=(0080h)
 	; Copiar argumento de linea de comandos (0080h) a ACCS preservando Z-flag
 	LD	DE,ACCS
 	LD	HL,DSKBUF
@@ -1581,7 +1615,9 @@ TRAP:	LD	HL,TRPCNT
 LTRAP:	LD	A,(FLAGS)	;ESCAPE FLAG
 	OR	A		;TEST
 	RET	P
-ABORT:	LD	HL,FLAGS	;ACKNOWLEDGE
+ABORT:	XOR	A
+	LD	(CAP_FLAG),A	; Salir de captura silenciosa si se pulsa ESC
+	LD	HL,FLAGS	;ACKNOWLEDGE
 	RES	7,(HL)		;ESCAPE
 	JP	ESCAPE		;AND ABORT
 ;
@@ -1624,48 +1660,45 @@ GETPNT		EQU	0F3FAH		; Puntero lectura buffer teclado BIOS
 
 ; MUTE_FNKSTR / RESTORE_FNKSTR: guarda y silencia primer byte de F1..F10 en BIOS
 MUTE_FNKSTR:
-	LD	HL,FNKSTR
-	LD	DE,OLD_FNKSTR
-	LD	B,10
-	LD	C,16
-@MF_LP:
-	LD	A,(HL)
-	LD	(DE),A
-	LD	(HL),0
-	INC	DE
-	LD	A,L
-	ADD	A,C
-	LD	L,A
-	JR	NC,@MF_NC
-	INC	H
-@MF_NC:
-	DJNZ	@MF_LP
-	RET
-
+	XOR	A			; A=0 -> guardar y silenciar
+	JR	FNK_GO
 RESTORE_FNKSTR:
 	PUSH	AF
+	LD	A,1			; A=1 -> restaurar
+	CALL	FNK_GO
+	POP	AF
+	RET
+FNK_GO:
 	PUSH	BC
 	PUSH	DE
 	PUSH	HL
+	LD	C,A			; C=0 mute, C=1 restore
 	LD	HL,FNKSTR
 	LD	DE,OLD_FNKSTR
 	LD	B,10
-	LD	C,16
-@RF_LP:
+@FNK_LP:
+	LD	A,C
+	OR	A
+	JR	NZ,@FNK_RS
+	LD	A,(HL)
+	LD	(DE),A
+	LD	(HL),0
+	JR	@FNK_NX
+@FNK_RS:
 	LD	A,(DE)
 	LD	(HL),A
+@FNK_NX:
 	INC	DE
 	LD	A,L
-	ADD	A,C
+	ADD	A,16
 	LD	L,A
-	JR	NC,@RF_NC
+	JR	NC,@FNK_NC
 	INC	H
-@RF_NC:
-	DJNZ	@RF_LP
+@FNK_NC:
+	DJNZ	@FNK_LP
 	POP	HL
 	POP	DE
 	POP	BC
-	POP	AF
 	RET
 
 ; SCAN_FKEY: Escanea F1..F5 (+ SHIFT para F6..F10) directamente en NEWKEY+6/7
@@ -1764,9 +1797,6 @@ KEYGET:	; Comprobar si estamos en modo edicion (CURLIN=0, AUTONO=0, sin *EXEC)
 	RET	NZ
 	CALL	OSRDCH
 	SUB	65
-	RET
-;
-KEYDEL:	LD	A,BS
 	RET
 ;
 
@@ -1989,7 +2019,26 @@ EDPUT:	LD	A,(FLAGS)
 	RET
 ;
 PROMPT:	LD	E,'>'
-WRCH:	LD	A,(OPTVAL)	;FAST ENTRY
+WRCH:	LD	A,(CAP_FLAG)	; 0=OFF, 1=TEE, 2=SILENT (DOS.LIB)
+	OR	A
+	JR	Z,@WRCH_GO
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	PUSH	IX
+	PUSH	IY
+	LD	A,E			; A = caracter a capturar
+	LD	DE,09B0FH		; D=155 (DOS.LIB), E=15 (DOS_CAP_PUTC)
+	CALL	EXTBIO
+	POP	IY
+	POP	IX
+	POP	HL
+	POP	DE
+	POP	BC
+	LD	A,(CAP_FLAG)
+	CP	2
+	RET	Z			; Modo silencioso: no imprimir en pantalla
+@WRCH_GO:	LD	A,(OPTVAL)	;FAST ENTRY
 	ADD	A,3
 	CP	3
 	JR	NZ,WRCH1
@@ -2031,7 +2080,35 @@ INSERT:	LD	A,(FLAGS)
 ;           A=0.
 ; Destroys: A,B,C,D,E,H,L,F
 ;
-OSLINE:	LD	A,22
+DOS_SYNC_HOOK:
+	; Registra CAP_FLAG y BDOS0 en DOS.LIB una unica vez cuando SP ya esta en P3
+	LD	A,(DOS_HOOKED)
+	OR	A
+	RET	NZ
+	INC	A
+	LD	(DOS_HOOKED),A
+	LD	A,(HOKVLD)
+	BIT	0,A
+	RET	Z
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	PUSH	IX
+	PUSH	IY
+	XOR	A
+	LD	HL,CAP_FLAG
+	LD	BC,BDOS0
+	LD	DE,09B0BH		; D=155 (DOS.LIB), E=11 (HOOK_INIT)
+	CALL	EXTBIO
+	POP	IY
+	POP	IX
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+;
+OSLINE:	CALL	DOS_SYNC_HOOK		; Sincronizar DOS.LIB al entrar en modo interactivo
+	LD	A,22
 	LD	(PAGECNT),A
 	LD	IX, KEY_TAB_END
 	LD	A,(FLAGS)
@@ -2429,6 +2506,8 @@ EDPTR:		DEFW	0
 OPTVAL:		DEFB	0
 PAGEMODE:	DEFB	0		; 1 = VDU 14 (modo paginado activo)
 PAGECNT:	DEFB	22		; Lineas restantes antes de pausar
+CAP_FLAG:	DEFB	0		; 0=OFF, 1=TEE, 2=SILENT (captura consola DOS.LIB)
+DOS_HOOKED:	DEFB	0		; 1 = HOOK_INIT (E=11) ya enviado con SP en P3
 VARLEN		EQU	$-FLAGS
 ;
 IOBYTE:		DEFB	0		; Buffer 1 byte para OSBGET / OSBPUT
@@ -2441,9 +2520,11 @@ TMP_EXT_LO:	DEFW	0		; Tamano archivo LSW (OSSTAT / GETEXT)
 TMP_EXT_HI:	DEFW	0		; Tamano archivo MSW (OSSTAT / GETEXT)
 ;
 PATHBUF:	DEFS	66		; Ruta ASCIIZ principal (max 64 + NUL)
-PATHBUF2:	DEFS	66		; Ruta ASCIIZ secundaria (*REN)
-ERRMSG:		DEFS	66		; Mensaje de error nativo (_EXPLAIN 66h)
-FIBBUF:		DEFS	64		; File Information Block para _FFIRST/_FNEXT
+; PATHBUF2 (*REN), ERRMSG (DOSERR) y FIBBUF (*DIR) son mutuamente excluyentes:
+; compartir 66 B recupera 130 B criticos en Pagina 0 (evita cruzar 4000h).
+PATHBUF2:
+ERRMSG:
+FIBBUF:		DEFS	66		; Buffer compartido: *REN / _EXPLAIN / FIB (64 B)
 ;
 OLD_FNKSTR:	DEFS	10		; Primer byte original de FNKSTR[0..9]
 FIN:		DEFS	0
