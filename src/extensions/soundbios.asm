@@ -8,6 +8,9 @@ ENASLT          EQU 0024h       ; BIOS: A = SlotID (Fxxx), H = Pagina (80h = P2)
 EXPTBL          EQU 0FCC1h      ; Tabla de slots expandidos (4 bytes: 0..3)
 SLTTBL          EQU 0FCC5h      ; Subslots activos por slot primario (4 bytes)
 RAMAD2          EQU 0F343h      ; Slot de RAM de MSX-DOS 2 para Pagina 2
+HOKVLD          EQU 0FB20h      ; Flag de validacion Extended BIOS (bit 0)
+EXTBIO          EQU 0FFCAh      ; Vector de salto Extended BIOS
+GET_P1_OFFSET   EQU 21h         ; Offset GET_P1 en tabla del mapper DOS2
 
 ; Puertos del PSG (AY-3-8910 / YM2149) en MSX
 AY_REG_PORT     EQU 0A0h        ; Seleccion de registro (0..15)
@@ -39,12 +42,6 @@ NUM_CHANS       EQU 8
 ENV_ENTRY_BYTES EQU 14          ; 14 bytes por definicion de ENVELOPE
 FIFO_MAX        EQU 128         ; 128 notas en cola por canal (potencia de 2)
 FIFO_MASK       EQU 127         ; Mascara para indice circular (0..127)
-
-;---------------------FUNCIONES DEL MAPPER-------------------------------
-    EXTERN INIT_MAPPER_POINTERS
-    EXTERN GET_CURRENT_SEGMENT_P1
-    PUBLIC MAPPER_JUMP_TABLE
-    PUBLIC MAIN_SEGMENT
 
     ORG 4000h
 
@@ -754,10 +751,8 @@ COPY_STR:
                 JR      NZ, COPY_STR
                 RET
 
-; Variables auxiliares (detras de TICK_CHANNELS_P1 para no alterar 40C4h)
-MAPPER_INITED:      DB 0
-MAPPER_JUMP_TABLE:  DEFW 0
-MAIN_SEGMENT:       DEFW 0              ; 2 bytes requerido por mapper.asm
+; Variables auxiliares (detras de TICK_CHANNELS_P1 para no alterar 4054h)
+MAPPER_GET_P1:      DEFW 0              ; Puntero cacheado a GET_P1 (tabla+21h)
 SND_DUR_LO:         DB 0
 SND_DUR_HI:         DB 0
 SCC_EN_MIRROR:      DB 0                ; Copia en RAM de SCC_REG_ENABLE (988Fh es W/O)
@@ -786,21 +781,11 @@ FUNC_PRESENCE:
                 POP     AF
                 PUSH    DE
 
-                ; Inicializar punteros del mapper una sola vez si hace falta
-                LD      A, (MAPPER_INITED)
-                OR      A
-                JR      NZ, PRESENCE_MAPPER_OK
-                CALL    INIT_MAPPER_POINTERS
-                JR      C, PRESENCE_MAPPER_OK
-                LD      A, 1
-                LD      (MAPPER_INITED), A
-
-PRESENCE_MAPPER_OK:
                 LD      HL, DEVICE_NAME
                 LD      DE, KFUNC
                 CALL    COPY_STR
 
-                CALL    GET_CURRENT_SEGMENT_P1  ; A = segmento actual en Pagina 1
+                CALL    GET_P1_SEG              ; A = segmento actual en Pagina 1
                 LD      L, A
                 LD      H, 0
 
@@ -809,6 +794,42 @@ PRESENCE_MAPPER_OK:
                 LD      BC, (DEVICE_VERSION)
                 OR      A                       ; Carry = 0
                 RET
+; ------------------------------------------------------------------------------
+; GET_P1_SEG: Devuelve en A el segmento de RAM mapeado en Pagina 1 (MSX-DOS 2)
+; Consulta EXTBIO (D=4, E=2) una sola vez y cachea GET_P1 (tabla+21h) en P1.
+; Elimina la dependencia de mapper.asm sin tocar CSRSW ni reservar Pagina 3.
+; Preserva: IX, IY. Destruye: AF, BC, DE, HL.
+; ------------------------------------------------------------------------------
+GET_P1_SEG:
+                LD      HL, (MAPPER_GET_P1)
+                LD      A, H
+                OR      L
+                JR      NZ, GP1_CALL
+                LD      A, (HOKVLD)
+                BIT     0, A
+                JR      Z, GP1_FAIL
+                PUSH    IX
+                PUSH    IY
+                XOR     A                       ; A = 0 requerido por MSX-DOS 2 EXTBIO
+                LD      HL, 0000h
+                LD      DE, 0402h               ; D = 4 (Mapper), E = 2 (Get jump table)
+                CALL    EXTBIO
+                POP     IY
+                POP     IX
+                OR      A
+                JR      Z, GP1_FAIL
+                LD      A, H
+                OR      L
+                JR      Z, GP1_FAIL
+                LD      DE, GET_P1_OFFSET       ; 21h = GET_P1 en la tabla del mapper
+                ADD     HL, DE
+                LD      (MAPPER_GET_P1), HL
+GP1_CALL:
+                JP      (HL)                    ; GET_P1 devuelve segmento P1 en A y RET
+GP1_FAIL:
+                XOR     A
+                RET
+
 
 ; ------------------------------------------------------------------------------
 ; E = 1 : FUNC_WRITE_SCC
@@ -1917,7 +1938,7 @@ IAW_NEG:
 
 ; ------------------------------------------------------------------------------
 ; Buffer circular FIFO al final del driver (8 canales * 128 slots * 8 B = 8 KB)
-; Ubicado aqui para no desplazar TICK_CHANNELS_P1 (40C4h) ni FUNC_PRESENCE.
+; Ubicado aqui para no desplazar TICK_CHANNELS_P1 (4054h) ni FUNC_PRESENCE.
 ; ------------------------------------------------------------------------------
 ; ------------------------------------------------------------------------------
 ; PITCH_TO_AY_PERIOD: Convierte pitch BBC (A=0..255) -> HL = periodo AY 12-bit

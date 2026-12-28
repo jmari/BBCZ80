@@ -5,7 +5,7 @@ AS = $(DOCKER_RUN) z88dk-z80asm
 #version estatica vdudrv.asm se exluye 
 BINFOLDER =../bin/msx/
 SRCS = dist.asm net.asm cmos.asm mapper.asm msx.asm execloop.asm main.asm exec.asm eval.asm asmb.asm  math.asm data.asm
-SRCSA = ./extensions/soundbios.asm mapper.asm 
+SRCSA = ./extensions/soundbios.asm  
 SRCSB = ./extensions/grxextbios.asm ./extensions/luttables.asm ./extensions/vdpsub.asm ./extensions/vduemu.asm 
 SRCSC = ./extensions/ld.asm mapper.asm 
 SRCSD = ./extensions/ppibios.asm 
@@ -15,7 +15,7 @@ SRCSE = ./extensions/agxbios.asm
 #mode7
 SRCSF = ./extensions/ttxbios.asm
 #msx music
-SRCSG = ./extensions/fmbios.asm mapper.asm 
+SRCSG = ./extensions/fmbios.asm 
 
 bbcbasic.com: $(SRCS)
 	$(AS) -s -m -l -mz80 -b $(SRCS) -o$@ 

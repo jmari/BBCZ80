@@ -11,6 +11,9 @@ WRSLT           EQU 0014h       ; BIOS: escribir byte en slot (A=slot, HL=dir, E
 ENASLT          EQU 0024h       ; BIOS: selecciona slot A en pagina H (40h=P1)
 EXPTBL          EQU 0FCC1h      ; Tabla de slots expandidos (4 bytes: 0..3)
 SLTTBL          EQU 0FCC5h      ; Copia de registros de subslot (4 bytes: 0..3)
+HOKVLD          EQU 0FB20h      ; Flag de validacion Extended BIOS (bit 0)
+EXTBIO          EQU 0FFCAh      ; Vector de salto Extended BIOS
+GET_P1_OFFSET   EQU 21h         ; Offset GET_P1 en tabla del mapper DOS2
 
 ; Puertos del PSG (AY-3-8910 / YM2149) en MSX
 AY_REG_PORT     EQU 0A0h        ; Seleccion de registro (0..15)
@@ -46,12 +49,6 @@ NUM_CHANS       EQU 12          ; 12 canales internos: 0..2 AY, 3..11 YM2413 (FM
 NUM_FM_CH       EQU 9           ; 9 canales melodicos YM2413
 FIFO_MAX        EQU 128         ; 128 notas en cola por canal (potencia de 2)
 FIFO_MASK       EQU 127         ; Mascara para indice circular (0..127)
-
-;---------------------FUNCIONES DEL MAPPER-------------------------------
-    EXTERN INIT_MAPPER_POINTERS
-    EXTERN GET_CURRENT_SEGMENT_P1
-    PUBLIC MAPPER_JUMP_TABLE
-    PUBLIC MAIN_SEGMENT
 
     ORG 4000h
 
@@ -781,18 +778,10 @@ COPY_STR:
 FUNC_PRESENCE:
                 POP     AF
                 PUSH    DE
-                LD      A, (MAPPER_INITED)
-                OR      A
-                JR      NZ, PRESENCE_MAPPER_OK
-                CALL    INIT_MAPPER_POINTERS
-                JR      C, PRESENCE_MAPPER_OK
-                LD      A, 1
-                LD      (MAPPER_INITED), A
-PRESENCE_MAPPER_OK:
                 LD      HL, DEVICE_NAME
                 LD      DE, KFUNC
                 CALL    COPY_STR
-                CALL    GET_CURRENT_SEGMENT_P1
+                CALL    GET_P1_SEG              ; A = segmento activo en Pagina 1
                 LD      L, A
                 LD      H, 0
                 POP     DE
@@ -800,6 +789,42 @@ PRESENCE_MAPPER_OK:
                 LD      BC, (DEVICE_VERSION)
                 OR      A
                 RET
+; ------------------------------------------------------------------------------
+; GET_P1_SEG: Devuelve en A el segmento de RAM mapeado en Pagina 1 (MSX-DOS 2)
+; Consulta EXTBIO (D=4, E=2) una sola vez y cachea GET_P1 (tabla+21h) en P1.
+; Elimina la dependencia de mapper.asm sin tocar CSRSW ni reservar Pagina 3.
+; Preserva: IX, IY. Destruye: AF, BC, DE, HL.
+; ------------------------------------------------------------------------------
+GET_P1_SEG:
+                LD      HL, (MAPPER_GET_P1)
+                LD      A, H
+                OR      L
+                JR      NZ, GP1_CALL
+                LD      A, (HOKVLD)
+                BIT     0, A
+                JR      Z, GP1_FAIL
+                PUSH    IX
+                PUSH    IY
+                XOR     A                       ; A = 0 requerido por MSX-DOS 2 EXTBIO
+                LD      HL, 0000h
+                LD      DE, 0402h               ; D = 4 (Mapper), E = 2 (Get jump table)
+                CALL    EXTBIO
+                POP     IY
+                POP     IX
+                OR      A
+                JR      Z, GP1_FAIL
+                LD      A, H
+                OR      L
+                JR      Z, GP1_FAIL
+                LD      DE, GET_P1_OFFSET       ; 21h = GET_P1 en la tabla del mapper
+                ADD     HL, DE
+                LD      (MAPPER_GET_P1), HL
+GP1_CALL:
+                JP      (HL)                    ; GET_P1 devuelve segmento P1 en A y RET
+GP1_FAIL:
+                XOR     A
+                RET
+
 
 ; ------------------------------------------------------------------------------
 ; E = 1 : FUNC_WRITE_FM (0000h..0038h directo OPLL | 9000h..9FFFh puente SCC)
@@ -1930,9 +1955,7 @@ AY_OCT_LUT:
                 DB      43h,02h, 3Bh,02h, 33h,02h, 2Ah,02h, 23h,02h, 1Bh,02h, 13h,02h, 0Bh,02h    ; r=32..39
                 DB      04h,02h, 0FCh,01h, 0F5h,01h, 0EEh,01h, 0E7h,01h, 0E0h,01h, 0D9h,01h, 0D2h,01h    ; r=40..47
 
-MAPPER_INITED:      DB 0
-MAPPER_JUMP_TABLE:  DEFW 0
-MAIN_SEGMENT:       DEFW 0
+MAPPER_GET_P1:      DEFW 0              ; Puntero cacheado a GET_P1 (tabla+21h)
 SND_DUR_LO:         DB 0
 SND_DUR_HI:         DB 0
 SND_IS_NOISE:       DB 0
