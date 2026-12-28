@@ -1,12 +1,14 @@
 ; ==============================================================================
-; ppibios.asm (PPI.LIB) v1.3.5 - Driver de Perifericos MSX y MSX-USB (UNAPI)
+; ppibios.asm (PPI.LIB) v1.3.8 - Driver de Perifericos MSX y MSX-USB (UNAPI)
 ;   Soporta: Joystick, Arkanoid Vaus, Teclado NEWKEY, Raton MSX,
 ;            Raton USB, Gamepad USB, Teclado USB, HID Custom y USB-Serie
-;   Cambios v1.3.5:
-;     - Ejecuta los stubs completos de 8 bytes de USB_JUMPTABLE (con cambio
-;       de slot Y segmento ROM via NXT_DIRECT) desde la pila en Pagina 3.
-;     - Corrige el cuelgue de v1.3.4 al llamar via CALSLT sin conmutar el
-;       segmento de la ROM MSX-USB.
+;   Cambios v1.3.8:
+;     - Soporte directo para gamepads/receptores XInput (045e:028e): lectura
+;       de 20 bytes en EP 1 IN (11h, MaxPacketSize=32) e inicializacion LED
+;       Jugador 1 (01h, 03h, 02h) en EP 2 OUT (12h).
+;     - Ampliado USB_RX_BUF a 20 bytes para capturar ejes y botones XInput.
+;     - Mapeo automatico: si llega cabecera 00h 14h decodifica XInput
+;       (cruceta + stick izq + A/B); si no, decodifica HID generico.
 ; Ensamblado objetivo: z88dk-z80asm (ORG 4000h, Pagina 1) cargado con ld.com
 ; ==============================================================================
 
@@ -53,7 +55,7 @@ START_OF_DEVICE_HANDLER:
                 JR      EXEC_PPI_FUNCTION_ABS   ; +0 (4000h..4001h)
 DEVICE_ID:      DEFB    152                     ; +2 (4002h) VDU=150, AUDIO=151
 DEVICE_NAME:    DEFM    "BBC PPI Driver", 0     ; +3..+11h (15 bytes, < 16)
-DEVICE_VERSION: DEFW    0015h                   ; +12h..+13h (Version 1.3.5)
+DEVICE_VERSION: DEFW    0018h                   ; +12h..+13h (Version 1.3.8)
 EXEC_PPI_FUNCTION_ABS:
                 JP      EXEC_PPI_FUNCTION       ; +14h..+16h
 
@@ -544,6 +546,8 @@ PA_USB_RECONN:
                 LD      (MOUSE_WHEEL), A
                 LD      (UKBD_MOD), A
                 LD      (UKBD_KEY), A
+                LD      (UPAD_XINIT), A
+                LD      (UPAD_DIR6), A
                 CALL    USB_ENSURE_DEV
                 JP      C, PA_ZERO              ; Sin dispositivo -> devuelve 0
                 LD      A, (USB_DEV_COUNT)      ; Devuelve num. dispositivos (1..)
@@ -854,6 +858,7 @@ USB_ENSURE_DEV:
                 LD      (USB_IN_TOGGLE), A
                 LD      (USB_OUT_TOGGLE), A
                 LD      (USB_KBD_BOOT), A
+                LD      (UPAD_XINIT), A
                 LD      A, 1
                 LD      (USB_DEV_READY), A
                 OR      A                       ; Carry = 0
@@ -900,6 +905,8 @@ USB_SET_BOOT_PROTO:
 ;   Salida: Carry = 0 si paquete valido (14h, BC>0) en USB_RX_BUF; Carry = 1 si no
 ; ------------------------------------------------------------------------------
 USB_XFER_IN_P3:
+                LD      D, 8                    ; MaxPacketSize por defecto = 8
+USB_XFER_IN_P3_D:
                 PUSH    BC
                 PUSH    DE
                 CALL    USB_ENSURE_DEV
@@ -907,16 +914,19 @@ USB_XFER_IN_P3:
                 POP     BC
                 RET     C
 
-                ; Reservar 8 bytes en la pila inicializados a 0 (Pagina 3)
+                ; Reservar 64 bytes en pila (max FIFO CH376s) y poner primeros 8 a 0
+                ; Evita desbordamiento de pila con gamepads de reportes > 8 bytes
+                LD      HL, -56
+                ADD     HL, SP
+                LD      SP, HL                  ; [SP+8..+63] = margen seguro 56 bytes
                 LD      HL, 0
                 PUSH    HL                      ; [SP+6..+7] = 0
                 PUSH    HL                      ; [SP+4..+5] = 0
                 PUSH    HL                      ; [SP+2..+3] = 0
                 PUSH    HL                      ; [SP+0..+1] = 0
-                ADD     HL, SP                  ; HL = buffer 8 bytes en P3
+                ADD     HL, SP                  ; HL = buffer 64 bytes en P3
 
                 LD      B, 0                    ; BC = longitud solicitada (C)
-                LD      D, 8                    ; D = MaxPacketSize
                 LD      A, (USB_IN_TOGGLE)
                 RLA                             ; Bit 7 -> Carry (data toggle)
                 CALL    USB_CALL_JT_IN          ; Ejecuta stub P3 (slot+seg+Carry)
@@ -937,17 +947,17 @@ USB_XFER_IN_P3:
                 LD      HL, 0
                 ADD     HL, SP
                 LD      DE, USB_RX_BUF
-                LD      BC, 8
+                LD      BC, 20
                 LDIR
 
-                LD      HL, 8
+                LD      HL, 64
                 ADD     HL, SP
                 LD      SP, HL
                 OR      A                       ; Carry = 0
                 RET
 
 UXIN_ERR:
-                LD      HL, 8
+                LD      HL, 64
                 ADD     HL, SP
                 LD      SP, HL
                 SCF                             ; Carry = 1
@@ -999,12 +1009,109 @@ USTX_FAIL:
 ; ------------------------------------------------------------------------------
 ; Polling de dispositivos HID USB
 ; ------------------------------------------------------------------------------
+USB_XINPUT_INIT:
+                ; Envia trama LED Jugador 1 (01h, 03h, 02h) por EP 2 OUT (12h)
+                LD      HL, 0002h               ; [SP+2]=02h (LED P1), [SP+3]=00h
+                PUSH    HL
+                LD      HL, 0301h               ; [SP+0]=01h, [SP+1]=03h
+                PUSH    HL
+                LD      HL, 0
+                ADD     HL, SP                  ; HL = buffer 3 bytes en P3
+
+                LD      BC, 3                   ; 3 bytes
+                LD      D, 32                   ; MaxPacketSize = 32
+                LD      E, 12h                  ; Dev 1, EP 2 OUT
+                LD      A, (USB_OUT_TOGGLE)
+                RLA
+                CALL    USB_CALL_JT_OUT
+
+                PUSH    AF
+                LD      A, 0
+                RRA
+                LD      (USB_OUT_TOGGLE), A
+                POP     AF
+
+                POP     HL                      ; Libera 4 bytes de pila
+                POP     HL
+                LD      A, 1
+                LD      (UPAD_XINIT), A
+                RET
+
 USB_POLL_GAMEPAD:
-                LD      E, USB_EP_PAD
-                LD      C, 8
-                CALL    USB_XFER_IN_P3
+                CALL    USB_ENSURE_DEV
                 RET     C
-                ; Reporte HID generico: [0]=X, [1]=Y, [2..3]=Botones
+                LD      A, (UPAD_XINIT)
+                OR      A
+                CALL    Z, USB_XINPUT_INIT      ; Activa LED Jugador 1 (una vez)
+
+                LD      E, USB_EP_PAD           ; Dev 1, EP 1 IN (11h)
+                LD      C, 20                   ; Reporte XInput = 20 bytes
+                LD      D, 32                   ; MaxPacketSize = 32
+                CALL    USB_XFER_IN_P3_D
+                RET     C
+
+                ; Detectar cabecera XInput: [0]=00h, [1]=14h (20 bytes)
+                LD      A, (USB_RX_BUF + 0)
+                OR      A
+                JR      NZ, UPG_HID
+                LD      A, (USB_RX_BUF + 1)
+                CP      14h
+                JR      NZ, UPG_HID
+
+                ; --- Decodificacion XInput (045e:028e) ---
+                ; [2]=D-Pad/Start/Back, [3]=LB/RB/A/B/X/Y, [7]=LX_hi, [9]=LY_hi
+                LD      HL, (USB_RX_BUF + 2)
+                LD      (UPAD_BTN), HL
+
+                LD      A, (USB_RX_BUF + 7)     ; Stick Izq X (-128..+127)
+                XOR     80h                     ; -> 0..255 (128=centro)
+                LD      (UPAD_X), A
+                LD      B, A
+
+                LD      A, (USB_RX_BUF + 9)     ; Stick Izq Y (+ arriba en XInput)
+                XOR     80h
+                CPL                             ; Invertir: <40h Arr, >C0h Aba
+                LD      (UPAD_Y), A
+                LD      C, A
+
+                ; Mascara 6 bits: bits 0..3 de [2] coinciden con Arr/Aba/Izq/Der
+                LD      A, L
+                AND     0Fh
+                LD      E, A
+
+                ; Combinar tambien Stick Izquierdo en la mascara de direccion
+                LD      A, C                    ; Eje Y
+                CP      40h
+                JR      NC, UPX_YDN
+                SET     0, E
+                JR      UPX_X
+UPX_YDN:
+                CP      0C0h
+                JR      C, UPX_X
+                SET     1, E
+UPX_X:
+                LD      A, B                    ; Eje X
+                CP      40h
+                JR      NC, UPX_XRT
+                SET     2, E
+                JR      UPX_B
+UPX_XRT:
+                CP      0C0h
+                JR      C, UPX_B
+                SET     3, E
+UPX_B:
+                ; Boton A = bit 4 de [3] (H), Boton B = bit 5 de [3] (H)
+                BIT     4, H
+                JR      Z, UPX_B2
+                SET     4, E
+UPX_B2:
+                BIT     5, H
+                JR      Z, UPG_SV
+                SET     5, E
+                JR      UPG_SV
+
+UPG_HID:
+                ; --- Decodificacion HID generico: [0]=X, [1]=Y, [2..3]=Botones ---
                 LD      A, (USB_RX_BUF + 0)
                 LD      (UPAD_X), A
                 LD      B, A
@@ -1442,8 +1549,9 @@ USB_IN_TOGGLE:  DEFB    0
 USB_OUT_TOGGLE: DEFB    0
 USB_TMP_HL:     DEFW    0
 USB_TMP_DST:    DEFW    0
-USB_RX_BUF:     DEFS    8
+USB_RX_BUF:     DEFS    20
 
+UPAD_XINIT:     DEFB    0
 UPAD_DIR6:      DEFB    0
 UPAD_X:         DEFB    0
 UPAD_Y:         DEFB    0
