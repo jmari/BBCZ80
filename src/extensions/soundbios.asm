@@ -66,7 +66,7 @@ SND_VOL:        DB 0                            ; 4021h
 SND_SCC_CH:     DB 0                            ; 4022h
 SND_AMP_HI:     DB 0                            ; 4023h
 
-; Estado por canal (8 canales: 0..2 AY, 3..7 SCC) -> 4094h..40C3h (48 bytes)
+; Estado por canal (8 canales: 0..2 AY, 3..7 SCC) -> 4024h..4053h (48 bytes)
 CH_DUR_LO:      DEFS NUM_CHANS, 0               ; Duracion restante (byte bajo, 0 = inactivo)
 CH_DUR_HI:      DEFS NUM_CHANS, 0               ; Duracion restante (byte alto)
 CH_VOL:         DEFS NUM_CHANS, 0               ; Volumen hardware actual (0..15)
@@ -75,7 +75,7 @@ CH_ENV_STEP:    DEFS NUM_CHANS, 0               ; Contador de ticks hasta el sig
 CH_ENV_IDX:     DEFS NUM_CHANS, 0               ; Fase ADSR actual (0=Atk, 1=Dec, 2=Sus, 3=Rel)
 
 ; ------------------------------------------------------------------------------
-; TICK_CHANNELS_P1  (Direccion exacta: 40C4h con MAX_ENVELOPES=8 | 4134h con 16)
+; TICK_CHANNELS_P1  (Direccion EXACTA: 4054h, alineada con fmbios.asm)
 ; Ejecutada por AUDIO_ISR_P0 con el segmento del driver ya activo en Pagina 1.
 ; Gestiona divisor de tempo, cuenta atras de duracion, cola FIFO (128 notas/ch)
 ; y envolventes BBC BASIC completas (ADSR + modulacion de tono en 3 secciones).
@@ -129,6 +129,12 @@ TCK_LOOP:
                 JP      TCK_NEXT_CHAN           ; Canal completamente inactivo
 
 TCK_CHAN_ACTIVE:
+                ; Duracion infinita (FFFFh): no decrementar nunca, solo envolvente
+                LD      A, (HL)
+                AND     C
+                CP      0FFh
+                JP      Z, TCK_ACTIVE_ENV
+
                 ; Si en este tick no toca descontar duracion por TEMPO_DIV, solo envolvente
                 LD      A, (TCK_DO_DUR)
                 OR      A
@@ -406,10 +412,10 @@ ENV_DO_PITCH:
                 XOR     A                       ; A = seccion 0
 
 ENV_P_LOADED:
-                ; Buscar seccion activa con PN > 0 (max 3 saltos si PN1=PN2=PN3=0)
+                ; Buscar seccion activa con PN > 0 (max 4 saltos para repetir 1 seccion)
                 LD      C, A                    ; C = seccion actual (0..2)
                 PUSH    BC                      ; Guarda B (canal) y C (seccion)
-                LD      B, 3                    ; Max 3 saltos de seccion vacia
+                LD      B, 4                    ; Max 4 saltos (permite repetir 1 sola seccion)
 
 ENV_P_FIND_SEC:
                 LD      HL, CH_P_CNT
@@ -638,21 +644,11 @@ SET_HW_PITCH:
                 JP      SHP_DONE
 
 SHP_AY_TONE:
-                ; Periodo AY = 600 - (min(pitch, 250) * 2), minimo 0020h
+                ; Periodo AY exacto escala BBC Micro (f = 440 * 2^((P-89)/48))
+                PUSH    BC
                 LD      A, C
-                CP      250
-                JR      C, SHP_AY_OK
-                LD      A, 250
-SHP_AY_OK:
-                LD      L, A
-                LD      H, 0
-                ADD     HL, HL                  ; HL = pitch * 2
-                EX      DE, HL                  ; DE = pitch * 2
-                LD      HL, 600
-                OR      A
-                SBC     HL, DE                  ; HL = 600 - (pitch * 2)
-                JR      NC, SHP_AY_WRITE
-                LD      HL, 0020h
+                CALL    PITCH_TO_AY_PERIOD
+                POP     BC
 
 SHP_AY_WRITE:
                 ; Canal B (0..2) -> registros (B*2) y (B*2 + 1)
@@ -680,24 +676,12 @@ SHP_SCC:
                 CP      0FFh
                 JP      Z, SHP_DONE
 
-                ; Divisor SCC = 1000 - (min(pitch, 250) * 3), minimo 0040h
+                ; Divisor SCC exacto escala BBC Micro: div = TP_AY - 1 (base 111860.78 Hz)
+                PUSH    BC
                 LD      A, C
-                CP      250
-                JR      C, SHP_SCC_OK
-                LD      A, 250
-SHP_SCC_OK:
-                LD      L, A
-                LD      H, 0
-                LD      D, H
-                LD      E, L
-                ADD     HL, HL                  ; * 2
-                ADD     HL, DE                  ; * 3
-                EX      DE, HL                  ; DE = pitch * 3
-                LD      HL, 1000
-                OR      A
-                SBC     HL, DE                  ; HL = 1000 - (pitch * 3)
-                JP      NC, SHP_SCC_MAP
-                LD      HL, 0040h
+                CALL    PITCH_TO_AY_PERIOD
+                POP     BC
+                DEC     HL
 
 SHP_SCC_MAP:
                 EX      DE, HL                  ; DE = divisor SCC de 12 bits
@@ -1201,9 +1185,13 @@ AMP_NON_NEGATIVE:
                 JR      STORE_ENV_STATE
 
 AMP_IS_ENVELOPE:
+                LD      A, B
+                OR      A
+                JR      NZ, ENV_IDX_OOR         ; AMP >= 256 -> fuera de rango
                 LD      A, C                    ; Indice de envolvente (1..MAX_ENVELOPES)
                 CP      MAX_ENVELOPES + 1
                 JR      C, ENV_IDX_VALID
+ENV_IDX_OOR:
                 LD      A, 15                   ; Si pasa de rango, tratar como vol max fijo
                 LD      (SND_VOL), A
                 XOR     A
@@ -1278,19 +1266,26 @@ STORE_ENV_STATE:
                 OR      C
                 JR      NZ, CHECK_INF_DUR
 
-                ; Duracion == 0 -> silenciar inmediatamente y dejar duracion en 0
+                ; Duracion == 0 -> silenciar inmediatamente y limpiar CH_VOL/CH_ENV
                 XOR     A
                 LD      (SND_VOL), A
                 LD      (SND_DUR_LO), A
                 LD      (SND_DUR_HI), A
+                LD      A, (SND_CH)
+                LD      C, A
+                LD      B, 0
+                LD      HL, CH_VOL
+                ADD     HL, BC
+                LD      (HL), 0
+                LD      HL, CH_ENV
+                ADD     HL, BC
+                LD      (HL), 0
                 JR      ROUTE_CHANNEL
 
 CHECK_INF_DUR:
-                LD      A, B
-                AND     C
-                CP      0FFh                    ; Duracion == -1 (FFFFh)?
-                JR      NZ, CALC_TICKS_50HZ
-                LD      HL, 0FFFFh              ; Casi infinita (~21 min a 50 Hz)
+                BIT     7, B                    ; Cualquier duracion negativa (-1..) -> infinita
+                JR      Z, CALC_TICKS_50HZ
+                LD      HL, 0FFFFh              ; Infinita real (no se decrementa en ISR)
                 JR      SAVE_TICKS_TEMP
 
 CALC_TICKS_50HZ:
@@ -1332,25 +1327,9 @@ SOUND_TO_AY:
                 OR      A
                 JR      NZ, SOUND_TO_AY_NOISE
 
-                ; Calcular periodo de 12 bits del AY a partir de DE
-                LD      HL, 0300h
-                LD      A, D
-                OR      A
-                JR      NZ, AY_PERIOD_READY
+                ; Periodo AY exacto escala BBC Micro (f = 440 * 2^((P-89)/48))
                 LD      A, E
-                CP      250
-                JR      C, AY_CALC_OK
-                LD      A, 250
-AY_CALC_OK:
-                LD      L, A
-                LD      H, 0
-                ADD     HL, HL                  ; HL = pitch * 2
-                EX      DE, HL
-                LD      HL, 600
-                OR      A
-                SBC     HL, DE                  ; HL = 600 - (pitch * 2)
-                JR      NC, AY_PERIOD_READY
-                LD      HL, 0020h               ; Limite minimo de periodo
+                CALL    PITCH_TO_AY_PERIOD
 
 AY_PERIOD_READY:
                 ; Guardar estado actual de IFF2 antes de tocar registros
@@ -1459,30 +1438,11 @@ SCC_CH_OK:
                 POP     DE
                 JP      C, SOUND_NO_SCC
 
-                ; Convertir pitch (DE) a divisor SCC de 12 bits en 16 bits (sin overflow)
-                ; ANTES de mapear el SCC en Pagina 2 para minimizar el tiempo mapeado
-                LD      HL, 0080h
-                LD      A, D
-                OR      A
-                JR      NZ, SCC_DIV_READY
-
+                ; Divisor SCC exacto escala BBC Micro: div = TP_AY - 1 (base 111860.78 Hz)
+                ; Calculado ANTES de mapear el SCC en Pagina 2 para minimizar tiempo mapeado
                 LD      A, E
-                CP      250
-                JR      C, SCC_PITCH_OK
-                LD      A, 250
-SCC_PITCH_OK:
-                LD      L, A
-                LD      H, 0
-                LD      D, H
-                LD      E, L                    ; DE = pitch (16 bits)
-                ADD     HL, HL                  ; HL = pitch * 2
-                ADD     HL, DE                  ; HL = pitch * 3 (en 16 bits, hasta 750)
-                EX      DE, HL                  ; DE = pitch * 3
-                LD      HL, 1000
-                OR      A
-                SBC     HL, DE                  ; HL = 1000 - (pitch * 3)
-                JR      NC, SCC_DIV_READY
-                LD      HL, 0040h
+                CALL    PITCH_TO_AY_PERIOD
+                DEC     HL
 
 SCC_DIV_READY:
                 ; Guardar estado de interrupciones y cerrar mientras Pagina 2 sea el SCC
@@ -1959,6 +1919,49 @@ IAW_NEG:
 ; Buffer circular FIFO al final del driver (8 canales * 128 slots * 8 B = 8 KB)
 ; Ubicado aqui para no desplazar TICK_CHANNELS_P1 (40C4h) ni FUNC_PRESENCE.
 ; ------------------------------------------------------------------------------
+; ------------------------------------------------------------------------------
+; PITCH_TO_AY_PERIOD: Convierte pitch BBC (A=0..255) -> HL = periodo AY 12-bit
+; (Para Konami SCC, usar DEC HL ya que f_SCC = 111860.78 / (div + 1))
+; Destruye: AF, B, DE, HL
+; ------------------------------------------------------------------------------
+PITCH_TO_AY_PERIOD:
+                LD      B, 0
+DP48_LP:
+                CP      48
+                JR      C, DP48_OK
+                SUB     48
+                INC     B
+                JR      DP48_LP
+DP48_OK:
+                LD      E, A
+                LD      D, 0
+                LD      HL, AY_OCT_LUT
+                ADD     HL, DE
+                ADD     HL, DE
+                LD      E, (HL)
+                INC     HL
+                LD      D, (HL)
+                EX      DE, HL
+                LD      A, B
+                OR      A
+                RET     Z
+PTAP_SH:
+                SRL     H
+                RR      L
+                DJNZ    PTAP_SH
+                RET     NC
+                INC     HL
+                RET
+
+; AY-3-8910 / Konami SCC (111860.78 Hz) 1 octava BBC Micro (48x2 = 96 B)
+AY_OCT_LUT:
+                DB      97h,03h, 8Ah,03h, 7Dh,03h, 70h,03h, 64h,03h, 57h,03h, 4Bh,03h, 3Fh,03h    ; r= 0.. 7
+                DB      33h,03h, 27h,03h, 1Ch,03h, 10h,03h, 05h,03h, 0FAh,02h, 0EFh,02h, 0E4h,02h    ; r= 8..15
+                DB      0DAh,02h, 0CFh,02h, 0C5h,02h, 0BBh,02h, 0B1h,02h, 0A7h,02h, 9Dh,02h, 93h,02h    ; r=16..23
+                DB      8Ah,02h, 81h,02h, 77h,02h, 6Eh,02h, 65h,02h, 5Dh,02h, 54h,02h, 4Bh,02h    ; r=24..31
+                DB      43h,02h, 3Bh,02h, 33h,02h, 2Ah,02h, 23h,02h, 1Bh,02h, 13h,02h, 0Bh,02h    ; r=32..39
+                DB      04h,02h, 0FCh,01h, 0F5h,01h, 0EEh,01h, 0E7h,01h, 0E0h,01h, 0D9h,01h, 0D2h,01h    ; r=40..47
+
 ENV_TABLE:      DEFS MAX_ENVELOPES * ENV_ENTRY_SIZE, 0
 FIFO_BUF:       DEFS NUM_CHANS * FIFO_MAX * 8, 0
 
