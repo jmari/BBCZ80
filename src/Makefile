@@ -9,10 +9,13 @@ SRCSA = ./extensions/soundbios.asm mapper.asm
 SRCSB = ./extensions/grxextbios.asm ./extensions/luttables.asm ./extensions/vdpsub.asm ./extensions/vduemu.asm 
 SRCSC = ./extensions/ld.asm mapper.asm 
 SRCSD = ./extensions/ppibios.asm 
+
 #ADVANCED GAMING EXTENSION
 SRCSE = ./extensions/agxbios.asm 
 #mode7
 SRCSF = ./extensions/ttxbios.asm
+#msx music
+SRCSG = ./extensions/fmbios.asm mapper.asm 
 
 bbcbasic.com: $(SRCS)
 	$(AS) -s -m -l -mz80 -b $(SRCS) -o$@ 
@@ -31,6 +34,9 @@ grx.lib: $(SRCSB)
 	mv ./$@ $(BINFOLDER)
 sound.lib: $(SRCSA)
 	$(AS) -s -m -l -mz80 -b $(SRCSA) -o$@
+	mv ./$@ $(BINFOLDER)
+fm.lib: $(SRCSG)
+	$(AS) -s -m -l -mz80 -b $(SRCSG) -o$@
 	mv ./$@ $(BINFOLDER)
 
 #load extension cmd 
