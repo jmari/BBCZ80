@@ -1,0 +1,367 @@
+10 REM === NIGHT DRIVER (Atari 2600) MSX2 - BBC BASIC + Z80 Inline ===
+  20 REM Drivers: LD GRX.LIB, SOUND.LIB, PPI.LIB, AGX.LIB (50/60 FPS)
+  30 MODE 0
+  40 PRINT "=== NIGHT DRIVER MSX2 (50/60 FPS) ==="
+  50 PRINT "Control: [K] Teclado  [V] Vaus P1  [J] Joy 1"
+  60 PRINT "Pista:   [1] Novice   [2] Pro      [3] Expert   [4] Random"
+  70 PRINT "Elige K/V/J y pulsa 1..4 (ESP = Empezar)..."
+  80 cm%=0 : tr%=1 : ok%=0 : G%=153
+  90 REPEAT : UNTIL NOT INKEY(-74) AND NOT INKEY(-99)
+ 100 REPEAT
+ 110   IF INKEY(-71)  AND cm%<>0 THEN cm%=0 : PRINT "-> TECLADO"
+ 120   IF INKEY(-100) AND cm%<>1 THEN cm%=1 : PRINT "-> VAUS P1 (C=Centro)"
+ 130   IF INKEY(-70)  AND cm%<>2 THEN cm%=2 : PRINT "-> JOYSTICK 1"
+ 140   IF INKEY(-49) THEN tr%=1 : ok%=1
+ 150   IF INKEY(-50) THEN tr%=2 : ok%=1
+ 160   IF INKEY(-18) THEN tr%=3 : ok%=1
+ 165   IF (?&FBE5 AND 16)=0 THEN tr%=4 : ok%=1
+ 170   IF INKEY(-99) OR INKEY(-74) THEN ok%=1
+ 180 UNTIL ok%=1
+ 190 PRINT "Ensamblando motor Z80 y sprites..."
+ 200 REM --- Bloques compartidos BASIC <-> Z80 (ver mapa en PROCasm) ---
+ 210 DIM bm% 7,buf% 159,yt% 63,rw% 63,cf% 63,pf% 63,sc% 63
+ 220 DIM gs% 15,wk% 19,sb% 65,nc% 15,oc% 15,lp% 1279
+ 230 b%=128 : FOR i%=0 TO 7 : bm%?i%=b% : b%=b% DIV 2 : NEXT
+ 240 SOUND 15,1,0,0 : ENVELOPE 1,1,0,0,0,0,0,0,127,-2,0,-2,126,0
+ 250 PROCasm : PROCtablas : PROCgraficos
+ 260 sb%?64=216 : vc%=190
+ 270 IF cm%=1 THEN a%=ADVAL(5) : IF a%>40 AND a%<460 THEN vc%=a%
+ 280 REM --- Inicio / reinicio de carrera (90 segundos) ---
+ 290 FOR i%=0 TO 15 : gs%?i%=0 : oc%?i%=255 : nc%?i%=15 : NEXT
+ 300 FOR i%=12 TO 19 : wk%?i%=0 : NEXT
+ 310 gs%?0=cm% : wk%?16=vc% AND 255 : wk%?17=vc% DIV 256
+ 320 pts%=0 : tm%=90 : rn%=44257 : PROCrest_tr : PROCcurva
+ 330 SYS G%,23,1,0,0,0,1 : SYS G%,33,0,3,1,4,1
+ 340 SYS G%,33,0,14,1,3,11 : SYS G%,33,90,26,1,2,11
+ 350 SOUND &12,-12,110,4 : SOUND 2,0,0,3 : SOUND 2,-12,165,8
+ 360 ?&F3DB=0 : REM Silenciar clic de teclado
+ 370 REM === BUCLE POR EVENTOS (Z80 corre a 50/60 FPS en CALL lp%) ===
+ 380 REM gs%?14: 1=pto 2=vel 4=claxon 8=choque 16=seg 64=R 128=ESC
+ 390 REPEAT
+ 400   CALL lp% : ev%=gs%?14
+ 410   IF (ev% AND 1)  THEN PROCpunto
+ 420   IF (ev% AND 2)  THEN PROCmotor
+ 430   IF (ev% AND 4)  THEN SOUND &12,-12,152,2 : SOUND 2,0,0,2 : SOUND 2,-12,152,2
+ 440   IF (ev% AND 8)  THEN PROCcrash
+ 450   IF (ev% AND 16) AND tm%>0 THEN PROCseg
+ 460 UNTIL (ev% AND 192)<>0
+ 470 IF (ev% AND 64) THEN GOTO 290
+ 480 SOUND &10,0,0,0 : SOUND &11,0,0,0 : SOUND &12,0,0,0
+ 490 SYS G%,24,2,0,0,1 : ?&F3DB=1 : ?&F3FA=?&F3F8 : MODE 0 : ON : END
+ 500 REM === LOGICA DE JUEGO EN BBC BASIC ===
+ 510 DEF PROCpunto
+ 520   REM +1 punto al pasar poste; avanza tramo, coche rival y decorado
+ 530   pts%=pts%+1 : sl%=sl%-1 : SYS G%,33,pts%,3,1,4,1
+ 540   IF sl%<=0 THEN PROCcurva
+ 550   IF gs%?7=0  AND gs%?2>8 THEN PROCrival
+ 560   IF gs%?10=0 AND gs%?2>4 THEN PROCprop
+ 570 ENDPROC
+ 575 DEF PROCrest_tr
+ 576   REM Posiciona DATA al inicio de vuelta del circuito elegido (1..3)
+ 577   IF tr%=1 THEN RESTORE 3600
+ 578   IF tr%=2 THEN RESTORE 3620
+ 579   IF tr%=3 THEN RESTORE 3640
+ 580 ENDPROC
+ 585 DEF PROCcurva
+ 590   REM Lee siguiente tramo (longitud, curvatura) o genera aleatorio (4)
+ 595   LOCAL tc%
+ 600   IF tr%=4 THEN rn%=(rn%*25173+13849)AND 65535 : sl%=14+(rn% AND 23) : gs%?5=((rn% DIV 32)MOD 15)-7 : ENDPROC
+ 610   READ sl%,tc%
+ 615   IF sl%=0 THEN PROCrest_tr : READ sl%,tc%
+ 620   gs%?5=tc%
+ 625 ENDPROC
+ 630 DEF PROCrival
+ 640   REM Coche de frente en 3 carriles (-36, 0, +36); rearma claxon
+ 645   LOCAL df% : df%=tr% : IF df%>3 THEN df%=2
+ 650   rn%=(rn%*25173+13849)AND 65535 : IF (rn% AND 15)>=(df%+2) THEN ENDPROC
+ 660   gs%?7=1 : gs%?8=4 : gs%?9=((rn% DIV 16)MOD 3-1)*36
+ 670   gs%?15=gs%?15 AND 1
+ 680 ENDPROC
+ 690 DEF PROCprop
+ 700   REM Casa (0) o pino (1) a derecha (+1) o izquierda (-1)
+ 710   rn%=(rn%*25173+13849)AND 65535 : IF (rn% AND 7)<>0 THEN ENDPROC
+ 720   gs%?10=1 : gs%?11=2 : wk%?19=0
+ 730   gs%?12=(rn% DIV 8)AND 1 : gs%?13=1-2*((rn% DIV 16)AND 1)
+ 740 ENDPROC
+ 750 DEF PROCmotor
+ 760   REM Velocimetro HUD + tono continuo de motor (canal AY-A)
+ 770   LOCAL s% : s%=gs%?2 : SYS G%,33,s%*6,14,1,3,11
+ 780   IF s%=0 THEN SOUND &11,-4,14,-1 ELSE SOUND &11,-10,14+s%*2,-1
+ 790 ENDPROC
+ 800 DEF PROCseg
+ 810   REM Cuenta atras 90s; al llegar a 0 para el coche con fanfarria
+ 820   tm%=tm%-1 : SYS G%,33,tm%,26,1,2,11 : IF tm%>0 THEN ENDPROC
+ 830   gs%?15=1 : SOUND &11,0,0,0
+ 840   SOUND &12,-13,160,6 : SOUND 2,-13,130,6 : SOUND 2,-13,100,12
+ 850 ENDPROC
+ 860 DEF PROCcrash
+ 870   REM Explosion + parpadeo amarillo Atari 2600 en color 1
+ 880   LOCAL k% : SOUND &11,0,0,0 : SOUND &10,1,26,16 : SYS G%,33,0,14,1,3,11
+ 890   FOR k%=1 TO 12
+ 900     IF (k% AND 1) THEN SYS G%,23,1,7,7,1,1 ELSE SYS G%,23,1,0,0,0,1
+ 910     SYS G%,2,2,0
+ 920   NEXT
+ 930   SYS G%,23,1,0,0,0,1 : gs%?1=0 : gs%?2=0 : gs%?6=0 : gs%?7=0
+ 940 ENDPROC
+ 950 REM === TABLAS 3D (z=0 horizonte -> z=63 cerca) Y GRAFICOS SC4 ===
+ 960 DEF PROCtablas
+ 970   REM yt=Y VDP, rw=semiancho(14..116), cf=curva, pf=lateral, sc=poste
+ 980   LOCAL z%,d,t,u
+ 990   FOR z%=0 TO 63
+1000     d=5.4-4.35*z%/63 : t=(1/d-1/5.4)/(1/1.05-1/5.4) : u=(63-z%)/63
+1010     yt%?z%=INT(17+t*138+.5) : rw%?z%=INT(14+t*102+.5)
+1020     cf%?z%=INT(76*u*SQR(u)+.5) : pf%?z%=INT(12+t*68+.5)
+1030     sc%?z%=INT((t+z%/63)*3.99)*4
+1040   NEXT
+1050 ENDPROC
+1060 DEF PROCgraficos
+1070   LOCAL a%,m%,c%,s%,i%,w%,h%,x0%,y%,x%,o%,ty%
+1080   MODE 4 : OFF : SYS G%,1,32,0 TO a%,m%,c% : SYS G%,24,2,0,0,1
+1090   P%=buf%
+1100   [ OPT 0
+1110     DI : LD A,(&F3E0) : OR 3 : LD (&F3E0),A ; sprites 16x16 mag=1
+1120     OUT (&99),A : LD A,&81 : OUT (&99),A    ; vdp r#1
+1130     LD A,1 : LD (&F3E6),A : OUT (&99),A     ; borde negro
+1140     LD A,&87 : OUT (&99),A : EI : RET       ; vdp r#7
+1150   ]
+1160   CALL buf% : sp%=?&F926+256*?&F927
+1170   REM 8 escalas de postes reflectantes (patrones SPT 0..28)
+1180   FOR s%=0 TO 7
+1190     FOR i%=0 TO 31 : buf%?i%=0 : NEXT
+1200     w%=1+(s%*6)DIV 7 : h%=3+(s%*12)DIV 7 : x0%=(16-w%)DIV 2
+1210     FOR y%=16-h% TO 15 : FOR x%=x0% TO x0%+w%-1
+1220       o%=(x% DIV 8)*16+y% : buf%?o%=buf%?o% OR bm%?(x% AND 7)
+1230     NEXT : NEXT
+1240     SYS G%,22,buf%,sp%+s%*32,0,32
+1250   NEXT
+1260   REM 6 sprites maestros (coche/casa/pino) escalados en 4 tamanos
+1270   RESTORE 3500
+1280   FOR m%=0 TO 5 : PROChx(buf%+128,32) : PROCsc(m%) : NEXT
+1290   REM Limpiar Name Table (&1800) y tile 0 negro en Bancos 0..2
+1300   FOR i%=0 TO 127 : buf%?i%=0 : NEXT
+1310   FOR i%=0 TO 5 : SYS G%,22,buf%,&1800+i%*128,0,128 : NEXT
+1320   SYS G%,22,buf%,0,0,8 : SYS G%,22,buf%,&800,0,8 : SYS G%,22,buf%,&1000,0,8
+1330   FOR i%=0 TO 7 : buf%?i%=&11 : NEXT
+1340   SYS G%,22,buf%,&2000,0,8 : SYS G%,22,buf%,&2800,0,8 : SYS G%,22,buf%,&3000,0,8
+1350   REM Digitos HUD (Banco 0: 1..10 amar, 11..20 blan) + capo (Banco 2)
+1360   PROChx(buf%,80) : SYS G%,22,buf%,8,0,80 : SYS G%,22,buf%,&58,0,80
+1370   FOR i%=0 TO 79 : buf%?i%=&B1 : NEXT : SYS G%,22,buf%,&2008,0,80
+1380   FOR i%=0 TO 79 : buf%?i%=&F1 : NEXT : SYS G%,22,buf%,&2058,0,80
+1390   PROChx(buf%,136) : SYS G%,22,buf%,&1008,0,136
+1400   PROChx(buf%,136) : SYS G%,22,buf%,&3008,0,136
+1410   FOR ty%=0 TO 3 : PROChx(buf%,14) : SYS G%,22,buf%,&1800+(20+ty%)*32+9,0,14 : NEXT
+1420 ENDPROC
+1430 REM === NUCLEO Z80 INLINE (50/60 FPS) ENSAMBLADO EN lp% ===
+1440 REM gs%: +0 modo +1 vel +2 spd +3 dz +4 curva +5 obj +6 pos
+1450 REM  +7 car +8 cz +9 cx +10 prop +11 pz +12 tipo +13 lado +14 ev +15 flg
+1460 REM wk%: +0..3 sat/nc +4..11 tmp3d +12..13 giro/gas +14..15 fa
+1470 REM  +16..17 vaus_ctr +18 tick50 +19 pfa
+1480 DEF PROCasm
+1490 LOCAL ps%
+1500 FOR ps%=0 TO 2 STEP 2
+1510 P%=lp%
+1520 [ OPT ps%
+1530   ; --- 1. vsync (jiffy &fc9e) y teclas esc / r ---
+1540   .v_loop LD HL,&FC9E : LD A,(HL)
+1550   .v_wait EI : HALT : CP (HL) : JR Z,v_wait
+1560   XOR A : LD (gs%+14),A : LD (wk%+12),A : LD (wk%+13),A
+1570   LD A,(&FBEC) : BIT 2,A : JR NZ,chk_r ; esc?
+1580   LD A,128 : LD (gs%+14),A : RET
+1590   .chk_r LD A,(&FBE9) : BIT 7,A : JR NZ,rd_inp ; r?
+1600   LD A,64 : LD (gs%+14),A : RET
+1610   ; --- 2. control (0=teclado, 1=vaus p1, 2=joy 1) ---
+1620   .rd_inp LD A,(gs%+0) : OR A : JR NZ,in_vaus
+1630   LD A,(&FBED) : LD B,A ; newkey fila 8
+1640   BIT 4,B : JR NZ,kb_der : LD A,&FB : LD (wk%+12),A ; izq (-5)
+1650   .kb_der BIT 7,B : JR NZ,kb_gas : LD A,5 : LD (wk%+12),A ; der (+5)
+1660   .kb_gas LD A,B : AND &21 : CP &21 : JP Z,do_phy ; esp/arriba?
+1670   LD A,1 : LD (wk%+13),A : JP do_phy
+1680   .in_vaus CP 1 : JR NZ,in_joy ; vaus p1 via ppi.lib e=1 (res en &82)
+1690   LD HL,15 : LD (&80),HL : LD HL,&80 : LD D,152 : LD E,1 : CALL &FFCA
+1700   LD HL,(&82) : BIT 7,H : JR Z,vs_pos : LD A,1 : LD (wk%+13),A ; boton
+1710   .vs_pos LD A,H : AND 1 : LD H,A ; dial 9 bits
+1720   LD A,(&FBE8) : BIT 0,A : JR NZ,vs_sub : LD (wk%+16),HL ; c=centro
+1730   .vs_sub PUSH HL : LD HL,(wk%+16) : EX DE,HL : POP HL
+1740   OR A : SBC HL,DE : LD B,4 : CALL shr_s ; (dial-centro)/16
+1750   LD A,L : BIT 7,H : JR NZ,vs_neg
+1760   CP 10 : JR C,vs_set : LD A,9 : JR vs_set ; max +9
+1770   .vs_neg CP &F7 : JR NC,vs_set : LD A,&F7 ; min -9
+1780   .vs_set LD (wk%+12),A : JP do_phy
+1790   .in_joy LD HL,3 : LD (&80),HL : LD HL,&80 ; joy 1 via ppi.lib (res &82)
+1800   LD D,152 : LD E,1 : CALL &FFCA : LD A,(&82) : LD B,A
+1810   BIT 2,B : JR Z,jy_der : LD A,&FB : LD (wk%+12),A
+1820   .jy_der BIT 3,B : JR Z,jy_gas : LD A,5 : LD (wk%+12),A
+1830   .jy_gas LD A,B : AND 17 : LD (wk%+13),A
+1840   ; --- 3. fisica (velocidad, deriva, pista y borde +-78) ---
+1850   .do_phy LD A,(gs%+15) : BIT 0,A : JR Z,do_vel ; fin tiempo?
+1860   XOR A : LD (gs%+1),A : LD (gs%+2),A : JP do_car
+1870   .do_vel LD A,(gs%+1) : LD B,A : LD A,(wk%+13) : OR A : JR Z,vel_dec
+1880   LD A,B : ADD A,2 : CP 121 : JR C,vel_set : LD A,120 : JR vel_set
+1890   .vel_dec LD A,B : SUB 2 : JR NC,vel_set : XOR A
+1900   .vel_set LD (gs%+1),A : SRL A : SRL A ; spd = vel/4
+1910   LD HL,gs%+2 : CP (HL) : JR Z,do_lat
+1920   LD (HL),A : LD HL,gs%+14 : SET 1,(HL) ; evento cambio vel
+1930   .do_lat LD A,(gs%+2) : OR A : JP Z,do_crv
+1940   LD E,A : LD A,(gs%+4) : CALL mul_s : LD B,6 : CALL shr_s ; deriva
+1950   LD A,(gs%+6) : LD B,A : LD A,(wk%+12) : ADD A,B : SUB L
+1960   BIT 7,A : JR NZ,pos_neg : CP 85 : JR C,pos_set : LD A,84 : JR pos_set
+1970   .pos_neg CP &AC : JR NC,pos_set : LD A,&AC
+1980   .pos_set LD (gs%+6),A ; posicion lateral
+1990   LD A,(gs%+2) : ADD A,A : LD E,A : LD D,0 : LD HL,(wk%+14) : ADD HL,DE
+2000   LD DE,320 : OR A : SBC HL,DE : JR C,fa_ok
+2010   LD (wk%+14),HL : LD HL,gs%+14 : SET 0,(HL) : JR set_dz ; +1 punto
+2020   .fa_ok ADD HL,DE : LD (wk%+14),HL
+2030   .set_dz LD HL,(wk%+14) : LD B,5 : CALL shr_s : LD A,L : LD (gs%+3),A
+2040   .do_crv LD A,(wk%+18) : AND 3 : JR NZ,chk_edg ; suaviza curva
+2050   LD A,(gs%+5) : LD B,A : LD A,(gs%+4) : SUB B : JR Z,chk_edg
+2060   JP M,crv_inc : LD HL,gs%+4 : DEC (HL) : JR chk_edg
+2070   .crv_inc LD HL,gs%+4 : INC (HL)
+2080   .chk_edg LD A,(gs%+2) : CP 3 : JR C,do_car ; choque borde?
+2090   LD A,(gs%+6) : BIT 7,A : JR Z,edg_abs : NEG
+2100   .edg_abs CP 78 : JR C,do_car : LD HL,gs%+14 : SET 3,(HL)
+2110   ; --- 4. coche rival, decorado lateral y reloj 50hz ---
+2120   .do_car LD A,(gs%+7) : OR A : JR Z,do_prp ; rival activo?
+2130   LD A,(wk%+18) : AND 1 : LD B,A
+2140   LD A,(gs%+2) : SRL A : SRL A : SRL A : SRL A : ADD A,B : JR NZ,car_mv : INC A
+2150   .car_mv LD B,A : LD A,(gs%+8) : ADD A,B : LD (gs%+8),A : CP 10 : JR C,do_prp
+2160   LD HL,gs%+15 : BIT 1,(HL) : JR NZ,car_col ; claxon si z>=10
+2170   SET 1,(HL) : LD HL,gs%+14 : SET 2,(HL)
+2180   .car_col LD A,(gs%+8) : CP 59 : JR C,do_prp ; choque frontal?
+2190   LD A,(gs%+6) : LD HL,gs%+9 : SUB (HL) : BIT 7,A : JR Z,car_abs : NEG
+2200   .car_abs CP 19 : JR NC,car_end ; hitbox < 19
+2210   XOR A : LD (gs%+7),A : LD HL,gs%+14 : SET 3,(HL) : JR do_prp
+2220   .car_end LD A,(gs%+8) : CP 63 : JR C,do_prp : XOR A : LD (gs%+7),A
+2230   .do_prp LD A,(gs%+10) : OR A : JR Z,do_tmr ; casa/pino activo?
+2240   LD A,(gs%+2) : ADD A,A : LD B,A : LD A,(wk%+19) : ADD A,B
+2250   LD B,A : AND 31 : LD (wk%+19),A
+2260   LD A,B : SRL A : SRL A : SRL A : SRL A : SRL A
+2270   LD B,A : LD A,(gs%+11) : ADD A,B : LD (gs%+11),A
+2280   CP 62 : JR C,do_tmr : XOR A : LD (gs%+10),A
+2290   .do_tmr LD HL,wk%+18 : INC (HL) : LD A,(HL) : CP 50 : JR C,render
+2300   LD (HL),0 : LD HL,gs%+14 : SET 4,(HL) ; evento 1 segundo
+2310   ; --- 5. proyeccion 3d (6 pares de postes + rival + prop) ---
+2320   .render LD HL,sb% : LD (wk%+0),HL : LD HL,nc% : LD (wk%+2),HL
+2330   LD A,(gs%+3) : LD (wk%+6),A : LD A,6 : LD (wk%+7),A
+2340   .py_lp LD A,(wk%+6) : LD HL,gs%+6 : LD C,(HL) : CALL calc_x : LD (wk%+8),HL
+2350   LD A,(wk%+6) : LD HL,yt% : CALL tbl_rd : LD (wk%+11),A
+2360   LD HL,sc% : CALL tbl_go : LD (wk%+10),A : LD HL,rw% : CALL tbl_go : LD E,A
+2370   LD HL,(wk%+8) : OR A : SBC HL,DE : LD DE,16 : OR A : SBC HL,DE ; poste izq
+2380   LD A,(wk%+6) : CP 28 : LD A,14 : JR C,py_l : INC A
+2390   .py_l PUSH HL : LD HL,(wk%+10) : EX DE,HL : POP HL : CALL put_sp
+2400   LD A,(wk%+6) : LD HL,rw% : CALL tbl_rd : LD E,A
+2410   LD HL,(wk%+8) : ADD HL,DE : LD DE,16 : OR A : SBC HL,DE ; poste der
+2420   LD A,(wk%+6) : CP 28 : LD A,14 : JR C,py_r : INC A
+2430   .py_r PUSH HL : LD HL,(wk%+10) : EX DE,HL : POP HL : CALL put_sp
+2440   LD A,(wk%+6) : ADD A,10 : LD (wk%+6),A : LD HL,wk%+7 : DEC (HL) : JP NZ,py_lp
+2450   LD A,(gs%+7) : OR A : JP NZ,dr_car : CALL hid_sp : CALL hid_sp : JP chk_prp
+2460   .dr_car LD A,(gs%+6) : LD HL,gs%+9 : SUB (HL) : LD C,A ; coche rival
+2470   LD A,(gs%+8) : CALL calc_x : LD DE,16 : OR A : SBC HL,DE : LD (wk%+8),HL
+2480   LD A,(gs%+8) : LD HL,yt% : CALL tbl_rd : LD (wk%+11),A
+2490   LD A,(gs%+8) : SRL A : SRL A : AND 12 : ADD A,32 : LD (wk%+10),A
+2500   LD B,11 : LD C,5 : CALL spr_2c ; faros amar + chasis azul
+2510   .chk_prp LD A,(gs%+10) : OR A : JP NZ,dr_prp : CALL hid_sp : CALL hid_sp : JP vdp_fl
+2520   .dr_prp LD A,(gs%+11) : LD HL,gs%+6 : LD C,(HL) : CALL calc_x : PUSH HL
+2530   LD A,(gs%+11) : LD HL,rw% : CALL tbl_rd : LD B,A
+2540   LD A,(gs%+11) : SRL A : SRL A : ADD A,14 : ADD A,B : LD E,A : LD D,0 : POP HL
+2550   LD A,(gs%+13) : OR A : JP M,prp_l : ADD HL,DE : JP prp_x
+2560   .prp_l OR A : SBC HL,DE
+2570   .prp_x LD DE,16 : OR A : SBC HL,DE : LD (wk%+8),HL
+2580   LD A,(gs%+11) : LD HL,yt% : CALL tbl_rd : LD (wk%+11),A
+2590   LD A,(gs%+11) : SRL A : SRL A : AND 12 : LD B,A : LD A,(gs%+12) : OR A : JR NZ,dr_tre
+2600   LD A,B : ADD A,64 : LD (wk%+10),A : LD B,11 : LD C,8 : CALL spr_2c : JP vdp_fl ; casa
+2610   .dr_tre LD A,B : ADD A,96 : LD (wk%+10),A : LD B,3 : LD C,6 : CALL spr_2c ; pino
+2620   ; --- 6. volcado sat (65b) + sct diferencial directo a vram ---
+2630   .vdp_fl DI : XOR A : OUT (&99),A : LD A,&8E : OUT (&99),A
+2640   LD A,(&F928) : OUT (&99),A : LD A,(&F929) : OR &40 : OUT (&99),A
+2650   LD HL,sb% : LD B,65 : LD C,&98
+2660   .fl_sat OUTI : NOP : NOP : JR NZ,fl_sat ; 16 sprites + &d8
+2670   LD HL,nc% : LD DE,oc% : LD B,0
+2680   .fl_sct LD A,(DE) : CP (HL) : JR Z,fl_nxt ; saltar si no cambio color
+2690   LD A,(HL) : LD (DE),A : PUSH AF : LD A,B : RLCA : RLCA : RLCA : RLCA : OUT (&99),A
+2700   LD A,(&F929) : SUB 2 : OR &40 : OUT (&99),A : POP AF : PUSH BC : LD B,16
+2710   .fl_l16 OUT (&98),A : NOP : NOP : NOP : DJNZ fl_l16 : POP BC
+2720   .fl_nxt INC HL : INC DE : INC B : LD A,B : CP 16 : JR NZ,fl_sct
+2730   EI : LD A,(gs%+14) : OR A : JP Z,v_loop : RET ; sin eventos -> repetir
+2740   ; --- 7. auxiliares (tablas, 3d, mult con signo, early clock) ---
+2750   .tbl_rd LD E,A : LD D,0
+2760   .tbl_go ADD HL,DE : LD A,(HL) : RET
+2770   .spr_2c PUSH BC : LD HL,(wk%+10) : EX DE,HL : LD HL,(wk%+8) : LD A,B : CALL put_sp
+2780   POP BC : LD HL,(wk%+10) : LD A,L : ADD A,16 : LD E,A : LD D,H : LD HL,(wk%+8) : LD A,C : JP put_sp
+2790   .calc_x LD (wk%+4),A : LD A,C : LD (wk%+5),A ; x = 128 + cv*cf/16 - lat*pf/64
+2800   LD A,(wk%+4) : LD HL,cf% : CALL tbl_rd : LD E,A : LD A,(gs%+4) : CALL mul_s : LD B,4 : CALL shr_s : PUSH HL
+2810   LD A,(wk%+4) : LD HL,pf% : CALL tbl_rd : LD E,A : LD A,(wk%+5) : CALL mul_s : LD B,6 : CALL shr_s
+2820   POP DE : EX DE,HL : OR A : SBC HL,DE : LD DE,128 : ADD HL,DE : RET
+2830   .mul_s LD HL,0 : OR A : RET Z : LD D,0 : LD C,0 : JP P,mul_go : NEG : INC C ; hl=a*e
+2840   .mul_go LD B,8
+2850   .mul_lp ADD HL,HL : RLCA : JR NC,mul_nx : ADD HL,DE
+2860   .mul_nx DJNZ mul_lp : DEC C : RET NZ : XOR A : SUB L : LD L,A : SBC A,A : SUB H : LD H,A : RET
+2870   .shr_s SRA H : RR L : DJNZ shr_s : RET ; hl >>= b con signo
+2880   .put_sp LD B,A : BIT 7,H : JR Z,put_ok ; early clock si x < 0
+2890   LD A,L : ADD A,32 : LD L,A : LD A,H : ADC A,0 : LD H,A
+2900   LD A,B : OR 128 : LD B,A : BIT 7,H : JR NZ,hid_sp
+2910   .put_ok LD A,H : OR A : JR NZ,hid_sp : LD A,L
+2920   LD HL,(wk%+0) : LD (HL),D : INC HL : LD (HL),A : INC HL : LD (HL),E : INC HL : LD (HL),0 : INC HL : LD (wk%+0),HL
+2930   LD HL,(wk%+2) : LD (HL),B : INC HL : LD (wk%+2),HL : RET
+2940   .hid_sp LD HL,(wk%+0) : LD (HL),212 : INC HL : LD (HL),0 : INC HL : LD (HL),0 : INC HL : LD (HL),0 : INC HL : LD (wk%+0),HL
+2950   LD HL,(wk%+2) : INC HL : LD (wk%+2),HL : RET
+2960 ] : NEXT : ENDPROC
+2970 REM === CARGADOR HEX Y ESCALADOR DE SPRITES 16x16 ===
+2980 DEF PROChx(a%,n%)
+2990   LOCAL i%,j%,c%,h%,s$ : i%=0
+3000   REPEAT : READ s$
+3010     FOR j%=1 TO LEN(s$) STEP 2
+3020       c%=ASC(MID$(s$,j%,1))-48 : IF c%>9 THEN c%=c%-7
+3030       h%=ASC(MID$(s$,j%+1,1))-48 : IF h%>9 THEN h%=h%-7
+3040       a%?i%=c%*16+h% : i%=i%+1
+3050     NEXT
+3060   UNTIL i%>=n%
+3070 ENDPROC
+3080 DEF PROCsc(m%)
+3090   LOCAL s%,sz%,x0%,y0%,dx%,dy%,sx%,sy%,b%,o%,bo%,r0%,r1%,ox%
+3100   FOR s%=0 TO 95 : buf%?s%=0 : NEXT
+3110   FOR s%=0 TO 2
+3120     sz%=6+s%*3 : x0%=(16-sz%)DIV 2 : y0%=16-sz% : bo%=s%*32
+3130     FOR dy%=0 TO sz%-1
+3140       sy%=(dy%*16+8)DIV sz% : IF sy%>15 THEN sy%=15
+3150       r0%=buf%?(128+sy%) : r1%=buf%?(144+sy%) : IF (r0% OR r1%)=0 THEN GOTO 3200
+3160       FOR dx%=0 TO sz%-1
+3170         sx%=(dx%*16+8)DIV sz% : IF sx%>15 THEN sx%=15
+3180         IF sx%<8 THEN b%=r0% ELSE b%=r1%
+3190         IF (b% AND bm%?(sx% AND 7))<>0 THEN ox%=x0%+dx% : o%=bo%+(ox% DIV 8)*16+y0%+dy% : buf%?o%=buf%?o% OR bm%?(ox% AND 7)
+3195       NEXT
+3200     NEXT
+3210   NEXT
+3220   FOR o%=0 TO 31 : buf%?(96+o%)=buf%?(128+o%) : NEXT
+3230   SYS G%,22,buf%,sp%+256+m%*128,0,128
+3240 ENDPROC
+3250 REM === DATOS GRAFICOS HEX (sprites, digitos HUD y capo) ===
+3500 DATA "0000000000070F0038390000000000000000000000E0F0001C9C000000000000"
+3502 DATA "000000000F1F3F7F7F7F7F3F3838383800000000F0F8FCFEFEFEFEFC1C1C1C1C"
+3504 DATA "00000000000000001C1C1C0003030303000000000000000038383800C0C0C0C0"
+3506 DATA "0103070F1F3F7F3F3F3F3F3F3F3F3F3F80C0E0F0F8FCFEFCFCFCFCFCFCFCFCFC"
+3508 DATA "0103070F070F1F3F1F3F7F3F0000000080C0E0F0E0F0F8FCF8FCFEFC00000000"
+3510 DATA "000000000000000000000003030303070000000000000000000000C0C0C0C0E0"
+3512 DATA "7E66666666667E001838181818187E007E06067E60607E007E06063E06067E00"
+3514 DATA "6666667E060606007E60607E06067E007E60607E66667E007E06060C18181800"
+3516 DATA "7E66667E66667E007E66667E06067E00"
+3518 DATA "00000000071F7FFF00000000E0F8FEFF00000000FFFFFFFF00000000FFFFFFFF"
+3520 DATA "0103070F1F3F7FFF80C0E0F0F8FCFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
+3522 DATA "FFFFFFFFFFFFFFFFFFFFFFFFFFFF0000FFFFFFFFFFFF073FFFFFFFFFFFFFE0FC"
+3524 DATA "FFFFFFFFFFFFFFFF03060C0C0F0F0C0600000007FFFF0703000000E0FFFFE0C0"
+3526 DATA "C0603030F0F03060"
+3528 DATA "1111111191818181111111119181818111111111918181811111111191818161"
+3530 DATA "8181818181818181818181818181818181818181818181816161616161616161"
+3532 DATA "81818161E1F1E1E181818161E1F1111161618161E1F1F1F161618161E1F1F1F1"
+3534 DATA "E1E1E1E1E1E1E1E1F1F1F1F1F1F1F1F1F1F1F1E1E1E1E1E1F1F1F1E1E1E1E1E1"
+3536 DATA "F1F1F1F1F1F1F1F1"
+3538 DATA "0000000103030404030302000000"
+3540 DATA "0005070707070808070707070600"
+3542 DATA "090909090A0A0B0C0A0A09090909"
+3544 DATA "0D0D0D0D000E0F1011000D0D0D0D"
+3590 REM === 3 CIRCUITOS FIJOS ATARI 2600: pares (tramo, curva), 0,0=vuelta ===
+3595 REM --- Circuito 1: NOVICE (curvas abiertas -4..+4, rectas largas) ---
+3600 DATA 14,0, 22,3, 18,0, 24,-3, 16,0, 20,4, 16,-2, 22,0, 24,-4, 18,3, 16,0, 0,0
+3615 REM --- Circuito 2: PRO (enlazadas, chicanes y apoyos medios -6..+6) ---
+3620 DATA 12,0, 18,5, 16,-5, 12,0, 20,6, 14,2, 18,-6, 12,4, 12,-4, 16,0, 22,-6, 16,5, 12,0, 0,0
+3635 REM --- Circuito 3: EXPERT (horquillas y dobles vertices -8..+8) ---
+3640 DATA 10,0, 16,7, 14,-7, 18,8, 10,0, 16,-8, 12,6, 12,-6, 14,8, 10,4, 16,-8, 10,-4, 14,7, 14,-7, 10,0, 0,0
