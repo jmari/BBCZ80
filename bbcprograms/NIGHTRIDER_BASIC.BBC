@@ -1,0 +1,233 @@
+10 MODE 0 : PRINT "=== NIGHT DRIVER MSX2 (Atari 2600) ==="
+  20 PRINT : PRINT "Control:  [K] Teclado  [V] Vaus P1  [J] Joy 1"
+  30 PRINT "Circuito: [1] Novice   [2] Pro      [3] Expert"
+  40 cm% = 0 : tr% = 1 : st% = 0 : G% = 153
+  50 PRINT : PRINT "Elige K/V/J y pulsa 1, 2 o 3 (ESP=Empezar)..."
+  55 REPEAT : UNTIL NOT INKEY(-74) AND NOT INKEY(-99)
+  60 REPEAT
+  70   IF INKEY(-71) AND cm% <> 0 THEN cm% = 0 : PRINT "-> TECLADO (Cursores + ESP/ARR)"
+  80   IF INKEY(-100) AND cm% <> 1 THEN cm% = 1 : PRINT "-> ARKANOID VAUS P1 (Dial + Boton)"
+  90   IF INKEY(-70) AND cm% <> 2 THEN cm% = 2 : PRINT "-> JOYSTICK 1 (Izq/Der + Boton A)"
+ 100   IF INKEY(-49) THEN tr% = 1 : st% = 1
+ 110   IF INKEY(-50) THEN tr% = 2 : st% = 1
+ 120   IF INKEY(-18) THEN tr% = 3 : st% = 1
+ 125   IF INKEY(-99) OR INKEY(-74) THEN st% = 1
+ 130 UNTIL st% = 1
+ 135 PRINT : PRINT "Preparando pista y sprites..."
+ 140 MODE 4 : OFF
+ 150 SYS G%, 1, 32, 0 TO ver%, m%, cnt% : SYS G%, 8, 16, 0, 1
+ 160 SYS G%, 24, 2, 0, 0, 1
+ 170 SOUND 15, 1, 0, 0 : ENVELOPE 1,1,0,0,0,0,0,0,127,-2,0,-2,126,0
+ 180 REM --- Activar sprites 16x16 MAG=1 (32x32 px) y borde negro ---
+ 190 DIM m16% 31, pat% 1023, buf% 767, mst% 191, yt% 63, rw% 63, cf% 63, pf% 63, sc% 63
+ 200 P% = m16%
+ 210 [ OPT 0 : DI : LD A,(&F3E0) : OR 3 : LD (&F3E0),A : OUT (&99),A : LD A,&81 : OUT (&99),A
+ 220   LD A,1 : LD (&F3E6),A : OUT (&99),A : LD A,&87 : OUT (&99),A : EI : RET : ]
+ 230 CALL m16%
+ 240 REM --- Tablas de perspectiva 3D (64 pasos: z=0 horizonte -> z=63 cerca) ---
+ 250 FOR z% = 0 TO 63
+ 260   d = 5.4 - 4.35 * z% / 63 : t = (1/d - 1/5.4) / (1/1.05 - 1/5.4) : u = (63 - z%) / 63
+ 270   yt%?z% = INT(18 + t * 138 + 0.5) : rw%?z% = INT(10 + t * 84 + 0.5)
+ 280   cf%?z% = INT(84 * u * SQR(u) + 0.5) : pf%?z% = INT(12 + t * 84 + 0.5)
+ 290   sc%?z% = INT((t + z% / 63) * 3.99) * 4
+ 300 NEXT
+ 310 REM --- Generar 8 tamanos de postes (0..28) + 24 sprites escalados (32..124) ---
+ 320 FOR i% = 0 TO 1023 : pat%?i% = 0 : NEXT
+ 330 FOR s% = 0 TO 7
+ 340   w% = 1 + (s% * 6) DIV 7 : h% = 3 + (s% * 12) DIV 7 : x0% = (16 - w%) DIV 2 : y0% = 16 - h%
+ 350   FOR y% = y0% TO 15
+ 360     FOR x% = x0% TO x0% + w% - 1
+ 370       o% = s% * 32 + (x% DIV 8) * 16 + y% : pat%?o% = pat%?o% OR (128 DIV (2^(x% AND 7)))
+ 380     NEXT
+ 390   NEXT
+ 400 NEXT
+ 410 FOR i% = 0 TO 191 : READ b% : mst%?i% = b% : NEXT
+ 420 FOR m% = 0 TO 5 : PROCsc(m%) : NEXT
+ 430 spt% = ?&F926 + 256 * ?&F927 : SYS G%, 22, pat%, spt%, 0, 1024
+ 440 REM --- Limpiar Name Table y Bancos 0..2 a negro (tile 0) ---
+ 450 FOR i% = 0 TO 767 : buf%?i% = 0 : NEXT : SYS G%, 22, buf%, &1800, 0, 768
+ 460 FOR i% = 0 TO 7 : buf%?i% = 0 : NEXT
+ 470 SYS G%, 22, buf%, &0000, 0, 8 : SYS G%, 22, buf%, &0800, 0, 8 : SYS G%, 22, buf%, &1000, 0, 8
+ 480 FOR i% = 0 TO 7 : buf%?i% = &11 : NEXT
+ 490 SYS G%, 22, buf%, &2000, 0, 8 : SYS G%, 22, buf%, &2800, 0, 8 : SYS G%, 22, buf%, &3000, 0, 8
+ 500 REM --- Cargar digitos HUD 0..9 en Banco 0: 1..10 (amarillo) y 11..20 (blanco) ---
+ 510 FOR i% = 0 TO 79 : READ b% : buf%?i% = b% : NEXT
+ 520 SYS G%, 22, buf%, &0008, 0, 80 : SYS G%, 22, buf%, &0058, 0, 80
+ 530 FOR i% = 0 TO 79 : buf%?i% = &B1 : NEXT : SYS G%, 22, buf%, &2008, 0, 80
+ 540 FOR i% = 0 TO 79 : buf%?i% = &F1 : NEXT : SYS G%, 22, buf%, &2058, 0, 80
+ 550 REM --- Construir capo del coche Atari 2600 en Banco 2 (filas 20..23, cols 9..22) ---
+ 560 PROChood
+ 570 REM --- Iniciar / reiniciar carrera de 90 segundos ---
+ 580 vc% = 190 : IF cm% = 1 THEN v% = ADVAL(5) : IF v% > 40 AND v% < 460 THEN vc% = v%
+ 590 pts% = 0 : tm% = 90 : tk% = 0 : vel% = 0 : spd% = 0 : ph% = 0 : pos% = 0 : rs% = 0
+ 600 cv% = 0 : tc% = 0 : sl% = 28 : cr% = 0 : oep% = -1 : osc% = -1 : otm% = -1 : osp% = -1
+ 610 ca% = 0 : cz% = 0 : cx0% = 0 : ch% = 0 : pa% = 0 : pz% = 0 : pk% = 0 : ps% = 1
+ 615 SYS G%, 4, -1 : SYS G%, 23, 1, 0, 0, 0, 1
+ 620 SOUND &12, -12, 110, 4 : SOUND 2, 0, 0, 3 : SOUND 2, -12, 165, 8
+ 630 ?&F3DB = 0 : REM Silenciar clic de teclado
+ 640 REPEAT
+ 650   REM --- 1. Lectura de mando (un unico dispositivo activo, sin cruce PSG) ---
+ 660   st% = 0 : gs% = 0
+ 670   IF cm% = 0 THEN IF INKEY(-26) THEN st% = -4
+ 675   IF cm% = 0 THEN IF INKEY(-122) THEN st% = 4
+ 680   IF cm% = 0 THEN gs% = INKEY(-99) OR INKEY(-58)
+ 685   IF cm% <> 1 THEN GOTO 700
+ 690   v% = ADVAL(5) : gs% = ADVAL(7) : d% = v% - vc%
+ 692   IF ABS(d%) >= 6 THEN st% = d% DIV 14
+ 694   IF st% < -8 THEN st% = -8
+ 696   IF st% > 8 THEN st% = 8
+ 698   IF INKEY(-83) THEN vc% = v% : REM Tecla C recentra Vaus
+ 700   IF cm% <> 2 THEN GOTO 730
+ 705   j% = ADVAL(3) : IF (j% AND 4) THEN st% = -4
+ 710   IF (j% AND 8) THEN st% = 4
+ 715   gs% = ((j% AND 17) <> 0)
+ 730   REM --- 2. Fisica: choque, aceleracion, curvas y deriva centrifuga ---
+ 740   IF cr% > 0 THEN GOTO 890
+ 750   IF tm% <= 0 THEN vel% = 0 : spd% = 0 : GOTO 920
+ 760   IF gs% THEN vel% = vel% + 2 ELSE vel% = vel% - 2
+ 765   IF vel% > 128 THEN vel% = 128
+ 768   IF vel% < 0 THEN vel% = 0
+ 770   spd% = vel% DIV 4
+ 780   IF spd% > 0 THEN pos% = pos% + st% - (cv% * spd%) DIV 56
+ 790   IF pos% < -68 THEN pos% = -68
+ 795   IF pos% > 68 THEN pos% = 68
+ 800   REM --- Avance de carretera, generador de curvas y puntuacion ---
+ 810   ph% = ph% + (spd% DIV 8)
+ 815   IF spd% > 0 AND (tk% AND 1) = 0 THEN ph% = ph% + 1
+ 820   IF ph% >= 10 THEN ph% = ph% - 10 : pts% = pts% + 1 : sl% = sl% - 1
+ 830   IF sl% <= 0 THEN PROCcurve
+ 840   IF (tk% AND 3) = 0 AND cv% < tc% THEN cv% = cv% + 1
+ 845   IF (tk% AND 3) = 0 AND cv% > tc% THEN cv% = cv% - 1
+ 850   REM --- Deteccion salida de carretera (choque contra postes laterales) ---
+ 860   IF ABS(pos%) >= 58 AND spd% > 2 THEN cr% = 24 : vel% = 0 : spd% = 0 : SOUND &11, 0, 0, 0 : SOUND &10, 1, 26, 16 : GOTO 890
+ 870   REM --- Sonido motor continuo (solo si cambia ep%) ---
+ 875   ep% = 14 + spd% * 2 : IF ep% = oep% THEN GOTO 920
+ 880   oep% = ep% : IF spd% = 0 THEN SOUND &11, -4, 14, -1 ELSE SOUND &11, -10, ep%, -1
+ 885   GOTO 920
+ 890   REM --- Animacion de choque (parpadeo amarillo Atari 2600 en color 1) ---
+ 900   cr% = cr% - 1 : IF (cr% AND 4) THEN SYS G%, 23, 1, 7, 7, 1, 1 ELSE SYS G%, 23, 1, 0, 0, 0, 1
+ 910   IF cr% = 0 THEN SYS G%, 23, 1, 0, 0, 0, 1 : pos% = 0 : oep% = -1
+ 920   REM --- 3. Proyectar 6 pares de postes reflectantes (planos 0..11) ---
+ 930   dz% = ph%
+ 940   FOR i% = 0 TO 5
+ 950     z% = i% * 10 + dz% : yy% = yt%?z% : rw0% = rw%?z% : pt% = sc%?z%
+ 960     cx% = 128 + (cv% * cf%?z%) DIV 16 - (pos% * pf%?z%) DIV 64
+ 970     cl% = 14 : IF z% >= 28 THEN cl% = 15
+ 980     p% = i% * 2 : x% = cx% - rw0% - 16 : c% = cl% : IF x% < 0 THEN x% = x% + 32 : c% = c% + 128
+ 990     IF x% >= 0 AND x% < 256 THEN SYS G%, 3, p%, x%, yy%, pt%, c% ELSE SYS G%, 4, p%
+1000     p% = p% + 1 : x% = cx% + rw0% - 16 : c% = cl% : IF x% < 0 THEN x% = x% + 32 : c% = c% + 128
+1010     IF x% >= 0 AND x% < 256 THEN SYS G%, 3, p%, x%, yy%, pt%, c% ELSE SYS G%, 4, p%
+1020   NEXT
+1030   REM --- 4. Coche rival de frente (planos 12..13) con claxon y colision ---
+1040   IF ca% = 0 AND spd% > 8 AND cr% = 0 THEN SYS G%, 35, 0 TO r% : IF (r% AND 63) < (tr% + 1) THEN ca% = 1 : cz% = 4 : ch% = 0 : cx0% = ((r% DIV 64) MOD 3 - 1) * 28
+1050   IF ca% = 0 THEN GOTO 1110
+1060   cz% = cz% + 1 + (spd% DIV 16)
+1070   IF ch% = 0 AND cz% >= 16 THEN ch% = 1 : SOUND &12, -12, 152, 2 : SOUND 2, 0, 0, 2 : SOUND 2, -12, 152, 2
+1080   IF cz% >= 60 AND ABS(pos% - cx0%) < 26 AND cr% = 0 THEN cr% = 24 : vel% = 0 : spd% = 0 : ca% = 0 : SYS G%, 4, 12 : SYS G%, 4, 13 : GOTO 1085
+1082   GOTO 1090
+1085   SOUND &11, 0, 0, 0 : SOUND &10, 1, 26, 16 : GOTO 1110
+1090   IF cz% >= 63 THEN ca% = 0 : SYS G%, 4, 12 : SYS G%, 4, 13 : GOTO 1110
+1100   yy% = yt%?cz% : sc0% = (cz% DIV 16) * 4 : c1% = 11 : c2% = 5
+1102   x% = 128 + (cv% * cf%?cz%) DIV 16 + ((cx0% - pos%) * pf%?cz%) DIV 64 - 16
+1104   IF x% < 0 THEN x% = x% + 32 : c1% = 139 : c2% = 133
+1106   IF x% >= 0 AND x% < 256 THEN SYS G%, 3, 12, x%, yy%, 32 + sc0%, c1% : SYS G%, 3, 13, x%, yy%, 48 + sc0%, c2% ELSE SYS G%, 4, 12 : SYS G%, 4, 13
+1110   REM --- 5. Decorado lateral: casa o pino (planos 14..15) ---
+1120   IF pa% = 0 AND spd% > 4 THEN SYS G%, 35, 0 TO r% : IF (r% AND 31) = 0 THEN pa% = 1 : pz% = 2 : pk% = (r% DIV 32) AND 1 : ps% = 1 : IF (r% AND 64) THEN ps% = -1
+1130   IF pa% = 0 THEN GOTO 1180
+1140   pz% = pz% + (spd% DIV 10) : IF spd% > 0 AND (tk% AND 1) = 0 THEN pz% = pz% + 1
+1150   IF pz% >= 62 THEN pa% = 0 : SYS G%, 4, 14 : SYS G%, 4, 15 : GOTO 1180
+1160   yy% = yt%?pz% : sc0% = (pz% DIV 16) * 4 : cx% = 128 + (cv% * cf%?pz%) DIV 16 - (pos% * pf%?pz%) DIV 64
+1165   x% = cx% + ps% * (rw%?pz% + 14 + (pz% DIV 4)) - 16 : pt% = 64 + pk% * 32 : c1% = 11 : c2% = 8
+1168   IF pk% THEN c1% = 3 : c2% = 6
+1170   IF x% < 0 THEN x% = x% + 32 : c1% = c1% + 128 : c2% = c2% + 128
+1175   IF x% >= 0 AND x% < 256 THEN SYS G%, 3, 14, x%, yy%, pt% + sc0%, c1% : SYS G%, 3, 15, x%, yy%, pt% + 16 + sc0%, c2% ELSE SYS G%, 4, 14 : SYS G%, 4, 15
+1180   REM --- 6. Reloj 90s, HUD numerico condicional y VSYNC + volcado sprites ---
+1185   tk% = tk% + 1 : IF tk% < 50 THEN GOTO 1200
+1190   tk% = 0 : IF tm% > 0 THEN tm% = tm% - 1
+1195   IF tm% = 0 AND otm% > 0 THEN SOUND &11, 0, 0, 0 : SOUND &12, -13, 160, 6 : SOUND 2, -13, 130, 6 : SOUND 2, -13, 100, 12
+1200   IF pts% <> osc% THEN osc% = pts% : SYS G%, 33, pts%, 3, 1, 4, 1
+1210   IF spd% <> osp% THEN osp% = spd% : SYS G%, 33, spd% * 6, 14, 1, 3, 11
+1220   IF tm% <> otm% THEN otm% = tm% : SYS G%, 33, tm%, 26, 1, 2, 11
+1230   IF INKEY(-52) THEN rs% = 1 : REM Tecla R reinicia carrera
+1240   SYS G%, 2, 1, 1
+1250 UNTIL INKEY(-113) OR rs% = 1
+1255 IF rs% = 1 THEN GOTO 590
+1260 SOUND &10, 0, 0, 0 : SOUND &11, 0, 0, 0 : SOUND &12, 0, 0, 0
+1270 SYS G%, 24, 2, 0, 0, 1 : ?&F3DB = 1 : ?&F3FA = ?&F3F8 : MODE 0 : ON : END
+1280 :
+1290 DEF PROCcurve
+1300 SYS G%, 35, 0 TO r%
+1310 sl% = 16 + (r% AND 31) : tc% = ((r% DIV 32) MOD (7 + tr% * 4)) - (3 + tr% * 2)
+1320 IF tr% = 1 AND ABS(tc%) > 6 THEN tc% = SGN(tc%) * 6
+1330 ENDPROC
+1340 :
+1350 DEF PROCsc(m%)
+1360 LOCAL s%, sz%, x0%, y0%, dx%, dy%, sx%, sy%, b%, o%, bo%
+1370 FOR s% = 0 TO 3
+1380   sz% = 6 + s% * 3 : IF s% = 3 THEN sz% = 16
+1390   x0% = (16 - sz%) DIV 2 : y0% = 16 - sz% : bo% = 256 + m% * 128 + s% * 32
+1400   FOR dy% = 0 TO sz% - 1
+1410     sy% = (dy% * 16 + 8) DIV sz% : IF sy% > 15 THEN sy% = 15
+1420     FOR dx% = 0 TO sz% - 1
+1430       sx% = (dx% * 16 + 8) DIV sz% : IF sx% > 15 THEN sx% = 15
+1440       b% = mst%?(m% * 32 + (sx% DIV 8) * 16 + sy%)
+1450       IF (b% AND (128 DIV (2^(sx% AND 7)))) <> 0 THEN o% = bo% + ((x0% + dx%) DIV 8) * 16 + y0% + dy% : pat%?o% = pat%?o% OR (128 DIV (2^((x0% + dx%) AND 7)))
+1460     NEXT
+1470   NEXT
+1480 NEXT
+1490 ENDPROC
+1500 :
+1510 DEF PROChood
+1520 LOCAL y%, x%, tx%, ty%, sy%, hw%, b%, fg%, bg%, c%, o%, dx, dy, r2
+1530 FOR ty% = 0 TO 3
+1540   FOR tx% = 0 TO 13
+1550     FOR sy% = 0 TO 7
+1560       y% = ty% * 8 + sy% : b% = 0 : fg% = 1 : bg% = 1
+1570       IF y% = 4 THEN fg% = 9
+1572       IF y% >= 5 AND y% <= 18 THEN fg% = 8
+1574       IF y% = 19 THEN fg% = 6
+1576       IF y% = 20 THEN fg% = 14
+1578       IF y% = 21 THEN fg% = 15
+1580       IF y% >= 7 AND y% <= 17 AND (tx% = 6 OR tx% = 7) THEN fg% = 6 : bg% = 8
+1590       IF y% >= 22 AND (tx% < 4 OR tx% >= 10) THEN fg% = 14
+1595       IF y% >= 22 AND tx% >= 4 AND tx% < 10 THEN fg% = 15
+1600       FOR x% = 0 TO 7
+1610         c% = 0 : o% = tx% * 8 + x%
+1620         IF y% >= 4 AND y% <= 18 THEN hw% = 20 + (y% - 4) * 34 DIV 14 : IF o% >= 56 - hw% AND o% < 56 + hw% THEN c% = 1
+1630         IF y% = 19 AND o% >= 2 AND o% < 110 THEN c% = 1
+1640         IF y% = 20 OR y% = 21 THEN c% = 1
+1650         IF y% >= 22 AND (o% < 32 OR o% >= 80) THEN c% = 1
+1655         IF y% >= 22 AND o% >= 32 AND o% < 80 THEN dx = o% - 55.5 : dy = (y% - 29.5) * 1.4 : r2 = dx*dx + dy*dy
+1658         IF y% >= 22 AND o% >= 32 AND o% < 80 THEN IF (r2 >= 115 AND r2 <= 175) OR r2 < 22 OR (ABS(dy) < 1.5 AND r2 < 120) THEN c% = 1
+1660         b% = b% * 2 + c%
+1670       NEXT
+1680       o% = (ty% * 14 + tx%) * 8 + sy% : buf%?o% = b% : pat%?o% = fg% * 16 + bg%
+1690     NEXT
+1700   NEXT
+1710 NEXT
+1720 SYS G%, 22, buf%, &1008, 0, 448 : SYS G%, 22, pat%, &3008, 0, 448
+1730 FOR ty% = 0 TO 3
+1740   FOR tx% = 0 TO 13 : buf%?tx% = 1 + ty% * 14 + tx% : NEXT
+1750   SYS G%, 22, buf%, &1800 + (20 + ty%) * 32 + 9, 0, 14
+1760 NEXT
+1770 ENDPROC
+1780 :
+1790 REM === 6 Sprites maestros 16x16 (192B): Coche T/B, Casa T/B, Pino T/B ===
+1800 DATA &00,&00,&00,&00,&00,&07,&0F,&00,&38,&39,&00,&00,&00,&00,&00,&00
+1805 DATA &00,&00,&00,&00,&00,&E0,&F0,&00,&1C,&9C,&00,&00,&00,&00,&00,&00
+1810 DATA &00,&00,&00,&00,&0F,&1F,&3F,&7F,&7F,&7F,&7F,&3F,&38,&38,&38,&38
+1815 DATA &00,&00,&00,&00,&F0,&F8,&FC,&FE,&FE,&FE,&FE,&FC,&1C,&1C,&1C,&1C
+1820 DATA &00,&00,&00,&00,&00,&00,&00,&00,&1C,&1C,&1C,&00,&03,&03,&03,&03
+1825 DATA &00,&00,&00,&00,&00,&00,&00,&00,&38,&38,&38,&00,&C0,&C0,&C0,&C0
+1830 DATA &01,&03,&07,&0F,&1F,&3F,&7F,&3F,&3F,&3F,&3F,&3F,&3F,&3F,&3F,&3F
+1835 DATA &80,&C0,&E0,&F0,&F8,&FC,&FE,&FC,&FC,&FC,&FC,&FC,&FC,&FC,&FC,&FC
+1840 DATA &01,&03,&07,&0F,&07,&0F,&1F,&3F,&1F,&3F,&7F,&3F,&00,&00,&00,&00
+1845 DATA &80,&C0,&E0,&F0,&E0,&F0,&F8,&FC,&F8,&FC,&FE,&FC,&00,&00,&00,&00
+1850 DATA &00,&00,&00,&00,&00,&00,&00,&00,&00,&00,&00,&03,&03,&03,&03,&07
+1855 DATA &00,&00,&00,&00,&00,&00,&00,&00,&00,&00,&00,&C0,&C0,&C0,&C0,&E0
+1860 REM === Digitos HUD estilo Atari 2600 0..9 (80B) ===
+1865 DATA &7E,&66,&66,&66,&66,&66,&7E,&00,&18,&38,&18,&18,&18,&18,&7E,&00
+1870 DATA &7E,&06,&06,&7E,&60,&60,&7E,&00,&7E,&06,&06,&3E,&06,&06,&7E,&00
+1875 DATA &66,&66,&66,&7E,&06,&06,&06,&00,&7E,&60,&60,&7E,&06,&06,&7E,&00
+1880 DATA &7E,&60,&60,&7E,&66,&66,&7E,&00,&7E,&06,&06,&0C,&18,&18,&18,&00
+1885 DATA &7E,&66,&66,&7E,&66,&66,&7E,&00,&7E,&66,&66,&7E,&06,&06,&7E,&00
